@@ -164,22 +164,87 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 func firstRunWelcome(root string) error {
 	if root == "" {
 		root, _ = os.Getwd()
+	} else if abs, err := filepath.Abs(root); err == nil {
+		root = abs
 	}
 	project := filepath.Base(filepath.Clean(root))
 	if project == "." || project == string(filepath.Separator) || project == "" {
 		project = root
 	}
 	displayRoot := root
-	if home, _ := os.UserHomeDir(); home != "" {
-		if rel, err := filepath.Rel(home, root); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	home, _ := os.UserHomeDir()
+	inHome := home != "" && isSameDir(root, home)
+	if inHome {
+		displayRoot = "~"
+	} else if home != "" {
+		if rel, ok := relWithinDir(home, root); ok {
 			displayRoot = filepath.Join("~", rel)
 		}
+	}
+	if inHome {
+		proceed := false
+		err := huhRun(huh.NewForm(huh.NewGroup(
+			huh.NewConfirm().
+				Title("[1/6] Bienvenue dans codebox — dossier personnel (~)").
+				Description(fmt.Sprintf("Projet : %s\nDossier : %s\n\nAttention : vous êtes dans votre dossier personnel (~), pas dans un dossier de projet.\nPlacez-vous plutôt dans un dossier de projet ('cd mon-projet && codebox').\n\nContinuer quand même dans %s ?", project, displayRoot, displayRoot)).
+				Affirmative("Oui").
+				Negative("Non").
+				Value(&proceed),
+		)))
+		if err != nil {
+			return err
+		}
+		if !proceed {
+			return fmt.Errorf("configuration annulée : placez-vous dans un dossier de projet (par exemple 'cd mon-projet') puis relancez 'codebox'")
+		}
+		return nil
 	}
 	return huhRun(huh.NewForm(huh.NewGroup(
 		huh.NewNote().
 			Title("[1/6] Bienvenue dans codebox").
 			Description(fmt.Sprintf("Projet : %s\nDossier : %s\n\nSix écrans courts configurent le poste si nécessaire, puis ce projet. Les réglages techniques restent disponibles avec 'codebox init --advanced'.\n\nAppuyez sur Entrée pour commencer, ou sur Ctrl+C pour quitter.", project, displayRoot)),
 	)))
+}
+
+func relWithinDir(base, target string) (string, bool) {
+	if rel, err := filepath.Rel(base, target); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return rel, true
+	}
+	realBase, errBase := filepath.EvalSymlinks(base)
+	realTarget, errTarget := filepath.EvalSymlinks(target)
+	if errBase != nil || errTarget != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(realBase, realTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return rel, true
+}
+
+func isSameDir(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if absA, err := filepath.Abs(a); err == nil {
+		a = absA
+	}
+	if absB, err := filepath.Abs(b); err == nil {
+		b = absB
+	}
+	cleanA := filepath.Clean(a)
+	cleanB := filepath.Clean(b)
+	if cleanA == cleanB {
+		return true
+	}
+	if infoA, errA := os.Stat(cleanA); errA == nil {
+		if infoB, errB := os.Stat(cleanB); errB == nil {
+			return os.SameFile(infoA, infoB)
+		}
+	}
+	realA, errA := filepath.EvalSymlinks(cleanA)
+	realB, errB := filepath.EvalSymlinks(cleanB)
+	return errA == nil && errB == nil && filepath.Clean(realA) == filepath.Clean(realB)
 }
 
 // firstRunProviderDefaults seeds a project choice from an interrupted journal,
