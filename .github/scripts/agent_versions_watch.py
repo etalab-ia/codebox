@@ -13,16 +13,24 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
+from typing import Callable
+import urllib.error
 import urllib.parse
 import urllib.request
 
 NPM_REGISTRY_ORIGIN = "https://registry.npmjs.org"
 SLSA_PROVENANCE_V1 = "https://slsa.dev/provenance/v1"
 GITHUB_HOSTED_BUILDER_PREFIX = "https://github.com/actions/runner/"
+GITHUB_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 MAX_ARCHIVE_BYTES = 128 << 20
+REGISTRY_MAX_ATTEMPTS = 4
+REGISTRY_RETRY_BASE_SECONDS = 1.0
+TRANSIENT_HTTP_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 STABLE_SEMVER_RE = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)$")
 SRI_SHA512_RE = re.compile(r"^sha512-([A-Za-z0-9+/=]+)$")
 USER_AGENT = "codebox-agent-versions-watch"
@@ -217,20 +225,41 @@ def require_registry_url(url: str, label: str) -> str:
     return url
 
 
-def fetch_json(url: str, timeout: int = 60) -> dict:
+def is_retryable_registry_error(error: Exception) -> bool:
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in TRANSIENT_HTTP_STATUSES
+    return isinstance(error, (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, UnicodeDecodeError))
+
+
+def fetch_json(
+    url: str,
+    timeout: int = 60,
+    max_attempts: int = REGISTRY_MAX_ATTEMPTS,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> dict:
     require_registry_url(url, "registry JSON URL")
-    request = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": USER_AGENT,
-            "Accept": "application/json",
-        },
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except Exception as error:
-        raise WatchError(f"fetch {url}: {error}") from error
+    if max_attempts < 1:
+        raise WatchError("max_attempts must be positive")
+    for attempt in range(1, max_attempts + 1):
+        request = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "application/json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                parsed = json.loads(response.read().decode("utf-8"))
+            if not isinstance(parsed, dict):
+                raise json.JSONDecodeError("expected JSON object", str(parsed), 0)
+            return parsed
+        except Exception as error:
+            if attempt < max_attempts and is_retryable_registry_error(error):
+                sleep_fn(REGISTRY_RETRY_BASE_SECONDS * (2 ** (attempt - 1)))
+                continue
+            raise WatchError(f"fetch {url}: {error}") from error
+    raise WatchError(f"fetch {url}: exhausted retry attempts")
 
 
 def fetch_npm_packument(package_name: str) -> dict:
@@ -331,28 +360,66 @@ def sri_sha512_to_hex(integrity: str) -> str:
     return raw.hex()
 
 
-def download_and_verify_tarball(spec: AgentSpec, version: str, tarball_url: str, integrity: str) -> str:
+def expected_npm_purl(spec: AgentSpec, version: str) -> str:
+    return f"pkg:npm/{urllib.parse.quote(spec.npm_package, safe='/')}@{version}"
+
+
+def statement_matches_subject(statement: dict, expected_purl: str, expected_sha512_hex: str) -> bool:
+    subjects = statement.get("subject")
+    if not isinstance(subjects, list) or not subjects:
+        return False
+    for subject in subjects:
+        if not isinstance(subject, dict):
+            continue
+        digest_info = subject.get("digest")
+        sha512 = digest_info.get("sha512") if isinstance(digest_info, dict) else None
+        if (
+            subject.get("name") == expected_purl
+            and isinstance(sha512, str)
+            and hmac.compare_digest(sha512.lower(), expected_sha512_hex.lower())
+        ):
+            return True
+    return False
+
+
+def download_and_verify_tarball(
+    spec: AgentSpec,
+    version: str,
+    tarball_url: str,
+    integrity: str,
+    destination: Path | None = None,
+    max_attempts: int = REGISTRY_MAX_ATTEMPTS,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> str:
     require_registry_url(tarball_url, "tarball URL")
     expected_hex = sri_sha512_to_hex(integrity)
+    if max_attempts < 1:
+        raise WatchError("max_attempts must be positive")
     with tempfile.TemporaryDirectory(prefix=f"codebox-{spec.key}-tarball-") as temporary:
         archive_path = Path(temporary) / f"{spec.key}-{version}.tgz"
-        digest = hashlib.sha512()
-        size = 0
-        request = urllib.request.Request(tarball_url, headers={"User-Agent": USER_AGENT})
-        try:
-            with urllib.request.urlopen(request, timeout=90) as response, archive_path.open("wb") as output:
-                while chunk := response.read(1024 * 1024):
-                    size += len(chunk)
-                    if size > MAX_ARCHIVE_BYTES:
-                        raise WatchError(f"tarball exceeds {MAX_ARCHIVE_BYTES}-byte limit")
-                    digest.update(chunk)
-                    output.write(chunk)
-        except WatchError:
-            raise
-        except Exception as error:
-            raise WatchError(f"download {tarball_url}: {error}") from error
+        actual_hex = ""
+        for attempt in range(1, max_attempts + 1):
+            digest = hashlib.sha512()
+            size = 0
+            request = urllib.request.Request(tarball_url, headers={"User-Agent": USER_AGENT})
+            try:
+                with urllib.request.urlopen(request, timeout=90) as response, archive_path.open("wb") as output:
+                    while chunk := response.read(1024 * 1024):
+                        size += len(chunk)
+                        if size > MAX_ARCHIVE_BYTES:
+                            raise WatchError(f"tarball exceeds {MAX_ARCHIVE_BYTES}-byte limit")
+                        digest.update(chunk)
+                        output.write(chunk)
+                actual_hex = digest.hexdigest()
+                break
+            except WatchError:
+                raise
+            except Exception as error:
+                if attempt < max_attempts and is_retryable_registry_error(error):
+                    sleep_fn(REGISTRY_RETRY_BASE_SECONDS * (2 ** (attempt - 1)))
+                    continue
+                raise WatchError(f"download {tarball_url}: {error}") from error
 
-        actual_hex = digest.hexdigest()
         if not hmac.compare_digest(actual_hex, expected_hex):
             raise WatchError(f"tarball SHA-512 mismatch: got {actual_hex}, expected {expected_hex}")
 
@@ -384,26 +451,30 @@ def download_and_verify_tarball(spec: AgentSpec, version: str, tarball_url: str,
         )
         if not has_bin:
             raise WatchError(f"tarball package.json is missing expected bin entry {spec.bin_name!r}")
+        if destination is not None:
+            shutil.copyfile(archive_path, destination)
     return actual_hex
 
 
-def verify_provenance_attestation(
+def extract_provenance_bundle(
     spec: AgentSpec,
     version: str,
     attestations_url: str,
     expected_sha512_hex: str,
-) -> dict[str, str]:
+) -> tuple[dict[str, str], dict]:
     document = fetch_json(attestations_url)
     entries = document.get("attestations")
     if not isinstance(entries, list):
         raise WatchError("npm attestations payload is missing attestations list")
 
-    expected_purl = f"pkg:npm/{urllib.parse.quote(spec.npm_package, safe='/')}@{version}"
+    expected_purl = expected_npm_purl(spec, version)
     for entry in entries:
         if not isinstance(entry, dict) or entry.get("predicateType") != SLSA_PROVENANCE_V1:
             continue
         bundle = entry.get("bundle")
-        envelope = bundle.get("dsseEnvelope") if isinstance(bundle, dict) else None
+        if not isinstance(bundle, dict):
+            raise WatchError("SLSA provenance attestation is missing Sigstore bundle")
+        envelope = bundle.get("dsseEnvelope")
         payload_b64 = envelope.get("payload") if isinstance(envelope, dict) else None
         if not isinstance(payload_b64, str):
             raise WatchError("SLSA provenance attestation is missing dsseEnvelope.payload")
@@ -413,24 +484,7 @@ def verify_provenance_attestation(
             raise WatchError(f"invalid SLSA provenance DSSE payload: {error}") from error
         if statement.get("predicateType") != SLSA_PROVENANCE_V1:
             raise WatchError("SLSA statement predicateType mismatch")
-
-        subjects = statement.get("subject")
-        if not isinstance(subjects, list) or not subjects:
-            raise WatchError("SLSA provenance statement has no subjects")
-        matched_subject = False
-        for subject in subjects:
-            if not isinstance(subject, dict):
-                continue
-            digest_info = subject.get("digest")
-            sha512 = digest_info.get("sha512") if isinstance(digest_info, dict) else None
-            if (
-                subject.get("name") == expected_purl
-                and isinstance(sha512, str)
-                and hmac.compare_digest(sha512.lower(), expected_sha512_hex.lower())
-            ):
-                matched_subject = True
-                break
-        if not matched_subject:
+        if not statement_matches_subject(statement, expected_purl, expected_sha512_hex):
             raise WatchError(f"SLSA provenance subject does not match {expected_purl} and expected SHA-512")
 
         predicate = statement.get("predicate")
@@ -453,60 +507,132 @@ def verify_provenance_attestation(
             )
         if not isinstance(builder_id, str) or not builder_id.startswith(GITHUB_HOSTED_BUILDER_PREFIX):
             raise WatchError(f"SLSA provenance builder = {builder_id!r}, expected GitHub-hosted Actions runner")
-        return {
-            "repository": repo_url,
-            "workflow_path": str(workflow_path),
-            "workflow_ref": str(workflow_ref),
-            "builder_id": builder_id,
-        }
+        return (
+            {
+                "repository": repo_url,
+                "workflow_path": str(workflow_path),
+                "workflow_ref": str(workflow_ref),
+                "builder_id": builder_id,
+            },
+            bundle,
+        )
 
     raise WatchError(f"no {SLSA_PROVENANCE_V1} attestation found for {spec.npm_package}@{version}")
 
 
-def verify_npm_signatures(spec: AgentSpec, version: str) -> None:
-    """Cryptographically verify registry signatures and Sigstore attestations via npm without running scripts."""
-    with tempfile.TemporaryDirectory(prefix=f"codebox-{spec.key}-sig-") as temporary:
-        temp_path = Path(temporary)
-        (temp_path / "package.json").write_text('{"name":"codebox-sig-verify","private":true}\n')
-        install_cmd = [
-            "npm",
-            "install",
-            "--ignore-scripts",
-            "--no-audit",
-            "--no-fund",
-            "--omit=optional",
-            f"{spec.npm_package}@{version}",
+def verify_provenance_attestation(
+    spec: AgentSpec,
+    version: str,
+    attestations_url: str,
+    expected_sha512_hex: str,
+) -> dict[str, str]:
+    provenance, _ = extract_provenance_bundle(spec, version, attestations_url, expected_sha512_hex)
+    return provenance
+
+
+def verify_sigstore_attestation(
+    spec: AgentSpec,
+    version: str,
+    archive_path: Path,
+    bundle: dict,
+    expected_sha512_hex: str,
+    expected_workflow_ref: str = "",
+) -> None:
+    """Cryptographically verify the downloaded npm tarball against its SLSA v1 Sigstore bundle via gh."""
+    with tempfile.TemporaryDirectory(prefix=f"codebox-{spec.key}-bundle-") as temporary:
+        bundle_path = Path(temporary) / f"{spec.key}-{version}.sigstore.json"
+        bundle_path.write_text(json.dumps(bundle) + "\n")
+        verify_cmd = [
+            "gh",
+            "attestation",
+            "verify",
+            str(archive_path),
+            "--bundle",
+            str(bundle_path),
+            "--repo",
+            spec.upstream_repo,
+            "--digest-alg",
+            "sha512",
+            "--deny-self-hosted-runners",
+            "--predicate-type",
+            SLSA_PROVENANCE_V1,
+            "--cert-oidc-issuer",
+            GITHUB_OIDC_ISSUER,
+            "--format",
+            "json",
         ]
         try:
-            subprocess.run(install_cmd, cwd=temp_path, check=True, capture_output=True, text=True)
+            result = subprocess.run(verify_cmd, check=True, capture_output=True, text=True)
         except (OSError, subprocess.CalledProcessError) as error:
             stderr = getattr(error, "stderr", "")
-            raise WatchError(f"npm install for signature verification failed: {error} {stderr}".strip()) from error
+            raise WatchError(f"gh attestation verify failed: {error} {stderr}".strip()) from error
 
-        audit_cmd = ["npm", "audit", "signatures", "--json"]
-        try:
-            result = subprocess.run(audit_cmd, cwd=temp_path, check=True, capture_output=True, text=True)
-        except (OSError, subprocess.CalledProcessError) as error:
-            stderr = getattr(error, "stderr", "")
-            raise WatchError(f"npm audit signatures failed: {error} {stderr}".strip()) from error
-        try:
-            report = json.loads(result.stdout)
-        except json.JSONDecodeError as error:
-            raise WatchError(f"invalid npm audit signatures JSON: {error}") from error
-        invalid = report.get("invalid", [])
-        missing = report.get("missing", [])
-        if invalid or missing:
+    try:
+        verified_entries = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise WatchError(f"invalid gh attestation verify JSON: {error}") from error
+    if not isinstance(verified_entries, list) or not verified_entries:
+        raise WatchError("gh attestation verify returned no verified attestations")
+
+    expected_purl = expected_npm_purl(spec, version)
+    for item in verified_entries:
+        if not isinstance(item, dict):
+            continue
+        vr = item.get("verificationResult")
+        if not isinstance(vr, dict):
+            continue
+        cert = vr.get("signature", {}).get("certificate", {}) if isinstance(vr.get("signature"), dict) else {}
+        if not isinstance(cert, dict):
+            continue
+        if cert.get("issuer") != GITHUB_OIDC_ISSUER:
+            raise WatchError(f"attestation certificate issuer = {cert.get('issuer')!r}, expected {GITHUB_OIDC_ISSUER!r}")
+        if cert.get("sourceRepositoryURI") != spec.provenance_repo_url:
             raise WatchError(
-                f"npm audit signatures rejected package tree (invalid={len(invalid)}, missing={len(missing)})"
+                f"attestation certificate repository = {cert.get('sourceRepositoryURI')!r}, "
+                f"expected {spec.provenance_repo_url!r}"
             )
+        if cert.get("runnerEnvironment") != "github-hosted":
+            raise WatchError(
+                f"attestation certificate runnerEnvironment = {cert.get('runnerEnvironment')!r}, expected 'github-hosted'"
+            )
+        cert_ref = cert.get("sourceRepositoryRef")
+        if expected_workflow_ref and isinstance(cert_ref, str) and cert_ref and cert_ref != expected_workflow_ref:
+            raise WatchError(
+                f"attestation certificate ref = {cert_ref!r} disagrees with statement ref {expected_workflow_ref!r}"
+            )
+        timestamps = vr.get("verifiedTimestamps")
+        if not isinstance(timestamps, list) or not timestamps:
+            raise WatchError("attestation is missing verified transparency timestamps")
+        statement = vr.get("statement")
+        if not isinstance(statement, dict) or statement.get("predicateType") != SLSA_PROVENANCE_V1:
+            raise WatchError("verified attestation statement predicateType mismatch")
+        if statement_matches_subject(statement, expected_purl, expected_sha512_hex):
+            return
+
+    raise WatchError(f"verified Sigstore attestation subject does not match {expected_purl} and expected SHA-512")
 
 
 def verify_release(spec: AgentSpec, metadata: dict) -> dict[str, str]:
     version = metadata.get("candidate_version", "")
     parse_semver(version)
-    sha512_hex = download_and_verify_tarball(spec, version, metadata["tarball_url"], metadata["integrity"])
-    provenance = verify_provenance_attestation(spec, version, metadata["attestations_url"], sha512_hex)
-    verify_npm_signatures(spec, version)
+    with tempfile.TemporaryDirectory(prefix=f"codebox-{spec.key}-verify-") as temporary:
+        archive_path = Path(temporary) / f"{spec.key}-{version}.tgz"
+        sha512_hex = download_and_verify_tarball(
+            spec,
+            version,
+            metadata["tarball_url"],
+            metadata["integrity"],
+            destination=archive_path,
+        )
+        provenance, bundle = extract_provenance_bundle(spec, version, metadata["attestations_url"], sha512_hex)
+        verify_sigstore_attestation(
+            spec,
+            version,
+            archive_path,
+            bundle,
+            sha512_hex,
+            expected_workflow_ref=provenance["workflow_ref"],
+        )
     return {
         "sha512_hex": sha512_hex,
         **provenance,
@@ -568,7 +694,7 @@ def open_or_find_issue(spec: AgentSpec, metadata: dict, verified: dict[str, str]
         "Verification performed before opening this issue:\n"
         "1. Downloaded the npm tarball from `https://registry.npmjs.org/` and matched its SHA-512 against `dist.integrity` and the SLSA v1 provenance subject.\n"
         "2. Verified `package/package.json` metadata and expected CLI binary entry (`" + spec.bin_name + "`).\n"
-        "3. Verified npm registry signatures and Sigstore attestations via `npm audit signatures` (`--ignore-scripts`).\n\n"
+        "3. Cryptographically verified the Sigstore SLSA v1 provenance bundle against the downloaded tarball via `gh attestation verify` (`--digest-alg sha512 --deny-self-hosted-runners`).\n\n"
         "Automation and review:\n"
         f"1. The watcher prepares one signed draft PR updating all {spec.display_name} pins, tests, and documentation together.\n"
         "2. Marking the draft ready for review starts the required hosted CI and review checks. Merging remains manual.\n"
@@ -640,7 +766,7 @@ def write_pr_body(
     path.write_text(
         f"Prepare the coordinated {spec.display_name} (`{spec.npm_package}`) update from v{old} to v{new}. "
         "The npm tarball was downloaded, checked against `dist.integrity` and the SLSA v1 provenance subject, "
-        "and cryptographically verified via `npm audit signatures` (`--ignore-scripts`).\n\n"
+        "and cryptographically verified via `gh attestation verify` (`--digest-alg sha512 --deny-self-hosted-runners`).\n\n"
         "This PR stays a draft so review remains explicit. Marking it ready for review triggers the required hosted CI checks. "
         f"Review the [upstream release](https://github.com/{spec.upstream_repo}/releases/tag/v{new}) and "
         f"[changes since v{old}](https://github.com/{spec.upstream_repo}/compare/v{old}...v{new}).\n"
