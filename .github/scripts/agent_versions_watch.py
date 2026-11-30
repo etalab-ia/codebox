@@ -64,7 +64,7 @@ AGENT_SPECS: dict[str, AgentSpec] = {
         bin_name="opencode",
         upstream_repo="anomalyco/opencode",
         provenance_repo_url="https://github.com/anomalyco/opencode",
-        issue_title_prefix="Mise à jour d'OpenCode",
+        issue_title_prefix="OpenCode update",
         branch_prefix="automation/opencode-v",
         commit_prefix="chore(opencode): update OpenCode to v",
         pin_file="apps/codebox/internal/codebox/opencodeconfig.go",
@@ -149,7 +149,7 @@ AGENT_SPECS: dict[str, AgentSpec] = {
         bin_name="pi",
         upstream_repo="earendil-works/pi",
         provenance_repo_url="https://github.com/earendil-works/pi",
-        issue_title_prefix="Mise à jour de Pi",
+        issue_title_prefix="Pi update",
         branch_prefix="automation/pi-v",
         commit_prefix="chore(pi): update Pi to v",
         pin_file="apps/codebox/internal/codebox/harness.go",
@@ -514,7 +514,7 @@ def verify_release(spec: AgentSpec, metadata: dict) -> dict[str, str]:
 
 
 def issue_title_for(spec: AgentSpec, version: str) -> str:
-    return f"{spec.issue_title_prefix} : v{version} disponible"
+    return f"{spec.issue_title_prefix}: v{version} available"
 
 
 def open_or_find_issue(spec: AgentSpec, metadata: dict, verified: dict[str, str], issue_body_path: Path) -> int:

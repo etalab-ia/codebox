@@ -340,6 +340,8 @@ class IssueAndUpdateTest(unittest.TestCase):
             "workflow_ref": "refs/heads/dev",
         }
         title = WATCH.issue_title_for(spec, "2.4.0")
+        self.assertEqual(title, "OpenCode update: v2.4.0 available")
+        self.assertEqual(WATCH.issue_title_for(WATCH.AGENT_SPECS["pi"], "1.6.0"), "Pi update: v1.6.0 available")
         body_path = Path(tempfile.mkdtemp()) / "issue.md"
         self.addCleanup(shutil.rmtree, body_path.parent)
 
