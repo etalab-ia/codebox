@@ -208,6 +208,64 @@ type providerList struct {
 	} `json:"data"`
 }
 
+type pluginList struct {
+	Data []struct {
+		ID    string `json:"id"`
+		State struct {
+			Status string `json:"status"`
+		} `json:"state"`
+	} `json:"data"`
+}
+
+var (
+	backendPluginSettleTimeout = 5 * time.Second
+	backendPluginPollInterval  = 50 * time.Millisecond
+)
+
+// awaitBackendConfigPlugins waits briefly for a cold OpenCode 2.4+ location to
+// finish activating its built-in provider and policy plugins before querying
+// /api/provider. Endpoints that do not expose /api/plugin (non-200 or non-JSON)
+// return immediately so minimal test stubs and older servers are unaffected.
+func awaitBackendConfigPlugins(ctx context.Context, client *http.Client, endpoint, username, password string) error {
+	deadline := time.Now().Add(backendPluginSettleTimeout)
+	for {
+		body, status, err := fetch(ctx, client, endpoint, username, password, "/api/plugin")
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return nil
+		}
+		if status != http.StatusOK || strings.TrimSpace(body) == "" {
+			return nil
+		}
+		var plugins pluginList
+		if json.Unmarshal([]byte(body), &plugins) != nil || plugins.Data == nil {
+			return nil
+		}
+		var providerSettled, policySettled bool
+		for _, p := range plugins.Data {
+			switch p.ID {
+			case "opencode.config.provider":
+				providerSettled = p.State.Status == "active" || p.State.Status == "failed"
+			case "opencode.config.policy":
+				policySettled = p.State.Status == "active" || p.State.Status == "failed"
+			}
+		}
+		if providerSettled && policySettled {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return nil
+		}
+		select {
+		case <-time.After(backendPluginPollInterval):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
 // ReportRunningHealth prints an accurate status line for a runtime that is
 // already running. Without this, `start`/`code` would silently report success
 // on a sandbox whose backend has died, and the caller would then wait out the
@@ -233,6 +291,10 @@ func CheckBackend(ctx context.Context, client *http.Client, endpoint, username, 
 		return err
 	}
 	fmt.Println(body)
+
+	if err := awaitBackendConfigPlugins(ctx, client, endpoint, username, password); err != nil {
+		return err
+	}
 
 	var pl providerList
 	if err := FetchJSON(ctx, client, endpoint, username, password, "/api/provider", &pl); err != nil {
