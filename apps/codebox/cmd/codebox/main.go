@@ -1444,7 +1444,7 @@ func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, in
 	}
 	// Fail before starting a runtime rather than after, when the TUI cannot open.
 	if _, err := exec.LookPath("opencode"); err != nil {
-		return 0, fmt.Errorf("la CLI 'opencode' est requise pour attacher l'interface mais est introuvable dans le PATH ; installez-la avec 'npm install -g @opencode/cli@2.2.5'")
+		return 0, fmt.Errorf("la CLI 'opencode' est requise pour attacher l'interface mais est introuvable dans le PATH ; installez-la avec 'npm install -g @opencode/cli@%s'", codebox.OpenCodeVersion)
 	}
 	// Microsandbox's launch report has already waited before saving its timing.
 	if d.Launch == nil {
