@@ -232,20 +232,127 @@ class VerificationSecurityTest(unittest.TestCase):
             info = WATCH.verify_provenance_attestation(spec, "1.6.0", url, sha)
             self.assertEqual(info["repository"], spec.provenance_repo_url)
 
-    def test_npm_signatures_uses_ignore_scripts_and_fails_on_invalid(self):
-        spec = WATCH.AGENT_SPECS["opencode"]
-        calls = []
+    def test_fetch_json_retries_transient_non_json_and_5xx_but_not_404(self):
+        url = "https://registry.npmjs.org/-/npm/v1/attestations/@earendil-works%2Fpi-coding-agent@1.6.0"
+        sleeps: list[float] = []
+        responses = [
+            io.BytesIO(b"OK\n"),
+            WATCH.urllib.error.HTTPError(url, 502, "Bad Gateway", hdrs=None, fp=None),
+            io.BytesIO(b'{"attestations":[]}'),
+        ]
+        with mock.patch.object(WATCH.urllib.request, "urlopen", side_effect=responses) as urlopen:
+            doc = WATCH.fetch_json(url, max_attempts=4, sleep_fn=sleeps.append)
+        self.assertEqual(doc, {"attestations": []})
+        self.assertEqual(urlopen.call_count, 3)
+        self.assertEqual(sleeps, [1.0, 2.0])
 
-        def fake_run(cmd, cwd, check, capture_output, text):
+        sleeps.clear()
+        not_found = WATCH.urllib.error.HTTPError(url, 404, "Not Found", hdrs=None, fp=None)
+        with mock.patch.object(WATCH.urllib.request, "urlopen", side_effect=not_found) as urlopen:
+            with self.assertRaisesRegex(WATCH.WatchError, "404"):
+                WATCH.fetch_json(url, max_attempts=4, sleep_fn=sleeps.append)
+        self.assertEqual(urlopen.call_count, 1)
+        self.assertEqual(sleeps, [])
+
+    def test_sigstore_attestation_verifies_via_gh_and_fails_closed_on_policy_mismatches(self):
+        spec = WATCH.AGENT_SPECS["pi"]
+        tarball = make_tarball({"name": spec.npm_package, "version": "1.6.0", "bin": {"pi": "dist/cli.js"}})
+        sri, sha = sri_for(tarball)
+        purl = WATCH.expected_npm_purl(spec, "1.6.0")
+        att_doc = make_attestation_doc(
+            spec.npm_package,
+            "1.6.0",
+            sha,
+            spec.provenance_repo_url,
+            workflow_ref="refs/tags/v1.6.0",
+        )
+
+        def make_gh_output(
+            repo_uri: str = spec.provenance_repo_url,
+            runner_env: str = "github-hosted",
+            issuer: str = WATCH.GITHUB_OIDC_ISSUER,
+            cert_ref: str = "refs/tags/v1.6.0",
+            subject_sha: str = sha,
+            timestamps: list[dict] | None = None,
+        ) -> str:
+            return json.dumps(
+                [
+                    {
+                        "verificationResult": {
+                            "signature": {
+                                "certificate": {
+                                    "issuer": issuer,
+                                    "sourceRepositoryURI": repo_uri,
+                                    "runnerEnvironment": runner_env,
+                                    "sourceRepositoryRef": cert_ref,
+                                }
+                            },
+                            "verifiedTimestamps": [{"timestamp": "2026-11-20T11:09:15Z"}]
+                            if timestamps is None
+                            else timestamps,
+                            "statement": {
+                                "predicateType": WATCH.SLSA_PROVENANCE_V1,
+                                "subject": [{"name": purl, "digest": {"sha512": subject_sha}}],
+                            },
+                        }
+                    }
+                ]
+            )
+
+        calls: list[list[str]] = []
+
+        def ok_run(cmd, check, capture_output, text):
             calls.append(cmd)
-            if cmd[:3] == ["npm", "audit", "signatures"]:
-                return subprocess.CompletedProcess(cmd, 0, stdout='{"invalid":[{"name":"x"}],"missing":[]}', stderr="")
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            self.assertEqual(cmd[:3], ["gh", "attestation", "verify"])
+            bundle_idx = cmd.index("--bundle") + 1
+            self.assertTrue(Path(cmd[bundle_idx]).is_file())
+            self.assertTrue(Path(cmd[3]).is_file())
+            return subprocess.CompletedProcess(cmd, 0, stdout=make_gh_output(), stderr="")
 
-        with mock.patch.object(WATCH.subprocess, "run", side_effect=fake_run):
-            with self.assertRaisesRegex(WATCH.WatchError, "invalid=1"):
-                WATCH.verify_npm_signatures(spec, "2.4.0")
-        self.assertIn("--ignore-scripts", calls[0])
+        metadata = {
+            "candidate_version": "1.6.0",
+            "tarball_url": "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-1.6.0.tgz",
+            "integrity": sri,
+            "attestations_url": "https://registry.npmjs.org/-/npm/v1/attestations/@earendil-works%2Fpi-coding-agent@1.6.0",
+        }
+        with (
+            mock.patch.object(WATCH.urllib.request, "urlopen", return_value=io.BytesIO(tarball)),
+            mock.patch.object(WATCH, "fetch_json", return_value=att_doc),
+            mock.patch.object(WATCH.subprocess, "run", side_effect=ok_run),
+        ):
+            verified = WATCH.verify_release(spec, metadata)
+        self.assertEqual(verified["sha512_hex"], sha)
+        self.assertEqual(len(calls), 1)
+        for flag in ("--digest-alg", "sha512", "--deny-self-hosted-runners", "--repo", spec.upstream_repo):
+            self.assertIn(flag, calls[0])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            archive_path = Path(tmp) / "pkg.tgz"
+            archive_path.write_bytes(tarball)
+            bundle = att_doc["attestations"][0]["bundle"]
+
+            for bad_out, expected_err in (
+                (make_gh_output(repo_uri="https://github.com/attacker/pi"), "certificate repository"),
+                (make_gh_output(runner_env="self-hosted"), "runnerEnvironment"),
+                (make_gh_output(issuer="https://evil.example"), "certificate issuer"),
+                (make_gh_output(cert_ref="refs/heads/tampered"), "certificate ref"),
+                (make_gh_output(timestamps=[]), "verified transparency timestamps"),
+                (make_gh_output(subject_sha="00" * 64), "attestation subject"),
+            ):
+                with mock.patch.object(
+                    WATCH.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(["gh"], 0, stdout=bad_out, stderr=""),
+                ):
+                    with self.assertRaisesRegex(WATCH.WatchError, expected_err):
+                        WATCH.verify_sigstore_attestation(
+                            spec,
+                            "1.6.0",
+                            archive_path,
+                            bundle,
+                            sha,
+                            expected_workflow_ref="refs/tags/v1.6.0",
+                        )
 
 
 class IssueAndUpdateTest(unittest.TestCase):
