@@ -186,7 +186,11 @@ class ReleasePleaseConfigTest(unittest.TestCase):
             capture_output=True,
             check=True,
         )
-        self.assertEqual(server_res.stdout.strip(), "run_platforms=false")
+        server_scope = dict(line.split("=", 1) for line in server_res.stdout.strip().splitlines())
+        self.assertEqual(
+            server_scope,
+            {"run_check": "false", "run_platforms": "false", "run_artifacts": "false"},
+        )
 
         cli_res = subprocess.run(
             ["bash", str(SCOPE_SCRIPT), "pull_request"],
@@ -195,7 +199,11 @@ class ReleasePleaseConfigTest(unittest.TestCase):
             capture_output=True,
             check=True,
         )
-        self.assertEqual(cli_res.stdout.strip(), "run_platforms=true")
+        cli_scope = dict(line.split("=", 1) for line in cli_res.stdout.strip().splitlines())
+        self.assertEqual(
+            cli_scope,
+            {"run_check": "true", "run_platforms": "true", "run_artifacts": "true"},
+        )
 
 
 if __name__ == "__main__":
