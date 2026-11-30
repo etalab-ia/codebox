@@ -102,6 +102,22 @@ async function server(extra, fn) {
     await fn({url,request,json,child,logs:() => log});
   } finally { await stop(child); }
 }
+// OpenCode 2.4+ dropped server-side awaitPlugins from /api/provider and /api/model,
+// so cold locations return progressive snapshots until built-in config plugins settle.
+async function awaitConfigPlugins(json) {
+  let plugins;
+  for (let n=0;n<100;n++) {
+    plugins = await json('/api/plugin');
+    assert.ok(Array.isArray(plugins.data),'/api/plugin must return a data array');
+    const byId = new Map(plugins.data.map(p=>[p.id,p.state]));
+    for (const id of ['opencode.config.provider','opencode.config.policy']) {
+      if (byId.get(id)?.status === 'failed') assert.fail(`plugin ${id} failed: ${JSON.stringify(byId.get(id))}`);
+    }
+    if (byId.get('opencode.config.provider')?.status === 'active' && byId.get('opencode.config.policy')?.status === 'active') return plugins;
+    await sleep(100);
+  }
+  assert.fail(`location config plugins did not activate: ${JSON.stringify(plugins)}`);
+}
 (async () => {
 try {
   await test('pinned npm CLI version and supported backend/resume flags', () => {
@@ -128,6 +144,7 @@ try {
             if (expected.enabled === true) assert.notEqual(actual.disabled, true, `managed MCP ${name} disabled`);
           }
         }
+        await awaitConfigPlugins(json);
         const providers = (await json('/api/provider')).data;
         const models = (await json('/api/model')).data;
         assert.ok(!logs().includes('configuration normalization diagnostic'),`configuration diagnostics: ${logs()}`);
@@ -271,7 +288,7 @@ try {
     fs.copyFileSync(path.join(assetsDir, 'status-core.ts'), path.join(plugDir, 'status-core.ts'));
     await server({}, async ({json, logs}) => {
       docs(await json('/api/config'));
-      const plugins = await json('/api/plugin');
+      const plugins = await awaitConfigPlugins(json);
       assert.ok(Array.isArray(plugins.data));
       assert.ok(!logs().includes('configuration normalization diagnostic'), `configuration diagnostics: ${logs()}`);
     });
