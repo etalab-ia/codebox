@@ -1,0 +1,781 @@
+#!/usr/bin/env python3
+"""Watch upstream npm releases for OpenCode and Pi, verify provenance, and prepare draft PR updates."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tarfile
+import tempfile
+import urllib.parse
+import urllib.request
+
+NPM_REGISTRY_ORIGIN = "https://registry.npmjs.org"
+SLSA_PROVENANCE_V1 = "https://slsa.dev/provenance/v1"
+GITHUB_HOSTED_BUILDER_PREFIX = "https://github.com/actions/runner/"
+MAX_ARCHIVE_BYTES = 128 << 20
+STABLE_SEMVER_RE = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)$")
+SRI_SHA512_RE = re.compile(r"^sha512-([A-Za-z0-9+/=]+)$")
+USER_AGENT = "codebox-agent-versions-watch"
+
+
+class WatchError(RuntimeError):
+    """An upstream version resolution, verification, or update precondition failed."""
+
+
+@dataclass(frozen=True)
+class ReplacementRule:
+    relative_path: str
+    old_template: str
+    new_template: str
+    expected_count: int = 1
+
+
+@dataclass(frozen=True)
+class AgentSpec:
+    key: str
+    display_name: str
+    npm_package: str
+    bin_name: str
+    upstream_repo: str
+    provenance_repo_url: str
+    issue_title_prefix: str
+    branch_prefix: str
+    commit_prefix: str
+    pin_file: str
+    pin_regex: str
+    replacements: tuple[ReplacementRule, ...]
+
+
+AGENT_SPECS: dict[str, AgentSpec] = {
+    "opencode": AgentSpec(
+        key="opencode",
+        display_name="OpenCode",
+        npm_package="@opencode/cli",
+        bin_name="opencode",
+        upstream_repo="anomalyco/opencode",
+        provenance_repo_url="https://github.com/anomalyco/opencode",
+        issue_title_prefix="OpenCode update",
+        branch_prefix="automation/opencode-v",
+        commit_prefix="chore(opencode): update OpenCode to v",
+        pin_file="apps/codebox/internal/codebox/opencodeconfig.go",
+        pin_regex=r'const OpenCodeVersion = "([0-9]+\.[0-9]+\.[0-9]+)"',
+        replacements=(
+            ReplacementRule(
+                "apps/codebox/internal/codebox/opencodeconfig.go",
+                'const OpenCodeVersion = "{old}"',
+                'const OpenCodeVersion = "{new}"',
+            ),
+            ReplacementRule(
+                "apps/codebox/tests/integration/opencode/pin.json",
+                '"version": "{old}"',
+                '"version": "{new}"',
+            ),
+            ReplacementRule(
+                "apps/codebox/tests/integration/opencode/README.md",
+                "`@opencode/cli@{old}`",
+                "`@opencode/cli@{new}`",
+            ),
+            ReplacementRule(
+                "apps/codebox/assets/agentvm-base-prep.sh",
+                "--version {old} --no-modify-path",
+                "--version {new} --no-modify-path",
+            ),
+            ReplacementRule(
+                "apps/codebox/tests/integration/guest-capabilities/pin.json",
+                '"opencode_version": "{old}"',
+                '"opencode_version": "{new}"',
+            ),
+            ReplacementRule(
+                "apps/codebox/tests/integration/guest-capabilities/run.sh",
+                "npm install -g @opencode/cli@{old}",
+                "npm install -g @opencode/cli@{new}",
+            ),
+            ReplacementRule(
+                "apps/codebox/tests/integration/guest-capabilities/run.sh",
+                '"opencode v{old}"',
+                '"opencode v{new}"',
+            ),
+            ReplacementRule(
+                "README.md",
+                "npm install -g @opencode/cli@{old}",
+                "npm install -g @opencode/cli@{new}",
+            ),
+            ReplacementRule(
+                "docs/installation.md",
+                "npm install -g @opencode/cli@{old}",
+                "npm install -g @opencode/cli@{new}",
+            ),
+            ReplacementRule(
+                "docs/runtime-agent-vm.md",
+                "OpenCode v{old}",
+                "OpenCode v{new}",
+            ),
+            ReplacementRule(
+                "docs/runtime-tart.md",
+                "**OpenCode v{old}**",
+                "**OpenCode v{new}**",
+            ),
+            ReplacementRule(
+                "docs/usage.md",
+                "**OpenCode v{old}**",
+                "**OpenCode v{new}**",
+            ),
+            ReplacementRule(
+                "docs/usage.md",
+                "@opencode/cli@{old}",
+                "@opencode/cli@{new}",
+            ),
+            ReplacementRule(
+                "docs/usage.md",
+                "fournir v{old}",
+                "fournir v{new}",
+            ),
+        ),
+    ),
+    "pi": AgentSpec(
+        key="pi",
+        display_name="Pi",
+        npm_package="@earendil-works/pi-coding-agent",
+        bin_name="pi",
+        upstream_repo="earendil-works/pi",
+        provenance_repo_url="https://github.com/earendil-works/pi",
+        issue_title_prefix="Pi update",
+        branch_prefix="automation/pi-v",
+        commit_prefix="chore(pi): update Pi to v",
+        pin_file="apps/codebox/internal/codebox/harness.go",
+        pin_regex=r'PiVersion = "([0-9]+\.[0-9]+\.[0-9]+)"',
+        replacements=(
+            ReplacementRule(
+                "apps/codebox/internal/codebox/harness.go",
+                'PiVersion = "{old}"',
+                'PiVersion = "{new}"',
+            ),
+            ReplacementRule(
+                "apps/codebox/internal/codebox/pi_runtime_test.go",
+                'PiVersion != "{old}"',
+                'PiVersion != "{new}"',
+            ),
+            ReplacementRule(
+                "apps/codebox/internal/codebox/pi_runtime_test.go",
+                "@earendil-works/pi-coding-agent@{old}",
+                "@earendil-works/pi-coding-agent@{new}",
+            ),
+        ),
+    ),
+}
+
+
+def parse_semver(version: str) -> tuple[int, int, int]:
+    match = STABLE_SEMVER_RE.fullmatch(version)
+    if not match:
+        raise WatchError(f"not a stable semantic version: {version!r}")
+    return int(match.group(1)), int(match.group(2)), int(match.group(3))
+
+
+def parse_iso8601(timestamp: str) -> datetime:
+    if not isinstance(timestamp, str) or not timestamp:
+        raise WatchError(f"invalid publish timestamp: {timestamp!r}")
+    normalized = timestamp[:-1] + "+00:00" if timestamp.endswith("Z") else timestamp
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError as error:
+        raise WatchError(f"invalid publish timestamp {timestamp!r}: {error}") from error
+    if parsed.tzinfo is None:
+        raise WatchError(f"publish timestamp lacks timezone: {timestamp!r}")
+    return parsed.astimezone(timezone.utc)
+
+
+def read_pinned_version(repo_root: Path, spec: AgentSpec) -> str:
+    path = repo_root / spec.pin_file
+    try:
+        content = path.read_text()
+    except OSError as error:
+        raise WatchError(f"read {spec.pin_file}: {error}") from error
+    matches = re.findall(spec.pin_regex, content)
+    if len(matches) != 1:
+        raise WatchError(f"{spec.pin_file}: expected 1 pinned version match, found {len(matches)}")
+    parse_semver(matches[0])
+    return matches[0]
+
+
+def require_registry_url(url: str, label: str) -> str:
+    if not isinstance(url, str):
+        raise WatchError(f"{label} must be a string URL")
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or parsed.netloc != "registry.npmjs.org":
+        raise WatchError(f"{label} must be on {NPM_REGISTRY_ORIGIN}, got {url!r}")
+    return url
+
+
+def fetch_json(url: str, timeout: int = 60) -> dict:
+    require_registry_url(url, "registry JSON URL")
+    request = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except Exception as error:
+        raise WatchError(f"fetch {url}: {error}") from error
+
+
+def fetch_npm_packument(package_name: str) -> dict:
+    encoded = urllib.parse.quote(package_name, safe="")
+    return fetch_json(f"{NPM_REGISTRY_ORIGIN}/{encoded}")
+
+
+def select_candidate_release(
+    packument: dict,
+    pinned_version: str,
+    min_age_days: int,
+    now: datetime | None = None,
+) -> dict:
+    if min_age_days < 0:
+        raise WatchError("min_age_days must be non-negative")
+    pinned_tuple = parse_semver(pinned_version)
+    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    cutoff = now_utc - timedelta(days=min_age_days)
+
+    dist_tags = packument.get("dist-tags")
+    versions = packument.get("versions")
+    times = packument.get("time")
+    if not isinstance(dist_tags, dict) or not isinstance(versions, dict) or not isinstance(times, dict):
+        raise WatchError("npm packument is missing dist-tags, versions, or time")
+
+    latest_version = dist_tags.get("latest")
+    if not isinstance(latest_version, str):
+        raise WatchError("npm packument is missing dist-tags.latest")
+    latest_tuple = parse_semver(latest_version)
+
+    eligible: list[tuple[tuple[int, int, int], str, str]] = []
+    for candidate, meta in versions.items():
+        if not STABLE_SEMVER_RE.fullmatch(candidate):
+            continue
+        if not isinstance(meta, dict):
+            continue
+        if meta.get("deprecated"):
+            continue
+        candidate_tuple = parse_semver(candidate)
+        if candidate_tuple <= pinned_tuple or candidate_tuple > latest_tuple:
+            continue
+        published_raw = times.get(candidate)
+        if not isinstance(published_raw, str):
+            continue
+        published_at = parse_iso8601(published_raw)
+        if published_at <= cutoff:
+            eligible.append((candidate_tuple, candidate, published_raw))
+
+    if not eligible:
+        return {
+            "pinned_version": pinned_version,
+            "latest_version": latest_version,
+            "latest_published_at": times.get(latest_version, ""),
+            "min_age_days": min_age_days,
+            "update_available": False,
+            "candidate_version": "",
+        }
+
+    eligible.sort(key=lambda item: item[0])
+    _, chosen_version, chosen_published = eligible[-1]
+    meta = versions[chosen_version]
+    dist = meta.get("dist")
+    if not isinstance(dist, dict):
+        raise WatchError(f"{chosen_version}: missing dist metadata")
+    tarball_url = require_registry_url(dist.get("tarball", ""), "tarball URL")
+    integrity = dist.get("integrity", "")
+    if not isinstance(integrity, str) or not SRI_SHA512_RE.fullmatch(integrity):
+        raise WatchError(f"{chosen_version}: dist.integrity must be a sha512 SRI string")
+    attestations = dist.get("attestations")
+    if not isinstance(attestations, dict):
+        raise WatchError(f"{chosen_version}: dist.attestations is missing")
+    attestations_url = require_registry_url(attestations.get("url", ""), "attestations URL")
+
+    return {
+        "pinned_version": pinned_version,
+        "latest_version": latest_version,
+        "latest_published_at": times.get(latest_version, ""),
+        "min_age_days": min_age_days,
+        "update_available": True,
+        "candidate_version": chosen_version,
+        "published_at": chosen_published,
+        "tarball_url": tarball_url,
+        "integrity": integrity,
+        "attestations_url": attestations_url,
+    }
+
+
+def sri_sha512_to_hex(integrity: str) -> str:
+    match = SRI_SHA512_RE.fullmatch(integrity)
+    if not match:
+        raise WatchError(f"unsupported SRI integrity format: {integrity!r}")
+    try:
+        raw = base64.b64decode(match.group(1), validate=True)
+    except Exception as error:
+        raise WatchError(f"invalid base64 in SRI integrity: {error}") from error
+    if len(raw) != 64:
+        raise WatchError(f"sha512 SRI digest must decode to 64 bytes, got {len(raw)}")
+    return raw.hex()
+
+
+def download_and_verify_tarball(spec: AgentSpec, version: str, tarball_url: str, integrity: str) -> str:
+    require_registry_url(tarball_url, "tarball URL")
+    expected_hex = sri_sha512_to_hex(integrity)
+    with tempfile.TemporaryDirectory(prefix=f"codebox-{spec.key}-tarball-") as temporary:
+        archive_path = Path(temporary) / f"{spec.key}-{version}.tgz"
+        digest = hashlib.sha512()
+        size = 0
+        request = urllib.request.Request(tarball_url, headers={"User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(request, timeout=90) as response, archive_path.open("wb") as output:
+                while chunk := response.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > MAX_ARCHIVE_BYTES:
+                        raise WatchError(f"tarball exceeds {MAX_ARCHIVE_BYTES}-byte limit")
+                    digest.update(chunk)
+                    output.write(chunk)
+        except WatchError:
+            raise
+        except Exception as error:
+            raise WatchError(f"download {tarball_url}: {error}") from error
+
+        actual_hex = digest.hexdigest()
+        if not hmac.compare_digest(actual_hex, expected_hex):
+            raise WatchError(f"tarball SHA-512 mismatch: got {actual_hex}, expected {expected_hex}")
+
+        try:
+            with tarfile.open(archive_path, mode="r:gz") as archive:
+                pkg_members = [
+                    member for member in archive.getmembers() if member.name == "package/package.json" and member.isfile()
+                ]
+                if len(pkg_members) != 1:
+                    raise WatchError(f"tarball must contain exactly one package/package.json, found {len(pkg_members)}")
+                extracted = archive.extractfile(pkg_members[0])
+                if extracted is None:
+                    raise WatchError("cannot read package/package.json from tarball")
+                package_json = json.loads(extracted.read().decode("utf-8"))
+        except WatchError:
+            raise
+        except (OSError, tarfile.TarError, json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise WatchError(f"inspect tarball: {error}") from error
+
+        if package_json.get("name") != spec.npm_package:
+            raise WatchError(
+                f"tarball package.json name = {package_json.get('name')!r}, expected {spec.npm_package!r}"
+            )
+        if package_json.get("version") != version:
+            raise WatchError(f"tarball package.json version = {package_json.get('version')!r}, expected {version!r}")
+        bin_field = package_json.get("bin")
+        has_bin = (isinstance(bin_field, dict) and spec.bin_name in bin_field) or (
+            isinstance(bin_field, str) and spec.bin_name == spec.npm_package.split("/")[-1]
+        )
+        if not has_bin:
+            raise WatchError(f"tarball package.json is missing expected bin entry {spec.bin_name!r}")
+    return actual_hex
+
+
+def verify_provenance_attestation(
+    spec: AgentSpec,
+    version: str,
+    attestations_url: str,
+    expected_sha512_hex: str,
+) -> dict[str, str]:
+    document = fetch_json(attestations_url)
+    entries = document.get("attestations")
+    if not isinstance(entries, list):
+        raise WatchError("npm attestations payload is missing attestations list")
+
+    expected_purl = f"pkg:npm/{urllib.parse.quote(spec.npm_package, safe='/')}@{version}"
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("predicateType") != SLSA_PROVENANCE_V1:
+            continue
+        bundle = entry.get("bundle")
+        envelope = bundle.get("dsseEnvelope") if isinstance(bundle, dict) else None
+        payload_b64 = envelope.get("payload") if isinstance(envelope, dict) else None
+        if not isinstance(payload_b64, str):
+            raise WatchError("SLSA provenance attestation is missing dsseEnvelope.payload")
+        try:
+            statement = json.loads(base64.b64decode(payload_b64, validate=True).decode("utf-8"))
+        except Exception as error:
+            raise WatchError(f"invalid SLSA provenance DSSE payload: {error}") from error
+        if statement.get("predicateType") != SLSA_PROVENANCE_V1:
+            raise WatchError("SLSA statement predicateType mismatch")
+
+        subjects = statement.get("subject")
+        if not isinstance(subjects, list) or not subjects:
+            raise WatchError("SLSA provenance statement has no subjects")
+        matched_subject = False
+        for subject in subjects:
+            if not isinstance(subject, dict):
+                continue
+            digest_info = subject.get("digest")
+            sha512 = digest_info.get("sha512") if isinstance(digest_info, dict) else None
+            if (
+                subject.get("name") == expected_purl
+                and isinstance(sha512, str)
+                and hmac.compare_digest(sha512.lower(), expected_sha512_hex.lower())
+            ):
+                matched_subject = True
+                break
+        if not matched_subject:
+            raise WatchError(f"SLSA provenance subject does not match {expected_purl} and expected SHA-512")
+
+        predicate = statement.get("predicate")
+        workflow = (
+            predicate.get("buildDefinition", {}).get("externalParameters", {}).get("workflow", {})
+            if isinstance(predicate, dict)
+            else {}
+        )
+        builder_id = (
+            predicate.get("runDetails", {}).get("builder", {}).get("id", "")
+            if isinstance(predicate, dict)
+            else ""
+        )
+        repo_url = workflow.get("repository", "") if isinstance(workflow, dict) else ""
+        workflow_path = workflow.get("path", "") if isinstance(workflow, dict) else ""
+        workflow_ref = workflow.get("ref", "") if isinstance(workflow, dict) else ""
+        if repo_url != spec.provenance_repo_url:
+            raise WatchError(
+                f"SLSA provenance repository = {repo_url!r}, expected {spec.provenance_repo_url!r}"
+            )
+        if not isinstance(builder_id, str) or not builder_id.startswith(GITHUB_HOSTED_BUILDER_PREFIX):
+            raise WatchError(f"SLSA provenance builder = {builder_id!r}, expected GitHub-hosted Actions runner")
+        return {
+            "repository": repo_url,
+            "workflow_path": str(workflow_path),
+            "workflow_ref": str(workflow_ref),
+            "builder_id": builder_id,
+        }
+
+    raise WatchError(f"no {SLSA_PROVENANCE_V1} attestation found for {spec.npm_package}@{version}")
+
+
+def verify_npm_signatures(spec: AgentSpec, version: str) -> None:
+    """Cryptographically verify registry signatures and Sigstore attestations via npm without running scripts."""
+    with tempfile.TemporaryDirectory(prefix=f"codebox-{spec.key}-sig-") as temporary:
+        temp_path = Path(temporary)
+        (temp_path / "package.json").write_text('{"name":"codebox-sig-verify","private":true}\n')
+        install_cmd = [
+            "npm",
+            "install",
+            "--ignore-scripts",
+            "--no-audit",
+            "--no-fund",
+            "--omit=optional",
+            f"{spec.npm_package}@{version}",
+        ]
+        try:
+            subprocess.run(install_cmd, cwd=temp_path, check=True, capture_output=True, text=True)
+        except (OSError, subprocess.CalledProcessError) as error:
+            stderr = getattr(error, "stderr", "")
+            raise WatchError(f"npm install for signature verification failed: {error} {stderr}".strip()) from error
+
+        audit_cmd = ["npm", "audit", "signatures", "--json"]
+        try:
+            result = subprocess.run(audit_cmd, cwd=temp_path, check=True, capture_output=True, text=True)
+        except (OSError, subprocess.CalledProcessError) as error:
+            stderr = getattr(error, "stderr", "")
+            raise WatchError(f"npm audit signatures failed: {error} {stderr}".strip()) from error
+        try:
+            report = json.loads(result.stdout)
+        except json.JSONDecodeError as error:
+            raise WatchError(f"invalid npm audit signatures JSON: {error}") from error
+        invalid = report.get("invalid", [])
+        missing = report.get("missing", [])
+        if invalid or missing:
+            raise WatchError(
+                f"npm audit signatures rejected package tree (invalid={len(invalid)}, missing={len(missing)})"
+            )
+
+
+def verify_release(spec: AgentSpec, metadata: dict) -> dict[str, str]:
+    version = metadata.get("candidate_version", "")
+    parse_semver(version)
+    sha512_hex = download_and_verify_tarball(spec, version, metadata["tarball_url"], metadata["integrity"])
+    provenance = verify_provenance_attestation(spec, version, metadata["attestations_url"], sha512_hex)
+    verify_npm_signatures(spec, version)
+    return {
+        "sha512_hex": sha512_hex,
+        **provenance,
+    }
+
+
+def issue_title_for(spec: AgentSpec, version: str) -> str:
+    return f"{spec.issue_title_prefix}: v{version} available"
+
+
+def open_or_find_issue(spec: AgentSpec, metadata: dict, verified: dict[str, str], issue_body_path: Path) -> int:
+    version = metadata["candidate_version"]
+    pinned = metadata["pinned_version"]
+    title = issue_title_for(spec, version)
+
+    list_cmd = [
+        "gh",
+        "issue",
+        "list",
+        "--state",
+        "open",
+        "--limit",
+        "100",
+        "--search",
+        f'"{spec.issue_title_prefix}" in:title',
+        "--json",
+        "number,title",
+    ]
+    try:
+        result = subprocess.run(list_cmd, check=True, capture_output=True, text=True)
+        issues = json.loads(result.stdout)
+    except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
+        raise WatchError(f"list open tracking issues: {error}") from error
+
+    matching = [item["number"] for item in issues if isinstance(item, dict) and item.get("title") == title]
+    if len(matching) > 1:
+        raise WatchError(f"expected at most one open tracking issue for v{version}, found {matching}")
+    if len(matching) == 1:
+        number = int(matching[0])
+        print(f"A tracking issue for {spec.display_name} v{version} is already open (#{number}).")
+        return number
+
+    latest_note = ""
+    latest_version = metadata.get("latest_version", "")
+    if latest_version and latest_version != version:
+        latest_note = (
+            f"- Latest upstream version (still within {metadata['min_age_days']}-day cooldown): "
+            f"`v{latest_version}` (published `{metadata.get('latest_published_at', 'unknown')}`)\n"
+        )
+
+    issue_body_path.write_text(
+        f"A new cooled upstream {spec.display_name} release (`{spec.npm_package}`) is available.\n\n"
+        f"- Pinned version: `v{pinned}`\n"
+        f"- Eligible upstream version: `v{version}` (published `{metadata['published_at']}`)\n"
+        f"{latest_note}"
+        f"- Tarball SRI integrity: `{metadata['integrity']}`\n"
+        f"- SLSA v1 provenance: `{verified['repository']}` (`{verified['workflow_path']}` @ `{verified['workflow_ref']}`)\n"
+        f"- Upstream diff: https://github.com/{spec.upstream_repo}/compare/v{pinned}...v{version}\n\n"
+        "Verification performed before opening this issue:\n"
+        "1. Downloaded the npm tarball from `https://registry.npmjs.org/` and matched its SHA-512 against `dist.integrity` and the SLSA v1 provenance subject.\n"
+        "2. Verified `package/package.json` metadata and expected CLI binary entry (`" + spec.bin_name + "`).\n"
+        "3. Verified npm registry signatures and Sigstore attestations via `npm audit signatures` (`--ignore-scripts`).\n\n"
+        "Automation and review:\n"
+        f"1. The watcher prepares one signed draft PR updating all {spec.display_name} pins, tests, and documentation together.\n"
+        "2. Marking the draft ready for review starts the required hosted CI and review checks. Merging remains manual.\n"
+    )
+
+    create_cmd = [
+        "gh",
+        "issue",
+        "create",
+        "--title",
+        title,
+        "--label",
+        "enhancement",
+        "--body-file",
+        str(issue_body_path),
+    ]
+    try:
+        created = subprocess.run(create_cmd, check=True, capture_output=True, text=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        stderr = getattr(error, "stderr", "")
+        raise WatchError(f"create tracking issue: {error} {stderr}".strip()) from error
+    issue_url = created.stdout.strip()
+    tail = issue_url.rsplit("/", 1)[-1]
+    if not tail.isdigit():
+        raise WatchError(f"could not parse created tracking issue number from {issue_url!r}")
+    print(issue_url)
+    return int(tail)
+
+
+def replace_exact(
+    contents: dict[Path, str],
+    root: Path,
+    relative: str,
+    old: str,
+    new: str,
+    expected_count: int = 1,
+) -> None:
+    path = root / relative
+    text = contents.get(path)
+    if text is None:
+        try:
+            text = path.read_text()
+        except OSError as error:
+            raise WatchError(f"read {relative}: {error}") from error
+    actual_count = text.count(old)
+    if actual_count != expected_count:
+        raise WatchError(f"{relative}: expected {expected_count} occurrences of {old!r}, found {actual_count}")
+    contents[path] = text.replace(old, new)
+
+
+def write_pr_body(
+    path: Path,
+    spec: AgentSpec,
+    metadata: dict,
+    verified: dict[str, str],
+    issue_number: int,
+) -> None:
+    old = metadata["pinned_version"]
+    new = metadata["candidate_version"]
+    latest_version = metadata.get("latest_version", "")
+    cooldown_line = ""
+    if latest_version and latest_version != new:
+        cooldown_line = (
+            f"\nNote: `{spec.npm_package}@{latest_version}` is already published on npm "
+            f"(`{metadata.get('latest_published_at', 'unknown')}`) but remains within the "
+            f"{metadata['min_age_days']}-day release cooldown.\n"
+        )
+    updated_files = "\n".join(f"- `{file_path}`" for file_path in dict.fromkeys(r.relative_path for r in spec.replacements))
+    path.write_text(
+        f"Prepare the coordinated {spec.display_name} (`{spec.npm_package}`) update from v{old} to v{new}. "
+        "The npm tarball was downloaded, checked against `dist.integrity` and the SLSA v1 provenance subject, "
+        "and cryptographically verified via `npm audit signatures` (`--ignore-scripts`).\n\n"
+        "This PR stays a draft so review remains explicit. Marking it ready for review triggers the required hosted CI checks. "
+        f"Review the [upstream release](https://github.com/{spec.upstream_repo}/releases/tag/v{new}) and "
+        f"[changes since v{old}](https://github.com/{spec.upstream_repo}/compare/v{old}...v{new}).\n"
+        f"{cooldown_line}\n"
+        f"Closes #{issue_number}\n\n"
+        "<details><summary>Update details</summary>\n\n"
+        f"- Package: `{spec.npm_package}@{new}` (published `{metadata['published_at']}`)\n"
+        f"- Verified SRI integrity: `{metadata['integrity']}`\n"
+        f"- Verified SHA-512: `{verified['sha512_hex']}`\n"
+        f"- SLSA v1 provenance: `{verified['repository']}` (`{verified['workflow_path']}` @ `{verified['workflow_ref']}`)\n\n"
+        "Updated files:\n"
+        f"{updated_files}\n\n"
+        "</details>\n\n"
+        "## Qualification boundary\n\n"
+        "Hosted tests cover the Go unit suite and host-side agent checks; live microVM startup and interactive TUI qualification remain a separate manual step on native hardware. "
+        "Historical ADRs and changelogs are left untouched.\n"
+    )
+
+
+def apply_update(
+    repo_root: Path,
+    spec: AgentSpec,
+    metadata: dict,
+    verified: dict[str, str],
+    issue_number: int,
+    body_path: Path,
+) -> None:
+    if issue_number <= 0:
+        raise WatchError("a positive tracking issue number is required")
+    old = read_pinned_version(repo_root, spec)
+    new = metadata.get("candidate_version", "")
+    if parse_semver(new) <= parse_semver(old):
+        raise WatchError(f"candidate version {new} must be greater than pinned version {old}")
+    if old != metadata.get("pinned_version"):
+        raise WatchError(
+            f"checkout pin {old} drifted from resolved metadata pin {metadata.get('pinned_version')}"
+        )
+
+    contents: dict[Path, str] = {}
+    for rule in spec.replacements:
+        replace_exact(
+            contents,
+            repo_root,
+            rule.relative_path,
+            rule.old_template.format(old=old, new=new),
+            rule.new_template.format(old=old, new=new),
+            expected_count=rule.expected_count,
+        )
+
+    for path, text in contents.items():
+        path.write_text(text)
+
+    write_pr_body(body_path, spec, metadata, verified, issue_number)
+    print(f"Prepared {spec.display_name} v{old} -> v{new}; PR body: {body_path}")
+
+
+def write_github_outputs(output_path: Path | None, values: dict[str, str]) -> None:
+    if output_path is None:
+        return
+    with output_path.open("a", encoding="utf-8") as handle:
+        for key, value in values.items():
+            if "\n" in value or "\r" in value:
+                raise WatchError(f"GitHub output {key!r} contains a newline")
+            handle.write(f"{key}={value}\n")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    resolve_parser = subparsers.add_parser("resolve", help="Resolve pinned and cooldown-eligible npm version")
+    resolve_parser.add_argument("--agent", choices=sorted(AGENT_SPECS), required=True)
+    resolve_parser.add_argument("--min-age-days", type=int, default=7)
+    resolve_parser.add_argument("--metadata-path", type=Path, required=True)
+    resolve_parser.add_argument("--github-output", type=Path)
+
+    issue_parser = subparsers.add_parser("verify-and-issue", help="Verify provenance/signatures and open tracking issue")
+    issue_parser.add_argument("--agent", choices=sorted(AGENT_SPECS), required=True)
+    issue_parser.add_argument("--metadata-path", type=Path, required=True)
+    issue_parser.add_argument("--verified-path", type=Path, required=True)
+    issue_parser.add_argument("--issue-body-path", type=Path, required=True)
+    issue_parser.add_argument("--github-output", type=Path)
+
+    update_parser = subparsers.add_parser("update", help="Apply coordinated pin/doc updates and render PR body")
+    update_parser.add_argument("--agent", choices=sorted(AGENT_SPECS), required=True)
+    update_parser.add_argument("--metadata-path", type=Path, required=True)
+    update_parser.add_argument("--verified-path", type=Path, required=True)
+    update_parser.add_argument("--issue-number", type=int, required=True)
+    update_parser.add_argument("--body-path", type=Path, required=True)
+
+    args = parser.parse_args()
+    spec = AGENT_SPECS[args.agent]
+
+    if args.command == "resolve":
+        pinned = read_pinned_version(args.repo_root, spec)
+        packument = fetch_npm_packument(spec.npm_package)
+        metadata = select_candidate_release(packument, pinned, args.min_age_days)
+        args.metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
+        candidate = metadata["candidate_version"]
+        update_available = "true" if metadata["update_available"] else "false"
+        write_github_outputs(
+            args.github_output,
+            {
+                "pinned_version": pinned,
+                "candidate_version": candidate,
+                "latest_version": metadata["latest_version"],
+                "update_available": update_available,
+                "display_name": spec.display_name,
+                "npm_package": spec.npm_package,
+                "branch": f"{spec.branch_prefix}{candidate}" if candidate else "",
+                "commit_title": f"{spec.commit_prefix}{candidate}" if candidate else "",
+            },
+        )
+        print(
+            f"{spec.display_name}: pinned={pinned} latest={metadata['latest_version']} "
+            f"eligible={candidate or 'none'} (min_age_days={args.min_age_days})"
+        )
+        return
+
+    if args.command == "verify-and-issue":
+        metadata = json.loads(args.metadata_path.read_text())
+        if not metadata.get("update_available"):
+            raise WatchError("verify-and-issue called without an eligible update")
+        verified = verify_release(spec, metadata)
+        args.verified_path.write_text(json.dumps(verified, indent=2) + "\n")
+        issue_number = open_or_find_issue(spec, metadata, verified, args.issue_body_path)
+        write_github_outputs(args.github_output, {"issue_number": str(issue_number)})
+        return
+
+    if args.command == "update":
+        metadata = json.loads(args.metadata_path.read_text())
+        verified = json.loads(args.verified_path.read_text())
+        apply_update(args.repo_root, spec, metadata, verified, args.issue_number, args.body_path)
+
+
+if __name__ == "__main__":
+    main()
