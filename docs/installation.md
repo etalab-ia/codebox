@@ -4,21 +4,25 @@
 
 Chaque [release](https://github.com/etalab-ia/codebox/releases) publie des binaires pour `darwin-arm64`, `linux-arm64`, `linux-x64`, `windows-x64.exe` et `windows-arm64.exe`, avec un fichier `SHA256SUMS`. macOS Intel n'est pas pris en charge : le SDK Microsandbox ne fournit pas de bibliothèque FFI pour `darwin/amd64`.
 
+Place-toi d'abord dans le dossier de ton projet (`cd mon-projet`), car l'installateur lance directement l'assistant de premier démarrage dans le répertoire courant.
+
 Sur macOS ou Linux :
 
 ```sh
+cd mon-projet
 curl -fsSL https://raw.githubusercontent.com/etalab-ia/codebox/main/scripts/install.sh | sh
 ```
 
 Dans PowerShell sous Windows :
 
 ```powershell
+cd mon-projet
 irm https://raw.githubusercontent.com/etalab-ia/codebox/main/scripts/install.ps1 | iex
 ```
 
 Une release n'est publiée qu'une fois tous ses binaires et `SHA256SUMS` téléversés : pendant la construction d'une nouvelle version, l'installateur continue donc de viser la release complète précédente.
 
-L'installateur choisit une seule release stable, télécharge le binaire et `SHA256SUMS` depuis cette même release, puis compare l'empreinte avant de remplacer l'installation. Le binaire est installé sans privilèges élevés sous `~/.local/bin` (macOS/Linux) ou `$env:LOCALAPPDATA\Programs\codebox` (Windows). Une mise à niveau conserve le binaire précédent sous `codebox.previous` (macOS/Linux) ou `codebox.previous.exe` (Windows). Sous Windows, ferme les sessions `codebox` en cours avant la mise à niveau. Si `codebox setup` échoue, restaure le binaire précédent dans le même répertoire ; sous Windows, par exemple : `Copy-Item -LiteralPath "$env:LOCALAPPDATA\Programs\codebox\codebox.previous.exe" -Destination "$env:LOCALAPPDATA\Programs\codebox\codebox.exe" -Force`. L'assistant `codebox setup` est lancé après l'installation uniquement si la configuration est absente ou interrompue. Une installation déjà configurée affiche la mise à niveau et conserve ses réglages sans rouvrir l'assistant ; l'état est déduit des paramètres durables et de l'absence de journal de reprise, y compris pour une installation antérieure à ce mécanisme. Pour modifier volontairement cette configuration, lancez `codebox setup`.
+L'installateur choisit une seule release stable, télécharge le binaire et `SHA256SUMS` depuis cette même release, puis compare l'empreinte avant de remplacer l'installation. Le binaire est installé sans privilèges élevés sous `~/.local/bin` (macOS/Linux) ou `$env:LOCALAPPDATA\Programs\codebox` (Windows). Une mise à niveau conserve le binaire précédent sous `codebox.previous` (macOS/Linux) ou `codebox.previous.exe` (Windows). Sous Windows, ferme les sessions `codebox` en cours avant la mise à niveau. Si `codebox` échoue au démarrage, restaure le binaire précédent dans le même répertoire ; sous Windows, par exemple : `Copy-Item -LiteralPath "$env:LOCALAPPDATA\Programs\codebox\codebox.previous.exe" -Destination "$env:LOCALAPPDATA\Programs\codebox\codebox.exe" -Force`. L'assistant `codebox` est lancé après l'installation uniquement si la configuration est absente ou interrompue. Une installation déjà configurée affiche la mise à niveau et conserve ses réglages sans rouvrir l'assistant ; l'état est déduit des paramètres durables et de l'absence de journal de reprise, y compris pour une installation antérieure à ce mécanisme. Pour modifier volontairement cette configuration, lancez `codebox setup`.
 
 Pour examiner le script avant de l'exécuter, télécharge-le puis lance-le :
 
@@ -42,7 +46,7 @@ Si le répertoire d'installation n'est pas déjà dans `PATH`, l'installateur pr
 - `sh`, `dash`, `ksh`, `ash` : `~/.profile` ;
 - fish, nushell et shells inconnus : aucune modification n'est proposée, car un `export` POSIX n'y aurait pas d'effet ; l'installateur affiche la ligne à ajouter au fichier de démarrage de ce shell.
 
-Il attend une réponse ; appuyer sur Entrée accepte, répondre `n` refuse. La modification n'est jamais faite d'office, et une ligne déjà présente n'est pas ajoutée une seconde fois. Une lecture impossible (Ctrl-D) est traitée comme un refus, pas comme une acceptation. Lorsque aucun terminal n'est disponible (script non interactif, `curl … | sh` sans terminal de contrôle), l'installateur ne modifie aucun fichier de profil et se contente d'afficher la ligne à exécuter dans la session courante. Le résultat de l'installation est annoncé avant le lancement de l'assistant, et un assistant interrompu ou en échec indique la commande de reprise, donnée en chemin absolu (`"$HOME/.local/bin/codebox" setup`) car le terminal courant n'a pas encore le nouveau `PATH`.
+Il attend une réponse ; appuyer sur Entrée accepte, répondre `n` refuse. La modification n'est jamais faite d'office, et une ligne déjà présente n'est pas ajoutée une seconde fois. Une lecture impossible (Ctrl-D) est traitée comme un refus, pas comme une acceptation. Lorsque aucun terminal n'est disponible (script non interactif, `curl … | sh` sans terminal de contrôle), l'installateur ne modifie aucun fichier de profil et se contente d'afficher la ligne à exécuter dans la session courante. Le résultat de l'installation est annoncé avant le lancement de l'assistant, et un assistant interrompu ou un démarrage en échec indique la commande de reprise (`~/.local/bin/codebox`) car le terminal courant n'a pas encore le nouveau `PATH`.
 
 La somme SHA-256 détecte une altération ou un mélange d'assets, mais elle est téléchargée depuis la même release GitHub que le binaire. Les releases des binaires `codebox` ne publient pas d'attestation vérifiée de provenance : cette vérification ne prouve donc pas l'identité de l'éditeur. Les scripts d'installation ne sont pas signés ni attestés non plus ; leur provenance doit être évaluée séparément, par exemple avec la variante téléchargeable ci-dessus.
 

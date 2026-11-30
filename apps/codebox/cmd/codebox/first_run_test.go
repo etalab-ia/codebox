@@ -1379,3 +1379,81 @@ func TestRunSuppressesPreWizardDotenvWarning(t *testing.T) {
 		t.Fatalf("non-wizard command must still warn about ignored .env, got: %q", stderr)
 	}
 }
+
+func TestFirstRunWelcomeWarnsAndDefaultsToAbortInHomeDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	origRun := huhRun
+	t.Cleanup(func() { huhRun = origRun })
+
+	var rendered string
+	huhRun = func(form *huh.Form) error {
+		form.Init()
+		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		rendered = ansi.Strip(form.View())
+		// Leave the confirm field at its default value (false / Non).
+		return nil
+	}
+
+	err := firstRunWelcome(home)
+	if err == nil {
+		t.Fatalf("firstRunWelcome(HOME) must abort when the user keeps the default Non; rendered:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, "dossier personnel") || !strings.Contains(rendered, "cd ") {
+		t.Fatalf("firstRunWelcome(HOME) must warn about home directory and suggest cd into a project:\n%s", rendered)
+	}
+	if !strings.Contains(err.Error(), "dossier de projet") {
+		t.Fatalf("abort error = %q, want French project-directory guidance", err.Error())
+	}
+}
+
+func TestFirstRunWelcomeAllowsExplicitConfirmInHomeDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	origRun := huhRun
+	t.Cleanup(func() { huhRun = origRun })
+
+	huhRun = func(form *huh.Form) error {
+		form.Init()
+		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		// Toggle confirm from default Non to Oui and submit.
+		_, _ = form.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+		return nil
+	}
+
+	if err := firstRunWelcome(home); err != nil {
+		t.Fatalf("firstRunWelcome(HOME) with explicit Oui confirmation = %v, want nil", err)
+	}
+}
+
+func TestFirstRunWelcomeDoesNotWarnInProjectSubdirOfHome(t *testing.T) {
+	home := t.TempDir()
+	project := filepath.Join(home, "mon-projet")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	origRun := huhRun
+	t.Cleanup(func() { huhRun = origRun })
+
+	var rendered string
+	huhRun = func(form *huh.Form) error {
+		form.Init()
+		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		rendered = ansi.Strip(form.View())
+		return nil
+	}
+
+	if err := firstRunWelcome(project); err != nil {
+		t.Fatalf("firstRunWelcome(~/mon-projet) = %v, want nil", err)
+	}
+	if strings.Contains(rendered, "dossier personnel") {
+		t.Fatalf("project subdirectory under HOME must not trigger home-dir warning:\n%s", rendered)
+	}
+}

@@ -170,16 +170,50 @@ func firstRunWelcome(root string) error {
 		project = root
 	}
 	displayRoot := root
-	if home, _ := os.UserHomeDir(); home != "" {
+	home, _ := os.UserHomeDir()
+	inHome := home != "" && isSameDir(root, home)
+	if home != "" {
 		if rel, err := filepath.Rel(home, root); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			displayRoot = filepath.Join("~", rel)
 		}
+	}
+	if inHome {
+		proceed := false
+		err := huhRun(huh.NewForm(huh.NewGroup(
+			huh.NewConfirm().
+				Title("[1/6] Bienvenue dans codebox — dossier personnel (~)").
+				Description(fmt.Sprintf("Projet : %s\nDossier : %s\n\nAttention : vous êtes dans votre dossier personnel (~), pas dans un dossier de projet.\nPlacez-vous plutôt dans un dossier de projet ('cd mon-projet && codebox').\n\nContinuer quand même dans %s ?", project, displayRoot, displayRoot)).
+				Affirmative("Oui").
+				Negative("Non").
+				Value(&proceed),
+		)))
+		if err != nil {
+			return err
+		}
+		if !proceed {
+			return fmt.Errorf("configuration annulée : placez-vous dans un dossier de projet (par exemple 'cd mon-projet') puis relancez 'codebox'")
+		}
+		return nil
 	}
 	return huhRun(huh.NewForm(huh.NewGroup(
 		huh.NewNote().
 			Title("[1/6] Bienvenue dans codebox").
 			Description(fmt.Sprintf("Projet : %s\nDossier : %s\n\nSix écrans courts configurent le poste si nécessaire, puis ce projet. Les réglages techniques restent disponibles avec 'codebox init --advanced'.\n\nAppuyez sur Entrée pour commencer, ou sur Ctrl+C pour quitter.", project, displayRoot)),
 	)))
+}
+
+func isSameDir(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	cleanA := filepath.Clean(a)
+	cleanB := filepath.Clean(b)
+	if cleanA == cleanB {
+		return true
+	}
+	realA, errA := filepath.EvalSymlinks(cleanA)
+	realB, errB := filepath.EvalSymlinks(cleanB)
+	return errA == nil && errB == nil && filepath.Clean(realA) == filepath.Clean(realB)
 }
 
 // firstRunProviderDefaults seeds a project choice from an interrupted journal,
