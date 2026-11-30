@@ -40,6 +40,8 @@ jobs:
         run: bash .github/scripts/test-msb-runtime-watch-issue.sh
       - name: Test msb runtime update preparer
         run: python3 .github/scripts/test_msb_runtime_update.py
+      - name: Test agent versions watcher and updater
+        run: python3 .github/scripts/test_agent_versions_watch.py
       - name: Test manual msb hardware watchdog
         run: bash .github/scripts/test-msb-hardware-watchdog.sh
       - name: Test artifact visibility guard
