@@ -164,6 +164,8 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 func firstRunWelcome(root string) error {
 	if root == "" {
 		root, _ = os.Getwd()
+	} else if abs, err := filepath.Abs(root); err == nil {
+		root = abs
 	}
 	project := filepath.Base(filepath.Clean(root))
 	if project == "." || project == string(filepath.Separator) || project == "" {
@@ -206,10 +208,21 @@ func isSameDir(a, b string) bool {
 	if a == "" || b == "" {
 		return false
 	}
+	if absA, err := filepath.Abs(a); err == nil {
+		a = absA
+	}
+	if absB, err := filepath.Abs(b); err == nil {
+		b = absB
+	}
 	cleanA := filepath.Clean(a)
 	cleanB := filepath.Clean(b)
 	if cleanA == cleanB {
 		return true
+	}
+	if infoA, errA := os.Stat(cleanA); errA == nil {
+		if infoB, errB := os.Stat(cleanB); errB == nil {
+			return os.SameFile(infoA, infoB)
+		}
 	}
 	realA, errA := filepath.EvalSymlinks(cleanA)
 	realB, errB := filepath.EvalSymlinks(cleanB)

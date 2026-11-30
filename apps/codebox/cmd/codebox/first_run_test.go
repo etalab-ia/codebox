@@ -1457,3 +1457,36 @@ func TestFirstRunWelcomeDoesNotWarnInProjectSubdirOfHome(t *testing.T) {
 		t.Fatalf("project subdirectory under HOME must not trigger home-dir warning:\n%s", rendered)
 	}
 }
+
+func TestFirstRunWelcomeWarnsOnRelativeRootInHomeDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(home); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(wd) })
+
+	origRun := huhRun
+	t.Cleanup(func() { huhRun = origRun })
+
+	var rendered string
+	huhRun = func(form *huh.Form) error {
+		form.Init()
+		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		rendered = ansi.Strip(form.View())
+		return nil
+	}
+
+	if err := firstRunWelcome("."); err == nil {
+		t.Fatalf("firstRunWelcome(\".\") in HOME must abort on default Non; rendered:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, "dossier personnel") || !strings.Contains(rendered, "Dossier : ~") {
+		t.Fatalf("firstRunWelcome(\".\") in HOME must display ~ and warn:\n%s", rendered)
+	}
+}
