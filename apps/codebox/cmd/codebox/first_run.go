@@ -174,8 +174,10 @@ func firstRunWelcome(root string) error {
 	displayRoot := root
 	home, _ := os.UserHomeDir()
 	inHome := home != "" && isSameDir(root, home)
-	if home != "" {
-		if rel, err := filepath.Rel(home, root); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if inHome {
+		displayRoot = "~"
+	} else if home != "" {
+		if rel, ok := relWithinDir(home, root); ok {
 			displayRoot = filepath.Join("~", rel)
 		}
 	}
@@ -202,6 +204,22 @@ func firstRunWelcome(root string) error {
 			Title("[1/6] Bienvenue dans codebox").
 			Description(fmt.Sprintf("Projet : %s\nDossier : %s\n\nSix écrans courts configurent le poste si nécessaire, puis ce projet. Les réglages techniques restent disponibles avec 'codebox init --advanced'.\n\nAppuyez sur Entrée pour commencer, ou sur Ctrl+C pour quitter.", project, displayRoot)),
 	)))
+}
+
+func relWithinDir(base, target string) (string, bool) {
+	if rel, err := filepath.Rel(base, target); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return rel, true
+	}
+	realBase, errBase := filepath.EvalSymlinks(base)
+	realTarget, errTarget := filepath.EvalSymlinks(target)
+	if errBase != nil || errTarget != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(realBase, realTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return rel, true
 }
 
 func isSameDir(a, b string) bool {

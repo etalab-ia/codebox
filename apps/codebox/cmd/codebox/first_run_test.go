@@ -1490,3 +1490,44 @@ func TestFirstRunWelcomeWarnsOnRelativeRootInHomeDir(t *testing.T) {
 		t.Fatalf("firstRunWelcome(\".\") in HOME must display ~ and warn:\n%s", rendered)
 	}
 }
+
+func TestFirstRunWelcomeDisplaysTildeWhenHomeIsSymlinked(t *testing.T) {
+	base := t.TempDir()
+	realHome := filepath.Join(base, "real-home")
+	if err := os.MkdirAll(realHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	symHome := filepath.Join(base, "sym-home")
+	if err := os.Symlink(realHome, symHome); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	t.Setenv("HOME", symHome)
+	t.Setenv("USERPROFILE", symHome)
+
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(realHome); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(wd) })
+
+	origRun := huhRun
+	t.Cleanup(func() { huhRun = origRun })
+
+	var rendered string
+	huhRun = func(form *huh.Form) error {
+		form.Init()
+		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		rendered = ansi.Strip(form.View())
+		return nil
+	}
+
+	if err := firstRunWelcome("."); err == nil {
+		t.Fatalf("firstRunWelcome(\".\") in symlinked HOME must abort on default Non; rendered:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, "Dossier : ~") || !strings.Contains(rendered, "dossier personnel") {
+		t.Fatalf("firstRunWelcome(\".\") in symlinked HOME must display Dossier : ~ and warn:\n%s", rendered)
+	}
+}
