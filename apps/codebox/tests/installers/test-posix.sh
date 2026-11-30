@@ -181,7 +181,7 @@ assert stdin_tty == stdout_tty, f"stdin tty {stdin_tty} != stdout tty {stdout_tt
 if hasattr(select, "kqueue"):
     kq = select.kqueue()
     try:
-        kq.control([select.kevent(0, select.KQ_FILTER_READ, select.KQ_ADD)], 0, 0)
+        kq.control([select.kevent(0, select.KQ_FILTER_READ, select.KQ_EV_ADD)], 0, 0)
     finally:
         kq.close()
 with open(os.environ["FAKE_TTY_LOG"], "w") as f:
