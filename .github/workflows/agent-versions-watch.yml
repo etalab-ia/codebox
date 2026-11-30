@@ -12,7 +12,7 @@
 # create-pull-request's sign-commits mode. Drafts avoid automatic PR CI on every
 # scheduled run; marking one ready for review triggers the required checks.
 
-name: agent-versions-watch
+name: Watch OpenCode and Pi versions
 
 on:
   schedule:
@@ -44,18 +44,13 @@ concurrency:
 
 jobs:
   watch:
-    name: watch (${{ matrix.agent }})
+    name: Watch ${{ matrix.agent == 'opencode' && 'OpenCode' || 'Pi' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        agent: [opencode, pi]
-    if: >-
-      github.event_name != 'workflow_dispatch' ||
-      inputs.target == '' ||
-      inputs.target == 'all' ||
-      inputs.target == matrix.agent
+        agent: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.target == 'opencode' && '["opencode"]') || (github.event_name == 'workflow_dispatch' && inputs.target == 'pi' && '["pi"]') || '["opencode", "pi"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

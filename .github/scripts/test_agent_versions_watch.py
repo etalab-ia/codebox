@@ -373,15 +373,23 @@ class WorkflowGuardrailsTest(unittest.TestCase):
     def test_agent_versions_watch_workflow_preserves_security_and_draft_boundaries(self):
         workflow = (REPO_ROOT / ".github/workflows/agent-versions-watch.yml").read_text()
         for required in (
+            "name: Watch OpenCode and Pi versions",
             "sign-commits: true",
             "draft: always-true",
             "steps.versions.outputs.update_available == 'true'",
             "steps.existing-pr.outputs.pr_number == ''",
-            "agent: [opencode, pi]",
+            '["opencode", "pi"]',
             'cron: "0 9 * * 1"',
             "apps/codebox/tests/integration/opencode/run.sh",
         ):
             self.assertIn(required, workflow)
+        # Job-level `if:` (4-space indent, evaluated before strategy.matrix)
+        # cannot reference `matrix.*` without causing a GitHub Actions startup_failure.
+        jobs_section = workflow.split("\njobs:\n", 1)[1]
+        for job_chunk in jobs_section.split("\n    steps:\n")[:-1]:
+            if "\n    if:" in job_chunk:
+                if_part = job_chunk.split("\n    if:", 1)[1]
+                self.assertNotIn("matrix.", if_part, "job-level if: cannot reference matrix context")
         self.assertNotRegex(workflow, r"(?i)self-hosted|scaleway|SCW_|msb-hardware")
         for required_workflow in ("ci.yml", "gitleaks.yml", "osv-scanner.yml"):
             text = (REPO_ROOT / ".github/workflows" / required_workflow).read_text()
