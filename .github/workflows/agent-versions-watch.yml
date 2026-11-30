@@ -1,12 +1,13 @@
 # Detects newer cooldown-eligible upstream OpenCode (@opencode/cli) and Pi
-# (@earendil-works/pi-coding-agent) npm releases, verifies tarball integrity,
-# SLSA v1 provenance, and npm registry signatures, opens a tracking issue, and
-# prepares one coordinated signed draft PR per agent.
+# (@earendil-works/pi-coding-agent) npm releases, verifies tarball integrity and
+# Sigstore SLSA v1 provenance, opens a tracking issue, and prepares one
+# coordinated signed draft PR per agent.
 #
 # Trust boundary: require https://registry.npmjs.org/ URLs, enforce a 7-day
 # release cooldown by default, verify the downloaded tarball SHA-512 against
 # dist.integrity and the SLSA v1 provenance subject from the expected upstream
-# repository, and run `npm audit signatures` with `--ignore-scripts`.
+# repository, and cryptographically verify the Sigstore bundle via
+# `gh attestation verify` (`--digest-alg sha512`, GitHub-hosted Actions OIDC).
 #
 # GITHUB_TOKEN-created commits are verified by GitHub through
 # create-pull-request's sign-commits mode. Drafts avoid automatic PR CI on every
