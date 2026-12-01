@@ -56,8 +56,8 @@ func TestMSBHardwareQualification(t *testing.T) {
 
 	msbHome := t.TempDir()
 	t.Setenv("MSB_BACKEND", "local")
-	t.Setenv("MSB_PATH", "")
-	t.Setenv("MSB_LIBKRUNFW_PATH", "")
+	unsetEnvForTest(t, "MSB_PATH")
+	unsetEnvForTest(t, "MSB_LIBKRUNFW_PATH")
 	t.Setenv("MSB_HOME", msbHome)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
@@ -193,18 +193,39 @@ func initHardwareHostProject(t *testing.T, marker string) string {
 	return dir
 }
 
+func unsetEnvForTest(t *testing.T, key string) {
+	t.Helper()
+	prev, existed := os.LookupEnv(key)
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatalf("unset %s: %v", key, err)
+	}
+	t.Cleanup(func() {
+		if existed {
+			_ = os.Setenv(key, prev)
+		} else {
+			_ = os.Unsetenv(key)
+		}
+	})
+}
+
 func verifyRealPTYAttachRoundtrip(t *testing.T, msbHome, sandbox, marker string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, os.Args[0])
-	cmd.Env = append(os.Environ(),
+	baseEnv := make([]string, 0, len(os.Environ())+4)
+	for _, entry := range os.Environ() {
+		if strings.HasPrefix(entry, "MSB_PATH=") || strings.HasPrefix(entry, "MSB_LIBKRUNFW_PATH=") ||
+			strings.HasPrefix(entry, "MSB_HOME=") || strings.HasPrefix(entry, "MSB_BACKEND=") {
+			continue
+		}
+		baseEnv = append(baseEnv, entry)
+	}
+	cmd.Env = append(baseEnv,
 		msbAttachHelperSandboxEnv+"="+sandbox,
 		"MSB_HOME="+msbHome,
 		"MSB_BACKEND=local",
-		"MSB_PATH=",
-		"MSB_LIBKRUNFW_PATH=",
 		"TERM=xterm-256color",
 	)
 	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 90, Rows: 30})
