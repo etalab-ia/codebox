@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.25.0](https://github.com/etalab-ia/codebox/compare/codebox-v0.24.0...codebox-v0.25.0) (2026-12-01)
+
+
+### Features
+
+* **cli:** offer local model server in step [2/6] and drop small_model ([2d96028](https://github.com/etalab-ia/codebox/commit/2d96028f63ce4d3c71adebfdc0a9da446e3f134a))
+
+
+### Bug Fixes
+
+* **init:** confirm replacement upfront and warn about sandbox recreation ([8ee2d2a](https://github.com/etalab-ia/codebox/commit/8ee2d2a522cfdd501fe2d72bbcbbbdc9a357c87f))
+* **ports:** publish Microsandbox preview ports on demand and improve conflict prompt ([16443f5](https://github.com/etalab-ia/codebox/commit/16443f5033618a050124ccfac47b15159226e095))
+* **qa:** isolate Go caches, clean read-only modcache, and fix workspace export flags ([1e49c95](https://github.com/etalab-ia/codebox/commit/1e49c950765ba7e091c96f819dbe3dc94290c885))
+* **wizard:** print one checked line per step, reuse saved models, and polish UX ([eea567d](https://github.com/etalab-ia/codebox/commit/eea567dd0b74971e09d49da713a232fde0b0e1d9))
+
 ## [0.24.0](https://github.com/etalab-ia/codebox/compare/codebox-v0.23.0...codebox-v0.24.0) (2026-12-01)
 
 
