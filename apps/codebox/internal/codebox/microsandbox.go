@@ -796,7 +796,7 @@ func (m *MicrosandboxRuntime) syncProjectSecretDelivery(ctx context.Context, bin
 		return fmt.Errorf("enregistrement de l'inventaire des secrets de projet appliqués : %w", err)
 	}
 	if len(managed) > 0 {
-		m.say("Publication de %d fichier(s) de secrets de projet gérés dans l'espace de travail de la sandbox.", len(managed))
+		m.say("Publication de %s de secrets de projet gérés dans l'espace de travail de la sandbox.", pluralFrench(len(managed), "fichier", "fichiers"))
 	}
 	return nil
 }
@@ -949,14 +949,10 @@ func (m *MicrosandboxRuntime) startInstanceWithBackendPreflight(ctx context.Cont
 			if err := m.waitForToolchain(ctx); err != nil {
 				return err
 			}
-			if !m.Launch.IsFirstStart() {
-				m.Launch.AnnounceWarmStart()
-			}
 			m.say("%s est en cours d'exécution (isolation complète ; le TUI s'exécute dans la microVM).", m.InstanceName())
 			return nil
 		}
 		if m.backendHealthy(ctx) {
-			m.Launch.AnnounceWarmStart()
 			m.say("%s est en cours d'exécution avec un backend OpenCode sain.", m.InstanceName())
 			return nil
 		}
@@ -985,18 +981,15 @@ func (m *MicrosandboxRuntime) startInstanceWithBackendPreflight(ctx context.Cont
 			return err
 		}
 		if m.cfg.Isolation == IsolationFull {
-			// Booting a stopped VM does not re-run the entrypoint: relaunch
-			// the (idempotent) start script so a sandbox stopped mid-
-			// preparation finishes installing, then gate on readiness as
-			// at creation.
+			// Booting a stopped VM does not re-run the entrypoint: classify
+			// whether preparation already finished before relaunching the
+			// (idempotent) start script and gating on readiness.
+			m.announceExistingStart(ctx)
 			if err := m.launchBackend(ctx); err != nil {
 				return err
 			}
 			if err := m.waitForToolchain(ctx); err != nil {
 				return err
-			}
-			if !m.Launch.IsFirstStart() {
-				m.Launch.AnnounceWarmStart()
 			}
 			m.say("%s démarrée (isolation complète ; le TUI s'exécute dans la microVM).", m.InstanceName())
 			return nil

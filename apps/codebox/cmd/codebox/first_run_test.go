@@ -215,8 +215,8 @@ func TestCombinedFirstRunMistralResolvesUsableProjectModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if us.DefaultModel != "" || len(us.Models) != 0 {
-		t.Fatalf("project default leaked into machine model defaults: %+v", us)
+	if us.DefaultModel != "mistral/mistral-large-latest" || len(us.Models) != 1 || us.Models[0] != "mistral/mistral-large-latest" {
+		t.Fatalf("fresh-machine model choice must be saved as initial default for reuse (#561): %+v", us)
 	}
 }
 
@@ -1218,8 +1218,10 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		if err != nil || code != 0 {
 			t.Fatalf("initRun combined = %d, %v", code, err)
 		}
-		if strings.TrimSpace(stdout) != "Projet configuré." {
-			t.Fatalf("combined FromLaunch stdout = %q, want concise single-line confirmation", stdout)
+		for _, want := range []string{"[3/6] Agent : OpenCode ✅", "[4/6] Sandbox : Microsandbox ✅", "[5/6] Skills : aucune ✅", "[6/6] MCP : aucun ✅", "Projet configuré."} {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("combined FromLaunch stdout missing %q, got:\n%s", want, stdout)
+			}
 		}
 		for _, unwanted := range []string{"Écrit ", "Récapitulatif du projet", "Fichiers modifiés", "L'initialisation ne démarre", "Poursuite du lancement"} {
 			if strings.Contains(stdout, unwanted) || strings.Contains(stderr, unwanted) {
@@ -1251,8 +1253,10 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		if err != nil || code != 0 {
 			t.Fatalf("initRun standalone combined = %d, %v", code, err)
 		}
-		if strings.TrimSpace(stdout) != "Projet configuré.\nLancez l'agent : codebox" {
-			t.Fatalf("standalone combined stdout = %q", stdout)
+		for _, want := range []string{"[3/6] Agent : OpenCode ✅", "[4/6] Sandbox : Microsandbox ✅", "[5/6] Skills : aucune ✅", "[6/6] MCP : aucun ✅", "Projet configuré.\nLancez l'agent : codebox"} {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("standalone combined stdout missing %q, got:\n%s", want, stdout)
+			}
 		}
 	})
 
@@ -1283,7 +1287,145 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 	})
 }
 
-func TestRunSuppressesPreWizardDotenvWarning(t *testing.T) {
+func TestCombinedFirstRunPrintsCheckedLinesAndKeepsKeyScreenInsideHuh(t *testing.T) {
+	root := initTestProject(t)
+	_, forms, _ := stubCombinedRunEnvironment(t, false)
+	setupCredentialPresentFn = func(context.Context, codebox.CredentialKind) bool { return false }
+	origChoose := firstRunChoosePlatformsFn
+	origModels := firstRunChooseModelsFn
+	origWizard := newSetupWizardFn
+	origTTY := stdinIsTTYFn
+	t.Cleanup(func() {
+		firstRunChoosePlatformsFn = origChoose
+		firstRunChooseModelsFn = origModels
+		newSetupWizardFn = origWizard
+		stdinIsTTYFn = origTTY
+	})
+	stdinIsTTYFn = func() bool { return false }
+	firstRunChoosePlatformsFn = func(current []codebox.SetupPlatform, _ *bufio.Reader, _ string) ([]codebox.SetupPlatform, error) {
+		return current, nil
+	}
+	firstRunChooseModelsFn = func(_ []codebox.InferenceProvider, _ []string, _ string) ([]string, string, error) {
+		return []string{"deepseek-ai/DeepSeek-V4-Flash-0731"}, "albert/deepseek-v4-flash", nil
+	}
+	store := &fakeSetupStore{}
+	newSetupWizardFn = func(fs codebox.FS, stateDir string, _ bool, _ func(context.Context, string) error, _ func(context.Context) error) codebox.SetupWizard {
+		return codebox.SetupWizard{
+			FS:       fs,
+			StateDir: stateDir,
+			Store:    func(context.Context) (codebox.SetupStore, error) { return store, nil },
+			ValidateProvider: func(context.Context, codebox.InferenceProvider, string) codebox.CredentialProbe {
+				return codebox.CredentialProbe{}
+			},
+		}
+	}
+	origHuhRun := huhRun
+	t.Cleanup(func() { huhRun = origHuhRun })
+	huhRun = func(form *huh.Form) error {
+		form.Init()
+		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		view := ansi.Strip(form.View())
+		*forms = append(*forms, view)
+		if strings.Contains(view, "[2/6] Clé Albert API") {
+			field := form.GetFocusedField()
+			field.Focus()
+			for _, r := range "synthetic-test-key" {
+				field.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+			}
+		}
+		return nil
+	}
+
+	var code int
+	var err error
+	stdout := captureStdout(t, func() {
+		code, err = combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	})
+	if code != 0 || err != nil {
+		t.Fatalf("combinedFirstRun = (%d, %v)", code, err)
+	}
+	// Key screen header and links must be rendered inside Huh (so they clear on submit), never left on stdout.
+	sawKeyForm := false
+	for _, view := range *forms {
+		if strings.Contains(view, "[2/6] Clé Albert API") && strings.Contains(view, "albert.playground.etalab.gouv.fr") {
+			sawKeyForm = true
+		}
+	}
+	if !sawKeyForm {
+		t.Fatalf("expected key screen header inside Huh form, forms=%v", *forms)
+	}
+	for _, leaked := range []string{"albert.playground.etalab.gouv.fr", "✅ Clé valide.", "déjà enregistrée"} {
+		if strings.Contains(stdout, leaked) {
+			t.Fatalf("step [2/6] leaked %q to stdout instead of clearing:\n%s", leaked, stdout)
+		}
+	}
+	for _, want := range []string{"[1/6] Bienvenue :", "[2/6] Fournisseur et clé :", "✅"} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("expected checked step line %q in stdout:\n%s", want, stdout)
+		}
+	}
+}
+
+func TestCombinedFirstRunSavesInitialModelsAndSkipsPickerOnNextProject(t *testing.T) {
+	project1 := initTestProject(t)
+	project2 := initTestProject(t)
+	_, _, initOpts1 := stubCombinedRunEnvironment(t, false)
+	origChoose := firstRunChoosePlatformsFn
+	origModels := firstRunChooseModelsFn
+	t.Cleanup(func() {
+		firstRunChoosePlatformsFn = origChoose
+		firstRunChooseModelsFn = origModels
+	})
+	firstRunChoosePlatformsFn = func(current []codebox.SetupPlatform, _ *bufio.Reader, _ string) ([]codebox.SetupPlatform, error) {
+		return current, nil
+	}
+	pickerCalls := 0
+	firstRunChooseModelsFn = func(_ []codebox.InferenceProvider, _ []string, _ string) ([]string, string, error) {
+		pickerCalls++
+		return []string{"deepseek-ai/DeepSeek-V4-Flash-0731", "openai/gpt-oss-120b"}, "albert/gpt-oss-120b", nil
+	}
+
+	// Project 1 (fresh machine): asks models once and persists them to UserSettings.
+	if code, err := combinedFirstRun(initOptions{Root: project1, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader(""))); code != 0 || err != nil {
+		t.Fatalf("project1 combinedFirstRun = (%d, %v)", code, err)
+	}
+	if pickerCalls != 1 {
+		t.Fatalf("project1 pickerCalls = %d, want 1", pickerCalls)
+	}
+	if len(initOpts1.Models) != 2 || initOpts1.DefaultModel != "albert/gpt-oss-120b" {
+		t.Fatalf("project1 initOpts models = %v default = %q", initOpts1.Models, initOpts1.DefaultModel)
+	}
+	settingsPath, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	us, err := codebox.ReadUserSettings(codebox.DefaultFS, settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(us.Models) != 2 || us.DefaultModel != "albert/gpt-oss-120b" {
+		t.Fatalf("fresh machine UserSettings did not save chosen models: %+v", us)
+	}
+
+	// Project 2 (reusing Albert key on same machine): skips model picker and inherits saved models.
+	var initOpts2 initOptions
+	combinedFirstRunInitFn = func(opts initOptions, _ *bufio.Reader, _ bool) (int, error) {
+		initOpts2 = opts
+		return 0, nil
+	}
+	setupCompletedFn = func() (bool, error) { return true, nil }
+	if code, err := combinedFirstRun(initOptions{Root: project2, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader(""))); code != 0 || err != nil {
+		t.Fatalf("project2 combinedFirstRun = (%d, %v)", code, err)
+	}
+	if pickerCalls != 1 {
+		t.Fatalf("project2 re-asked model picker when key and saved models were reused: pickerCalls=%d", pickerCalls)
+	}
+	if len(initOpts2.Models) != 2 || initOpts2.DefaultModel != "albert/gpt-oss-120b" {
+		t.Fatalf("project2 did not inherit saved models: models=%v default=%q", initOpts2.Models, initOpts2.DefaultModel)
+	}
+}
+
+func TestRunSuppressesDotenvWarningAcrossCommands(t *testing.T) {
 	setupTestEnv(t)
 	root := initTestProject(t)
 	const probeKey = "CODEBOX_MODEL"
@@ -1316,7 +1458,7 @@ func TestRunSuppressesPreWizardDotenvWarning(t *testing.T) {
 		return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
 	}
 
-	// Entering the wizard via `codebox init` must not print a pre-wizard .env warning.
+	// `codebox init` must not emit a .env warning or apply .env implicitly.
 	var code int
 	stderr := captureStderr(t, func() {
 		_ = captureStdout(t, func() {
@@ -1327,14 +1469,13 @@ func TestRunSuppressesPreWizardDotenvWarning(t *testing.T) {
 		t.Fatalf("run(init --yes) = %d, %v", code, err)
 	}
 	if strings.Contains(stderr, "n'a pas été lu") || strings.Contains(stderr, "config import-env") {
-		t.Fatalf("codebox init must not emit pre-wizard .env warning: %q", stderr)
+		t.Fatalf("codebox init must not emit .env warning: %q", stderr)
 	}
 	if value, present := os.LookupEnv(probeKey); present {
 		t.Fatalf(".env must never be applied implicitly, got %s=%q", probeKey, value)
 	}
 
-	// Launching `codebox` on an unconfigured project must not warn about .env
-	// before entering the 6-step wizard either.
+	// Launching `codebox` on an unconfigured project must not warn about .env.
 	fresh := initTestProject(t)
 	if err := os.WriteFile(filepath.Join(fresh, ".env"), []byte(probeKey+"=from-dotenv\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -1360,13 +1501,13 @@ func TestRunSuppressesPreWizardDotenvWarning(t *testing.T) {
 		})
 	})
 	if strings.Contains(stderr, "n'a pas été lu") || strings.Contains(stderr, "config import-env") {
-		t.Fatalf("launching unconfigured project must not emit pre-wizard .env warning: %q", stderr)
+		t.Fatalf("launching unconfigured project must not emit .env warning: %q", stderr)
 	}
 	if err := os.Chdir(root); err != nil {
 		t.Fatal(err)
 	}
 
-	// Non-wizard commands still report an ignored .env on stderr.
+	// Regular commands on a configured project must stay silent about .env (#561).
 	stderr = captureStderr(t, func() {
 		_ = captureStdout(t, func() {
 			code, err = run([]string{"trust", "status"})
@@ -1375,8 +1516,8 @@ func TestRunSuppressesPreWizardDotenvWarning(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("run(trust status) = %d, %v", code, err)
 	}
-	if !strings.Contains(stderr, "n'a pas été lu") || !strings.Contains(stderr, "config import-env") {
-		t.Fatalf("non-wizard command must still warn about ignored .env, got: %q", stderr)
+	if strings.Contains(stderr, "n'a pas été lu") || strings.Contains(stderr, "config import-env") {
+		t.Fatalf("regular commands must not emit .env warning (#561), got: %q", stderr)
 	}
 }
 

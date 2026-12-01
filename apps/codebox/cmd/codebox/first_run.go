@@ -19,6 +19,7 @@ var combinedFirstRunInitFn = initRun
 var combinedFirstRunFn = combinedFirstRun
 
 var firstRunChoosePlatformsFn = chooseSetupPlatformsWithTitle
+var newSetupWizardFn = newSetupWizard
 
 // firstRunChooseModelsFn runs the per-project model selection inside step [2/6].
 // Tests can stub it independently of setupModelPickerRun when needed.
@@ -38,6 +39,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	if err := firstRunWelcome(opts.Root); err != nil {
 		return 1, err
 	}
+	fmt.Printf("[1/6] Bienvenue : %s ✅\n", firstRunProjectName(opts.Root))
 
 	ctx := context.Background()
 	fs := codebox.DefaultFS
@@ -65,8 +67,11 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		}
 	}
 
-	w := newSetupWizard(fs, stateDir, j.StoreKind == "file", nil, nil)
+	w := newSetupWizardFn(fs, stateDir, j.StoreKind == "file", nil, nil)
 	providersCollected := !opts.Set["providers"]
+	anyKeyAdded := false
+	var resolvedMachineProviders []codebox.InferenceProvider
+	var statsEnabled, statsAsked bool
 	if providersCollected {
 		current, err := firstRunProviderDefaults(ctx, opts, &j)
 		if err != nil {
@@ -76,10 +81,11 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		if err != nil {
 			return 1, err
 		}
-		providers, err := setupSelectedPlatformStage(ctx, w, in, j.StoreKind == "file", &j, fs, stateDir, chosen, firstRunProviderKeyScreenHeader)
+		providers, added, err := setupSelectedPlatformStageWithOptions(ctx, w, in, j.StoreKind == "file", &j, fs, stateDir, chosen, firstRunProviderKeyScreenHeader, true)
 		if err != nil {
 			return 1, err
 		}
+		anyKeyAdded = added
 		if !opts.Set["local-server"] {
 			localProviders, err := firstRunLocalProviders(current)
 			if err != nil {
@@ -95,19 +101,13 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		opts.Set["providers"] = true
 
 		machineProviders := mergeFirstRunMachineProviders(providers)
-		resolvedMachineProviders, err := codebox.ResolveProviders(machineProviders)
+		resolvedMachineProviders, err = codebox.ResolveProviders(machineProviders)
 		if err != nil {
 			return 1, err
 		}
-		statsEnabled, statsAsked := codebox.ReadStatsConsent(fs, userSettingsPathOrEmpty())
+		statsEnabled, statsAsked = codebox.ReadStatsConsent(fs, userSettingsPathOrEmpty())
 		if j.StatsConsentAsked {
 			statsEnabled, statsAsked = j.StatsEnabled, true
-		}
-		if err := w.SaveSettings("", nil, false, resolvedMachineProviders, statsEnabled, statsAsked); err != nil {
-			return 1, err
-		}
-		if err := firstRunSaveIdentity(w, &j, fs, stateDir); err != nil {
-			return 1, err
 		}
 	}
 
@@ -120,6 +120,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	modelsPicked := false
 	if !opts.Set["model"] {
 		defaultModel, defaultErr := firstRunDefaultModel(opts.Root, defaultProviders)
 		if defaultErr != nil {
@@ -129,24 +130,55 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 			fmt.Fprintf(os.Stderr, "Attention : %v\n", defaultErr)
 		} else if providersCollected {
 			currentModels := firstRunModelDefaults(opts.Root, defaultProviders)
-			chosenModels, chosenDefault, pickErr := firstRunChooseModelsFn(defaultProviders, currentModels, defaultModel)
-			if pickErr != nil {
-				if errors.Is(pickErr, huh.ErrUserAborted) {
-					return 1, pickErr
-				}
-				if !opts.Advanced {
-					return 1, pickErr
-				}
-				fmt.Fprintf(os.Stderr, "Attention : %v\n", pickErr)
-			} else {
-				opts.Models = chosenModels
+			reuseSavedModels := !anyKeyAdded && !opts.Replace && len(currentModels) > 0 && providersHaveSavedModels(defaultProviders, currentModels)
+			if reuseSavedModels {
+				opts.Models = currentModels
 				opts.Set["models"] = true
-				opts.DefaultModel = chosenDefault
+				opts.DefaultModel = defaultModel
+			} else {
+				chosenModels, chosenDefault, pickErr := firstRunChooseModelsFn(defaultProviders, currentModels, defaultModel)
+				if pickErr != nil {
+					if errors.Is(pickErr, huh.ErrUserAborted) {
+						return 1, pickErr
+					}
+					if !opts.Advanced {
+						return 1, pickErr
+					}
+					fmt.Fprintf(os.Stderr, "Attention : %v\n", pickErr)
+				} else {
+					opts.Models = chosenModels
+					opts.Set["models"] = true
+					opts.DefaultModel = chosenDefault
+					modelsPicked = true
+				}
 			}
 		} else {
 			opts.DefaultModel = defaultModel
 		}
 	}
+
+	if providersCollected {
+		existingUS, hasUS := currentUserSettings()
+		saveModels := modelsPicked && (!hasUS || (len(existingUS.Models) == 0 && existingUS.DefaultModel == ""))
+		saveDefault := ""
+		var saveList []string
+		if saveModels {
+			saveDefault = opts.DefaultModel
+			saveList = opts.Models
+		}
+		if err := w.SaveSettings(saveDefault, saveList, saveModels, resolvedMachineProviders, statsEnabled, statsAsked); err != nil {
+			return 1, err
+		}
+		if err := firstRunSaveIdentity(w, &j, fs, stateDir); err != nil {
+			return 1, err
+		}
+	}
+
+	activeModel := opts.Model
+	if activeModel == "" {
+		activeModel = opts.DefaultModel
+	}
+	fmt.Printf("[2/6] Fournisseur et clé : %s ✅\n", formatFirstRunStep2Summary(defaultProviders, activeModel))
 
 	opts.Combined = true
 	code, err := combinedFirstRunInitFn(opts, in, true)
@@ -159,6 +191,67 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		}
 	}
 	return 0, nil
+}
+
+func firstRunProjectName(root string) string {
+	if root == "" {
+		root, _ = os.Getwd()
+	} else if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
+	project := filepath.Base(filepath.Clean(root))
+	if project == "." || project == string(filepath.Separator) || project == "" {
+		return root
+	}
+	return project
+}
+
+func providersHaveSavedModels(providers []codebox.InferenceProvider, saved []string) bool {
+	if len(saved) == 0 {
+		return false
+	}
+	for _, provider := range providers {
+		if provider.Kind == codebox.ProviderLocal {
+			continue
+		}
+		found := false
+		for _, raw := range saved {
+			kind, id := codebox.ProviderModelID(raw)
+			if kind == provider.Kind && id != "" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func formatFirstRunStep2Summary(providers []codebox.InferenceProvider, defaultModel string) string {
+	names := make([]string, 0, len(providers))
+	for _, provider := range providers {
+		if provider.Kind == codebox.ProviderLocal {
+			continue
+		}
+		if strings.TrimSpace(provider.Name) != "" {
+			names = append(names, provider.Name)
+		} else {
+			names = append(names, string(provider.Kind))
+		}
+	}
+	parts := make([]string, 0, 2)
+	if len(names) > 0 {
+		parts = append(parts, strings.Join(names, ", "))
+	}
+	if strings.TrimSpace(defaultModel) != "" {
+		parts = append(parts, initModelDisplayName(defaultModel))
+	}
+	if len(parts) == 0 {
+		return "configuré"
+	}
+	return strings.Join(parts, " · ")
 }
 
 func firstRunWelcome(root string) error {

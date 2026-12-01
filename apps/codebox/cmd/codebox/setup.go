@@ -835,9 +835,14 @@ func setupPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Re
 }
 
 // setupSelectedPlatformStage collects endpoints and missing keys for an already
-// chosen provider set. The combined first run uses it without setup's legacy
-// resume-confirmation screen.
+// chosen provider set. The combined first run uses setupSelectedPlatformStageWithOptions
+// so step [2/6] prints one checked summary line instead of leaving raw status lines on screen.
 func setupSelectedPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, fallback bool, j *codebox.SetupJournal, fs codebox.FS, stateDir string, platforms []codebox.SetupPlatform, header func(codebox.InferenceProvider, bool) string) ([]codebox.InferenceProvider, error) {
+	providers, _, err := setupSelectedPlatformStageWithOptions(ctx, w, in, fallback, j, fs, stateDir, platforms, header, false)
+	return providers, err
+}
+
+func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, fallback bool, j *codebox.SetupJournal, fs codebox.FS, stateDir string, platforms []codebox.SetupPlatform, header func(codebox.InferenceProvider, bool) string, quietStatus bool) ([]codebox.InferenceProvider, bool, error) {
 	// The OpenAI-compatible platform cannot be defaulted: collect its name and
 	// base URL before the resolver can validate the set.
 	for i := range platforms {
@@ -851,7 +856,7 @@ func setupSelectedPlatformStage(ctx context.Context, w codebox.SetupWizard, in *
 			Kind: codebox.ProviderOpenAICompatible, Name: platforms[i].Name, BaseURL: platforms[i].BaseURL,
 		})
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		platforms[i].Name = resolved.Name
 		platforms[i].BaseURL = resolved.BaseURL
@@ -859,24 +864,28 @@ func setupSelectedPlatformStage(ctx context.Context, w codebox.SetupWizard, in *
 	j.Platforms = platforms
 	providers, err := codebox.ResolveProviders(j.PlatformSettings())
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	j.SetPlatforms(providers)
 	if err := codebox.WriteSetupJournal(fs, stateDir, *j); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
+	anyKeyAdded := false
 	for index := range providers {
 		provider := providers[index]
 		stored := codebox.ContainsCredentialKind(j.CredentialKinds, string(setupProviderStoreKind(provider)))
 		if stored {
-			fmt.Printf("Clé %s déjà enregistrée.\n", provider.Name)
+			if !quietStatus {
+				fmt.Printf("Clé %s déjà enregistrée.\n", provider.Name)
+			}
 			continue
 		}
-		updatedProvider, verified, err := providerKeyStageWithHeader(ctx, w, in, provider, fallback, stateDir, header)
+		updatedProvider, verified, err := providerKeyStageWithOptions(ctx, w, in, provider, fallback, stateDir, header, quietStatus)
 		if err != nil {
-			return nil, err
+			return nil, anyKeyAdded, err
 		}
+		anyKeyAdded = true
 		// The key stage can correct an OpenAI-compatible base URL after an
 		// incompatible response; persist the corrected endpoint, not the one
 		// the user started with.
@@ -888,7 +897,7 @@ func setupSelectedPlatformStage(ctx context.Context, w codebox.SetupWizard, in *
 		// Revalidate the whole set: a corrected endpoint may collide with
 		// another platform's host, which would make every later launch fail.
 		if _, err := codebox.ResolveProviders(providerSettingsOf(providers)); err != nil {
-			return nil, err
+			return nil, anyKeyAdded, err
 		}
 		j.CredentialKinds = addCredentialKind(j.CredentialKinds, string(setupProviderStoreKind(provider)))
 		if provider.Kind == codebox.ProviderAlbert {
@@ -913,10 +922,10 @@ func setupSelectedPlatformStage(ctx context.Context, w codebox.SetupWizard, in *
 			}
 		}
 		if err := codebox.WriteSetupJournal(fs, stateDir, *j); err != nil {
-			return nil, err
+			return nil, anyKeyAdded, err
 		}
 	}
-	return providers, nil
+	return providers, anyKeyAdded, nil
 }
 
 // chooseSetupPlatforms renders the platform selection. Albert API is listed
@@ -1225,6 +1234,10 @@ func providerUnreachableMessage(provider codebox.InferenceProvider) string {
 // another key). A piped run skips the proposal entirely: its next input line
 // belongs to the key prompt and no agreement may be assumed.
 func albertEnvKeyStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, provider codebox.InferenceProvider, fallback bool, stateDir string) (handled, verified bool, err error) {
+	return albertEnvKeyStageWithOptions(ctx, w, in, provider, fallback, stateDir, false)
+}
+
+func albertEnvKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, provider codebox.InferenceProvider, fallback bool, stateDir string, quietStatus bool) (handled, verified bool, err error) {
 	if !stdinIsTTYFn() {
 		return false, false, nil
 	}
@@ -1283,10 +1296,12 @@ func albertEnvKeyStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Rea
 	if err := w.PutCredential(ctx, setupProviderStoreKind(provider), key); err != nil {
 		return true, false, err
 	}
-	if verified {
-		fmt.Println("✅ Clé valide.")
-	} else {
-		fmt.Println("Clé enregistrée sans vérification.")
+	if !quietStatus {
+		if verified {
+			fmt.Println("✅ Clé valide.")
+		} else {
+			fmt.Println("Clé enregistrée sans vérification.")
+		}
 	}
 	return true, verified, nil
 }
@@ -1363,31 +1378,60 @@ func confirmAlbertEnvKeyStorage(in *bufio.Reader, fallback bool) (bool, error) {
 // explain, re-ask on a refusal, offer retry or continue on an unreachable
 // endpoint. It returns whether the stored key passed validation.
 func providerKeyStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, provider codebox.InferenceProvider, fallback bool, stateDir string) (codebox.InferenceProvider, bool, error) {
-	return providerKeyStageWithHeader(ctx, w, in, provider, fallback, stateDir, providerKeyScreenHeader)
+	return providerKeyStageWithOptions(ctx, w, in, provider, fallback, stateDir, providerKeyScreenHeader, false)
 }
 
 func providerKeyStageWithHeader(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, provider codebox.InferenceProvider, fallback bool, stateDir string, header func(codebox.InferenceProvider, bool) string) (codebox.InferenceProvider, bool, error) {
+	return providerKeyStageWithOptions(ctx, w, in, provider, fallback, stateDir, header, false)
+}
+
+func splitKeyScreenHeader(raw string) (string, string) {
+	trimmed := strings.TrimSpace(raw)
+	title, rest, ok := strings.Cut(trimmed, "\n")
+	if !ok {
+		return trimmed, ""
+	}
+	return strings.TrimSpace(title), strings.TrimSpace(rest)
+}
+
+func providerKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, provider codebox.InferenceProvider, fallback bool, stateDir string, header func(codebox.InferenceProvider, bool) string, quietStatus bool) (codebox.InferenceProvider, bool, error) {
 	if provider.Kind != codebox.ProviderAlbert && strings.TrimSpace(provider.CredentialRef) == "" {
 		provider.CredentialRef = codebox.ProviderCredentialRef(provider)
 	}
 	if provider.Kind == codebox.ProviderAlbert {
-		handled, verified, err := albertEnvKeyStage(ctx, w, in, provider, fallback, stateDir)
+		handled, verified, err := albertEnvKeyStageWithOptions(ctx, w, in, provider, fallback, stateDir, quietStatus)
 		if handled {
 			return provider, verified, err
 		}
 	}
-	fmt.Println(header(provider, fallback))
+	if !wizardHuhFn() {
+		fmt.Println(header(provider, fallback))
+	}
 	if _, err := w.ResolveStore(ctx); err != nil {
 		return provider, false, err
 	}
+	notice := ""
 	for {
 		var key string
 		if wizardHuhFn() {
-			value, err := huhSecret("Clé "+provider.Name, "L'entrée est masquée. Laissez vide pour annuler.")
+			title, body := splitKeyScreenHeader(header(provider, fallback))
+			if title == "" {
+				title = "Clé " + provider.Name
+			}
+			descParts := make([]string, 0, 3)
+			if body != "" {
+				descParts = append(descParts, body)
+			}
+			if notice != "" {
+				descParts = append(descParts, notice)
+			}
+			descParts = append(descParts, "L'entrée est masquée. Laissez vide pour annuler.")
+			value, err := huhSecret(title, strings.Join(descParts, "\n\n"))
 			if err != nil && !errors.Is(err, huh.ErrUserAborted) {
 				return provider, false, err
 			}
 			key = value
+			notice = ""
 		} else {
 			value, ok := promptSecret(in, providerKeyPrompt(provider))
 			if !ok {
@@ -1405,12 +1449,22 @@ func providerKeyStageWithHeader(ctx context.Context, w codebox.SetupWizard, in *
 			return provider, false, err
 		}
 		if probe.Rejected {
-			fmt.Println(providerRejectedMessage(provider, probe.Detail))
-			fmt.Println()
+			msg := providerRejectedMessage(provider, probe.Detail)
+			if wizardHuhFn() {
+				notice = msg
+			} else {
+				fmt.Println(msg)
+				fmt.Println()
+			}
 			continue
 		}
 		if probe.Incompatible {
-			fmt.Printf("La réponse de %s n'est pas un catalogue de modèles compatible OpenAI. Vérifiez l'URL de base (elle doit pointer vers la racine de l'API, par exemple https://api.scaleway.ai/v1). (%s)\n\n", provider.Name, probe.Detail)
+			msg := fmt.Sprintf("La réponse de %s n'est pas un catalogue de modèles compatible OpenAI. Vérifiez l'URL de base (elle doit pointer vers la racine de l'API, par exemple https://api.scaleway.ai/v1). (%s)", provider.Name, probe.Detail)
+			if wizardHuhFn() {
+				notice = msg
+			} else {
+				fmt.Printf("%s\n\n", msg)
+			}
 			if provider.Kind == codebox.ProviderOpenAICompatible {
 				updated, uerr := promptProviderEndpoint(in, provider)
 				if uerr != nil {
@@ -1420,19 +1474,25 @@ func providerKeyStageWithHeader(ctx context.Context, w codebox.SetupWizard, in *
 				if provider.Kind == codebox.ProviderOpenAICompatible && strings.TrimSpace(provider.CredentialRef) == "" {
 					provider.CredentialRef = codebox.ProviderCredentialRef(provider)
 				}
-				fmt.Println(header(provider, fallback))
+				if !wizardHuhFn() {
+					fmt.Println(header(provider, fallback))
+				}
 			}
 			continue
 		}
 		if probe.Unreachable {
-			fmt.Printf("%s (%s)\n", providerUnreachableMessage(provider), probe.Detail)
+			if !wizardHuhFn() {
+				fmt.Printf("%s (%s)\n", providerUnreachableMessage(provider), probe.Detail)
+			}
 			retry, abort := credentialRetryChoice(in, providerUnreachableMessage(provider))
 			if abort {
 				recordSetupAbandon(stateDir, "credentials")
 				return provider, false, cancelledSetupError(stateDir)
 			}
 			if retry {
-				fmt.Println()
+				if !wizardHuhFn() {
+					fmt.Println()
+				}
 				continue
 			}
 		}
@@ -1440,10 +1500,12 @@ func providerKeyStageWithHeader(ctx context.Context, w codebox.SetupWizard, in *
 			return provider, false, err
 		}
 		verified := !probe.Unreachable
-		if probe.Unreachable {
-			fmt.Println("Clé enregistrée sans vérification.")
-		} else {
-			fmt.Println("✅ Clé valide.")
+		if !quietStatus {
+			if probe.Unreachable {
+				fmt.Println("Clé enregistrée sans vérification.")
+			} else {
+				fmt.Println("✅ Clé valide.")
+			}
 		}
 		return provider, verified, nil
 	}

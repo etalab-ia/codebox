@@ -1,43 +1,15 @@
 package codebox
 
 import (
-	"errors"
 	"strings"
 	"testing"
 )
-
-var errTestHostMemory = errors.New("memory unavailable")
-
-func TestBrowserResourceGuidanceUsesHostCapacityWithoutInventingPeak(t *testing.T) {
-	got := BrowserResourceGuidance(HostResources{CPUs: 8, MemoryMB: 16384}, 2, 4096, nil)
-	for _, want := range []string{"2 vCPU", "4096 Mo de RAM", "8 Go de disque", "8 processeurs logiques", "16384 Mo de mémoire au maximum", "2,6 Go", "pic de mémoire du navigateur n'a pas été mesuré", "ne tient pas compte des autres applications"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("resource guidance %q lacks %q", got, want)
-		}
-	}
-}
-
-func TestBrowserResourceGuidanceKeepsCapacityAsContext(t *testing.T) {
-	got := BrowserResourceGuidance(HostResources{CPUs: 1, MemoryMB: 2048}, 1, 2048, nil)
-	for _, want := range []string{"1 vCPU", "1 processeurs logiques", "2048 Mo de mémoire au maximum", "maximum", "autres applications"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("resource guidance %q lacks %q", got, want)
-		}
-	}
-}
 
 func TestGuestResourceWarningsAtHighAllocations(t *testing.T) {
 	warnings := GuestResourceWarnings(HostResources{CPUs: 8, MemoryMB: 16384}, 8, 13108)
 	joined := strings.Join(warnings, "; ")
 	if !strings.Contains(joined, "les 8 processeurs logiques du poste") || !strings.Contains(joined, "80.0 % de la mémoire détectée") {
 		t.Fatalf("high allocation warnings missing: %q", joined)
-	}
-}
-
-func TestBrowserResourceGuidanceReportsUnknownMemoryDetection(t *testing.T) {
-	got := BrowserResourceGuidance(HostResources{CPUs: 4}, 2, 4096, errTestHostMemory)
-	if !strings.Contains(got, "Mémoire du poste non détectée : sa capacité est inconnue") || !strings.Contains(got, "4 processeurs logiques") {
-		t.Fatalf("partial host detection guidance = %q", got)
 	}
 }
 

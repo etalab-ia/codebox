@@ -188,19 +188,13 @@ func run(args []string) (int, error) {
 	// built (P12): the launch would otherwise pick every default silently, and
 	// the choices it made would be invisible until someone read the review.
 	// Read-only actions are never gated on it.
-	ranInteractiveWizard := false
 	if projErr == nil && isLaunchAction(parsed.action) {
-		manifestExisted := projectManifestExistsAt(projectRoot)
 		// configured is belt-and-braces: every false path also returns an
 		// error, but a future caller must not read "no error" as "go ahead".
 		configured, code, err := offerProjectInit(projectRoot, parsed)
 		if err != nil || !configured {
 			return code, err
 		}
-		ranInteractiveWizard = !manifestExisted && projectManifestExistsAt(projectRoot)
-	}
-	if parsed.action != "init" && parsed.action != "help" && parsed.action != "version" && !ranInteractiveWizard {
-		codebox.WarnIgnoredDotenv(os.Stderr)
 	}
 	if projErr == nil && isLaunchAction(parsed.action) {
 		packages, skillIDs, managed, localOnly, err := codebox.LoadProjectSkillState(codebox.DefaultFS, projectRoot, codebox.DefaultStateDir(), instance)
@@ -1685,6 +1679,7 @@ func handleInteractiveRecreateOnLaunch(ctx context.Context, d *codebox.Dispatche
 	if err := d.PrepareForRecreate(ctx, codebox.RuntimeMicrosandbox); err != nil {
 		return 1, err
 	}
+	begun := launchNowFn()
 	if err := launchRecreateRunFn(ctx, msb); err != nil {
 		return 1, err
 	}
@@ -1692,6 +1687,7 @@ func handleInteractiveRecreateOnLaunch(ctx context.Context, d *codebox.Dispatche
 		return 1, err
 	}
 	if d.Launch != nil {
+		d.Launch.Observe(launchNowFn().Sub(begun))
 		d.RecordLaunchSkills()
 		d.Launch.RecordMCP(msb.OpenCodeOverlay.MCPConnectors)
 	}

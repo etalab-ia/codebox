@@ -313,8 +313,51 @@ func TestLaunchTransferCountsAreStructuredAndIdempotent(t *testing.T) {
 	if u.copiedFiles != 1 || u.dotenvExcluded != 1 || u.secretExcluded != 1 {
 		t.Fatalf("incorrect counts: %+v", u)
 	}
-	if !strings.Contains(u.transferLine(), ".env") || !strings.Contains(u.transferLine(), "sensibles") {
-		t.Fatal(u.transferLine())
+	if got, want := u.transferLine(), "Copie du projet (1 fichier ; 1 fichier .env et 1 fichier sensible exclus)"; got != want {
+		t.Fatalf("transferLine() = %q, want %q", got, want)
+	}
+	singleDotenv := &LaunchUX{}
+	singleDotenv.RecordTransfer(TransferManifest{Entries: []TransferEntry{
+		{Included: true},
+		{Included: true},
+		{Exclusion: TransferExclusionDotenv},
+	}})
+	if got, want := singleDotenv.transferLine(), "Copie du projet (2 fichiers ; 1 fichier .env exclu)"; got != want {
+		t.Fatalf("single dotenv transferLine() = %q, want %q", got, want)
+	}
+}
+
+func TestLaunchUXWarmStartAfterMeasuredColdStartOmitsUnmeasuredPhrase(t *testing.T) {
+	store := NewLaunchTimingStore(DefaultFS, t.TempDir())
+	if err := store.Observe("proj", LaunchCold, 95*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	u := &LaunchUX{TimingStore: store, TimingKey: "proj", AgentRuntime: "OpenCode"}
+	if got := u.LaunchLine(); strings.Contains(got, "durée pas encore mesurée") {
+		t.Fatalf("warm start after measured first start must not say 'durée pas encore mesurée', got %q", got)
+	}
+	if err := store.Observe("proj", LaunchWarm, 12*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if got := u.LaunchLine(); !strings.Contains(got, "12 secondes") {
+		t.Fatalf("measured warm start should show duration, got %q", got)
+	}
+}
+
+func TestFormatByteSizeUsesFrenchUnits(t *testing.T) {
+	cases := []struct {
+		n    int64
+		want string
+	}{
+		{42, "42 o"},
+		{1434, "1,4 Ko"},
+		{2 * 1024 * 1024, "2,0 Mo"},
+		{3 * 1024 * 1024 * 1024, "3,0 Go"},
+	}
+	for _, tc := range cases {
+		if got := FormatByteSize(tc.n); got != tc.want {
+			t.Errorf("FormatByteSize(%d) = %q, want %q", tc.n, got, tc.want)
+		}
 	}
 }
 

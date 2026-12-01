@@ -208,7 +208,7 @@ func (m TransferManifest) Summary() string {
 	var b strings.Builder
 	included := m.Included()
 	excluded := m.Excluded()
-	fmt.Fprintf(&b, "Transfert vers la sandbox scellée : %d fichier(s), %s\n", len(included), FormatByteSize(m.TotalBytes()))
+	fmt.Fprintf(&b, "Transfert vers la sandbox : %s, %s\n", pluralFrench(len(included), "fichier", "fichiers"), FormatByteSize(m.TotalBytes()))
 	if m.GitManaged {
 		b.WriteString("Ensemble source : l'arbre de travail Git (fichiers suivis, non suivis et ignorés ; les métadonnées .git ne sont pas transférées).\n")
 	} else {
@@ -527,20 +527,26 @@ func relativize(base, abs string) string {
 	return NormalizeTransferPath(filepath.ToSlash(rel))
 }
 
-// FormatByteSize renders a byte count for the review screen. The codebox
-// package cannot use the CLI's helper in cmd/codebox, so the sealed-transfer
-// messages format here.
+// FormatByteSize renders a byte count in French (o, Ko, Mo, Go) for the review
+// screen and transfer logs.
 func FormatByteSize(n int64) string {
 	switch {
 	case n >= 1<<30:
-		return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
+		return strings.Replace(fmt.Sprintf("%.1f Go", float64(n)/(1<<30)), ".", ",", 1)
 	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+		return strings.Replace(fmt.Sprintf("%.1f Mo", float64(n)/(1<<20)), ".", ",", 1)
 	case n >= 1<<10:
-		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
+		return strings.Replace(fmt.Sprintf("%.1f Ko", float64(n)/(1<<10)), ".", ",", 1)
 	default:
-		return fmt.Sprintf("%d B", n)
+		return fmt.Sprintf("%d o", n)
 	}
+}
+
+func pluralFrench(n int, singular, plural string) string {
+	if n == 0 || n == 1 {
+		return fmt.Sprintf("%d %s", n, singular)
+	}
+	return fmt.Sprintf("%d %s", n, plural)
 }
 
 // NormalizeTransferPath canonicalizes a user-supplied path into the

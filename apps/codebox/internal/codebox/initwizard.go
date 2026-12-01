@@ -55,8 +55,6 @@ type InitAnswers struct {
 	// optional GitHub binding on this host. It is not written to the manifest:
 	// binding approval is a local trust decision (P09).
 	GitHubWorkflow bool
-	// BrowserResourceGuidance is host-specific review text, never persisted.
-	BrowserResourceGuidance string
 	// GitHubRemote is the sanitized origin shown in the review. It is derived
 	// from the host Git config and is not persisted by InitWizard.
 	GitHubRemote GitHubRemote
@@ -870,9 +868,6 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 		credential = "clé Albert API globale (référence, jamais sa valeur)"
 	}
 	row("Identifiant", credential)
-	if a.BrowserResourceGuidance != "" {
-		row("Conseil", a.BrowserResourceGuidance)
-	}
 	for _, warning := range plan.Warnings {
 		fmt.Fprintf(&b, "Attention : %s\n", warning)
 	}
@@ -1104,9 +1099,6 @@ func FormatInitReview(plan InitPlan) string {
 		fmt.Fprintf(&b, "  serveur local %s\n", localSummary)
 	}
 	fmt.Fprintf(&b, "  ressources   %d processeurs, %s (fixés à la création de la sandbox)\n", plan.GuestCPUs, FormatMemorySize(plan.GuestMemoryMB))
-	if a.BrowserResourceGuidance != "" {
-		fmt.Fprintf(&b, "  conseil      %s\n", a.BrowserResourceGuidance)
-	}
 	if a.CredentialRef != "" {
 		fmt.Fprintf(&b, "  identifiant  référence %q\n", a.CredentialRef)
 	} else {

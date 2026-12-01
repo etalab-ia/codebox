@@ -1275,6 +1275,8 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 	// The form runs in a loop: when the user changes the project root, the
 	// answers are reseeded from the target project's manifest (matching
 	// the line wizard) and the form reopens with the reseeded defaults.
+	showStepLines := opts.Combined && !opts.Advanced
+	step3Printed, step4Printed, step5Printed := false, false, false
 	for {
 		// The harness and VM steps open the wizard (#333): they run before
 		// the project form so the on-screen order matches [1/5]..[5/5]. A
@@ -1292,10 +1294,18 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 			recordInitAbandon(answers.Root, "harness")
 			return answers, stepErr
 		}
+		if showStepLines && !step3Printed {
+			fmt.Printf("[3/6] Agent : %s ✅\n", initHarnessDisplayName(answers.Harness))
+			step3Printed = true
+		}
 		answers, stepErr = askVMStepHuh(opts, answers)
 		if stepErr != nil {
 			recordInitAbandon(answers.Root, "vm")
 			return answers, stepErr
+		}
+		if showStepLines && !step4Printed {
+			fmt.Printf("[4/6] Sandbox : %s ✅\n", initRuntimeDisplayName(answers.Runtime))
+			step4Printed = true
 		}
 		// Local copies the form binds to; written back to answers on success.
 		// The root field starts empty each pass: an empty submission keeps the
@@ -1435,6 +1445,10 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 			answers.SkillsSet = true
 			emptySkillsConfirmed = true
 		}
+		if showStepLines && !step5Printed {
+			fmt.Printf("[5/6] Skills : %s ✅\n", formatInitSelectionSummary(answers.Skills, "aucune"))
+			step5Printed = true
+		}
 		if mcpGroup != nil {
 			if err := huhRun(huh.NewForm(mcpGroup)); err != nil {
 				// The MCP form is a distinct step: an interruption here
@@ -1450,6 +1464,9 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 		}
 		if retryMCPs {
 			continue
+		}
+		if showStepLines {
+			fmt.Printf("[6/6] MCP : %s ✅\n", formatInitSelectionSummary(answers.MCPConnectors, "aucun"))
 		}
 		// The GitHub step is a distinct screen, not a field of the main
 		// form: it renders one of the four situations and verifies on that
@@ -1471,6 +1488,33 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 		}
 		return answers, nil
 	}
+}
+
+func initHarnessDisplayName(harness string) string {
+	switch codebox.Harness(strings.TrimSpace(harness)) {
+	case codebox.HarnessPi:
+		return "Pi"
+	default:
+		return "OpenCode"
+	}
+}
+
+func initRuntimeDisplayName(rt codebox.Runtime) string {
+	switch rt {
+	case codebox.RuntimeTart:
+		return "Tart"
+	case codebox.RuntimeAgentVM:
+		return "agent-vm"
+	default:
+		return "Microsandbox"
+	}
+}
+
+func formatInitSelectionSummary(items []string, emptyLabel string) string {
+	if len(items) == 0 {
+		return emptyLabel
+	}
+	return strings.Join(items, ", ")
 }
 
 func parsePositiveInt(s string) int {

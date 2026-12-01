@@ -181,27 +181,3 @@ func FormatMemorySize(memoryMB int) string {
 	}
 	return strconv.Itoa(memoryMB) + " Mo"
 }
-
-// BrowserResourceGuidance reports the requested guest sizing in host context
-// without inventing a browser workload peak that has not been measured.
-func BrowserResourceGuidance(host HostResources, guestCPUs, guestMemoryMB int, detectionErr error) string {
-	if guestCPUs <= 0 {
-		guestCPUs = DefaultSandboxCPUs
-	}
-	if guestMemoryMB <= 0 {
-		guestMemoryMB = DefaultSandboxMemoryMB
-	}
-	message := fmt.Sprintf("Navigateur dans la sandbox : %d vCPU, %d Mo de RAM, 8 Go de disque. Mesure P03 : environ 2,6 Go utilisés. Le pic de mémoire du navigateur n'a pas été mesuré : aucune augmentation de mémoire n'est justifiée.", guestCPUs, guestMemoryMB)
-	if host.CPUs > 0 {
-		message += fmt.Sprintf(" Poste : %d processeurs logiques", host.CPUs)
-	}
-	if host.MemoryMB > 0 {
-		message += fmt.Sprintf(" / %d Mo de mémoire au maximum", host.MemoryMB)
-	}
-	if detectionErr != nil {
-		message += ". Mémoire du poste non détectée : sa capacité est inconnue"
-	} else if host.CPUs > 0 && host.MemoryMB > 0 {
-		message += ". La capacité détectée est un maximum, qui ne tient pas compte des autres applications"
-	}
-	return message
-}

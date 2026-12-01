@@ -278,6 +278,31 @@ if grep -F 'Lancement de la configuration' "$temp_root/completed.out" >/dev/null
 	exit 1
 fi
 
+# Reinstalling the same release when the installed binary reports a leading 'v'
+# (e.g. "version: v9.8.7", matching stamped release binaries) must report a
+# replacement, not an upgrade from v9.8.7 to 9.8.7 (#561).
+reinstall_home="$temp_root/reinstall same version"
+mkdir -p "$reinstall_home/.local/bin"
+cat > "$reinstall_home/.local/bin/codebox" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "version" ]; then
+	printf 'codebox\n  version:  v9.8.7\n'
+	exit 0
+fi
+if [ "${1:-}" = "setup" ] && [ "${2:-}" = "--check-complete" ]; then
+	exit 0
+fi
+exit 0
+EOF
+chmod +x "$reinstall_home/.local/bin/codebox"
+( export FAKE_SETUP_COMPLETE=0; run_installer "$reinstall_home" "$good_sums" 0 0 0 ) > "$temp_root/reinstall.out"
+grep -F 'Installation existante remplacée par codebox 9.8.7' "$temp_root/reinstall.out" >/dev/null || { printf 'same-version reinstall notice missing\n' >&2; cat "$temp_root/reinstall.out" >&2; exit 1; }
+if grep -F 'Mise à niveau' "$temp_root/reinstall.out" >/dev/null; then
+	printf 'same-version reinstall falsely reported an upgrade\n' >&2
+	cat "$temp_root/reinstall.out" >&2
+	exit 1
+fi
+
 mac_home="$temp_root/mac home"
 mkdir -p "$mac_home"
 run_installer "$mac_home" "$good_sums" 0 0 0 Darwin arm64 codebox-darwin-arm64 > "$temp_root/mac.out"

@@ -614,7 +614,6 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 				continue
 			}
 		}
-		answers = withBrowserResourceGuidance(answers)
 		guestCPUs := answers.CPUs
 		if guestCPUs <= 0 {
 			guestCPUs = codebox.RecommendedDefaultGuestCPUs(hostResources.CPUs)
@@ -787,9 +786,6 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 			for _, warning := range plan.Warnings {
 				fmt.Fprintf(os.Stderr, "Attention : %s\n", warning)
 			}
-			if plan.Answers.BrowserResourceGuidance != "" {
-				fmt.Fprintf(os.Stderr, "Conseil : %s\n", plan.Answers.BrowserResourceGuidance)
-			}
 			if codebox.InitPlanReplacesCreationFixed(plan) {
 				fmt.Println("Si une sandbox existe déjà, le prochain lancement proposera de sauvegarder votre travail puis de la recréer.")
 			}
@@ -907,27 +903,6 @@ func invalidInheritedInitSetting(opts initOptions, answers codebox.InitAnswers) 
 	return "", nil
 }
 
-func withBrowserResourceGuidance(answers codebox.InitAnswers) codebox.InitAnswers {
-	if !codebox.HasBrowserMCPSelection(answers.MCPConnectors) {
-		answers.BrowserResourceGuidance = ""
-		return answers
-	}
-	// Recompute on every review pass: the user may have changed CPU or
-	// memory settings in the edit form since the previous guidance was made.
-	host, err := detectHostResourcesFn()
-	guestCPUs, guestMemoryMB := answers.CPUs, answers.MemoryMB
-	if err == nil {
-		if guestCPUs <= 0 {
-			guestCPUs = codebox.RecommendedDefaultGuestCPUs(host.CPUs)
-		}
-		if guestMemoryMB <= 0 {
-			guestMemoryMB = codebox.RecommendedDefaultGuestMemoryMB(host.MemoryMB)
-		}
-	}
-	answers.BrowserResourceGuidance = codebox.BrowserResourceGuidance(host, guestCPUs, guestMemoryMB, err)
-	return answers
-}
-
 // reconcileInitDefaultModelWithHarness keeps automatic defaults distinct from
 // explicit answers. If the provider-resolved default cannot run on Pi, clear it
 // so InitWizard applies its existing Pi-compatible fallback instead of rejecting
@@ -988,7 +963,6 @@ func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) 
 		answers.GitHubWorkflow = false
 	}
 	answers.GitHubRemote = codebox.GitHubRemote{}
-	answers.BrowserResourceGuidance = ""
 	if !opts.Set["mcps"] {
 		answers.MCPConnectors = nil
 		answers.MCPsSet = false
@@ -1692,11 +1666,6 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 		if codebox.HasBrowserMCPSelection(answers.MCPConnectors) {
 			fmt.Println(codebox.BrowserDownloadNote)
 		}
-	}
-	if codebox.HasBrowserMCPSelection(answers.MCPConnectors) {
-		host, detectErr := detectHostResourcesFn()
-		answers.BrowserResourceGuidance = codebox.BrowserResourceGuidance(host, answers.CPUs, answers.MemoryMB, detectErr)
-		fmt.Println("\n" + answers.BrowserResourceGuidance)
 	}
 	if !opts.Set["github"] {
 		// The GitHub step verifies on this screen and renders one distinct

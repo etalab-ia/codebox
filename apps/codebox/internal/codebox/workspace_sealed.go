@@ -78,7 +78,7 @@ func (m *MicrosandboxRuntime) ProvisionGuestWorkspace(ctx context.Context, opts 
 	if provisioned {
 		return nil
 	}
-	return m.transferIntoGuest(ctx, opts, "Provisionnement de l'espace de travail scellé de la sandbox")
+	return m.transferIntoGuest(ctx, opts, "Copie du projet vers la sandbox")
 }
 
 // SyncGuestWorkspace refreshes the guest working tree from the host checkout.
@@ -102,7 +102,7 @@ func (m *MicrosandboxRuntime) SyncGuestWorkspace(ctx context.Context, opts SyncO
 		// to preserve, so the first transfer is what it needs. (A guest with
 		// a repository probes as provisioned, which is where the dirty check
 		// below applies.)
-		return m.transferIntoGuest(ctx, opts, "Provisionnement de l'espace de travail scellé de la sandbox")
+		return m.transferIntoGuest(ctx, opts, "Copie du projet vers la sandbox")
 	}
 	base := m.guestDiffBase()
 	if base == "HEAD" {
@@ -132,7 +132,7 @@ func (m *MicrosandboxRuntime) SyncGuestWorkspace(ctx context.Context, opts SyncO
 		preserveBase = true
 	}
 	opts.preserveRecoveryBase = preserveBase
-	return m.transferIntoGuest(ctx, opts, "Actualisation de l'espace de travail scellé de la sandbox")
+	return m.transferIntoGuest(ctx, opts, "Actualisation du projet dans la sandbox")
 }
 
 // mergeRecordedOptIn folds the persisted per-file re-inclusions into the
@@ -169,7 +169,8 @@ func (m *MicrosandboxRuntime) transferIntoGuest(ctx context.Context, opts SyncOp
 	// by the French checklist, which reports this manifest's counts instead;
 	// printing both would say the same thing twice. The review stays available
 	// through 'codebox workspace status'.
-	if m.Launch != nil && m.Launch.Terminal {
+	terminalLaunch := m.Launch != nil && m.Launch.Terminal
+	if terminalLaunch {
 		m.Launch.RecordTransfer(manifest)
 	} else {
 		opts.print(manifest.Summary())
@@ -178,9 +179,9 @@ func (m *MicrosandboxRuntime) transferIntoGuest(ctx context.Context, opts SyncOp
 	// named cannot be excluded, and proceeding would mean guessing that it is
 	// harmless.
 	if len(manifest.UnmappedFindings) > 0 {
-		return fmt.Errorf("le détecteur de secrets a signalé %d résultat(s) dont le chemin n'a pas pu être associé à un fichier dans %s : le filtre ne peut pas déterminer quel candidat exclure : "+
+		return fmt.Errorf("le détecteur de secrets a signalé %s dont le chemin n'a pas pu être associé à un fichier dans %s : le filtre ne peut pas déterminer quel candidat exclure : "+
 			"inspectez 'codebox workspace status' et résolvez les résultats non associés avant de réessayer",
-			len(manifest.UnmappedFindings), manifest.Root)
+			pluralFrench(len(manifest.UnmappedFindings), "résultat", "résultats"), manifest.Root)
 	}
 	included := manifest.Included()
 	if len(included) == 0 {
@@ -188,18 +189,26 @@ func (m *MicrosandboxRuntime) transferIntoGuest(ctx context.Context, opts SyncOp
 			// Nothing to send: the source directory holds no files at all.
 			// That is an empty project, not a filter decision, so the guest
 			// still gets a repository it can work in.
-			opts.print(fmt.Sprintf("La source de transfert %s ne contient aucun fichier ; l'espace de travail de la sandbox sera un dépôt vide.\n", manifest.Root))
+			if !terminalLaunch {
+				opts.print(fmt.Sprintf("La source de transfert %s ne contient aucun fichier ; l'espace de travail de la sandbox sera un dépôt vide.\n", manifest.Root))
+			}
 		} else {
-			return fmt.Errorf("le filtre de transfert a exclu les %d fichier(s) candidat(s) de %s : la sandbox démarrerait avec un espace de travail vide ; "+
+			candLabel := fmt.Sprintf("les %d fichiers candidats", manifest.CandidateCount())
+			if manifest.CandidateCount() == 1 {
+				candLabel = "le seul fichier candidat"
+			}
+			return fmt.Errorf("le filtre de transfert a exclu %s de %s : la sandbox démarrerait avec un espace de travail vide ; "+
 				"réintégrez ce dont le projet a besoin avec 'codebox workspace allow <path>' (voir 'codebox workspace status' pour les raisons)",
-				manifest.CandidateCount(), manifest.Root)
+				candLabel, manifest.Root)
 		}
 	}
 	payload, err := BuildTransferArchive(manifest)
 	if err != nil {
 		return err
 	}
-	opts.print(fmt.Sprintf("%s depuis %s : écriture de %s dans la sandbox...\n", headline, manifest.Root, FormatByteSize(int64(len(payload)))))
+	if !terminalLaunch {
+		opts.print(fmt.Sprintf("%s depuis %s : écriture de %s dans la sandbox...\n", headline, manifest.Root, FormatByteSize(int64(len(payload)))))
+	}
 	if err := m.Client.WriteFile(ctx, m.InstanceName(), msbTransferArchivePath, payload); err != nil {
 		return fmt.Errorf("l'écriture de la charge de transfert dans la sandbox a échoué : %w", err)
 	}
@@ -256,7 +265,9 @@ func (m *MicrosandboxRuntime) transferIntoGuest(ctx context.Context, opts SyncOp
 			return err
 		}
 	}
-	opts.print(fmt.Sprintf("Espace de travail de la sandbox prêt : %d fichier(s) dans %s.\n", len(included), msbGuestWorkspace))
+	if !terminalLaunch {
+		opts.print(fmt.Sprintf("Espace de travail de la sandbox prêt : %s dans %s.\n", pluralFrench(len(included), "fichier", "fichiers"), msbGuestWorkspace))
+	}
 	return nil
 }
 

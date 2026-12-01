@@ -963,12 +963,11 @@ func TestSeedInitAnswersFromMissingManifestResetsPreviousProjectValues(t *testin
 		MCPConnectors: []string{"context7"}, MCPsSet: true,
 		Skills: []string{"official/rgaa"}, SkillsSet: true,
 		SkillsLocalOnly: true, SkillsLocalOnlySet: true,
-		BrowserResourceGuidance: "previous host sizing",
 	}
 	got := seedInitAnswersFromManifest(initOptions{Set: map[string]bool{}}, previous)
 	if got.Runtime != "" || got.Isolation != "" || got.Model != "" || got.SmallModel != "" || got.CPUs != 0 || got.MemoryMB != 0 || got.CredentialRef != "" ||
 		got.GitHubWorkflow || got.GitHubRemote.Repo != "" || len(got.MCPConnectors) != 0 || got.MCPsSet ||
-		len(got.Skills) != 0 || got.SkillsSet || got.SkillsLocalOnly || got.SkillsLocalOnlySet || got.BrowserResourceGuidance != "" {
+		len(got.Skills) != 0 || got.SkillsSet || got.SkillsLocalOnly || got.SkillsLocalOnlySet {
 		t.Fatalf("answers from previous project leaked into unconfigured root: %+v", got)
 	}
 }
@@ -1620,32 +1619,44 @@ func TestInitRefusesWithdrawnMCPFlagValue(t *testing.T) {
 	}
 }
 
-func TestBrowserResourceGuidanceRefreshesAfterResourceChanges(t *testing.T) {
-	originalHostResources := detectHostResourcesFn
+func TestInitBrowserMCPDoesNotEmitP03ConseilLine(t *testing.T) {
+	setupTestEnv(t)
+	root := initTestProject(t)
+	stubInitSkillResolver(t)
+	stubCatalogueCheck(t, func(string, string) (string, error) { return "", nil })
+	origHost, origHuh, origRun, origGH, origSkills := detectHostResourcesFn, wizardHuhFn, huhRun, githubInitProbeFn, projectSkillCatalogueFn
+	t.Cleanup(func() {
+		detectHostResourcesFn, wizardHuhFn, huhRun, githubInitProbeFn, projectSkillCatalogueFn = origHost, origHuh, origRun, origGH, origSkills
+	})
 	detectHostResourcesFn = func() (codebox.HostResources, error) {
-		return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
+		return codebox.HostResources{CPUs: 8, MemoryMB: 36864}, nil
 	}
-	t.Cleanup(func() { detectHostResourcesFn = originalHostResources })
+	wizardHuhFn = func() bool { return true }
+	huhRun = func(*huh.Form) error { return nil }
+	githubInitProbeFn = func(string) codebox.GitHubProjectStatus { return codebox.GitHubProjectStatus{} }
+	projectSkillCatalogueFn = func(context.Context) ([]codebox.ProjectSkill, error) { return nil, nil }
 
-	answers := codebox.InitAnswers{
-		MCPConnectors:           []string{"chrome-devtools"},
-		CPUs:                    2,
-		MemoryMB:                4096,
-		BrowserResourceGuidance: "stale guidance for 2 vCPU and 4096 MiB RAM",
+	var code int
+	var err error
+	var stderr string
+	stdout := captureStdout(t, func() {
+		stderr = captureStderr(t, func() {
+			code, err = initRun(initOptions{
+				Root:          root,
+				Combined:      true,
+				MCPConnectors: []string{"chrome-devtools"},
+				Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+				Set:           map[string]bool{"root": true, "providers": true, "mcps": true},
+			}, bufio.NewReader(strings.NewReader("")), true)
+		})
+	})
+	if code != 0 || err != nil {
+		t.Fatalf("initRun(chrome-devtools) = (%d, %v)", code, err)
 	}
-	updated := withBrowserResourceGuidance(answers)
-	if strings.Contains(updated.BrowserResourceGuidance, "stale guidance") {
-		t.Fatalf("stale guidance retained: %q", updated.BrowserResourceGuidance)
-	}
-	if !strings.Contains(updated.BrowserResourceGuidance, "2 vCPU") || !strings.Contains(updated.BrowserResourceGuidance, "4096 Mo de RAM") {
-		t.Fatalf("guidance does not match current resources: %q", updated.BrowserResourceGuidance)
-	}
-
-	answers.CPUs = 4
-	answers.MemoryMB = 8192
-	updated = withBrowserResourceGuidance(answers)
-	if !strings.Contains(updated.BrowserResourceGuidance, "4 vCPU") || !strings.Contains(updated.BrowserResourceGuidance, "8192 Mo de RAM") {
-		t.Fatalf("guidance was not refreshed for edited resources: %q", updated.BrowserResourceGuidance)
+	for _, unwanted := range []string{"Conseil :", "Mesure P03", "aucune augmentation de mémoire"} {
+		if strings.Contains(stdout, unwanted) || strings.Contains(stderr, unwanted) {
+			t.Fatalf("init with chrome-devtools must not emit %q:\nstdout=%s\nstderr=%s", unwanted, stdout, stderr)
+		}
 	}
 }
 

@@ -189,7 +189,7 @@ export ALBERT_API_KEY=ta-clé          # ou : codebox auth add albert
 codebox                             # Microsandbox, isolation full, racine du projet
 ```
 
-C'est volontaire : un `.env` non versionné dans le répertoire courant rendait le lancement dépendant d'un fichier invisible (et de son contenu en secrets), et deux invocations du même binaire pouvaient se comporter différemment. Si tu as un `.env` d'une installation précédente, codebox te le signale au lancement ; pour voir ce qu'il contient et où chaque valeur va :
+C'est volontaire : un `.env` non versionné dans le répertoire courant rendait le lancement dépendant d'un fichier invisible (et de son contenu en secrets), et deux invocations du même binaire pouvaient se comporter différemment. Si tu as un `.env` d'une installation précédente et souhaites voir ce qu'il contient et où chaque valeur va :
 
 ```bash
 codebox config import-env .env      # prévisualisation seule : rien n'est écrit
@@ -229,7 +229,7 @@ Un `.env.example` reste dans le dépôt comme **gabarit documentaire** : il list
 
 ## Priorité et prise d'effet
 
-- **Le `.env` n'est plus lu.** Le lancement dépendait d'un fichier non versionné du répertoire courant — exactement le genre de fichier qui porte des secrets et que l'espace scellé existe pour tenir hors de l'invité — et deux invocations du même binaire pouvaient se comporter différemment. Les variables **exportées** sont lues ; un `.env` présent est signalé avec la commande qui l'adopte (`codebox config import-env <chemin>`).
+- **Le `.env` n'est plus lu.** Le lancement dépendait d'un fichier non versionné du répertoire courant — exactement le genre de fichier qui porte des secrets et que l'espace scellé existe pour tenir hors de l'invité — et deux invocations du même binaire pouvaient se comporter différemment. Les variables **exportées** sont lues ; pour inspecter un ancien `.env` et voir où chaque valeur va, lancez `codebox config import-env <chemin>`.
 - `--microsandbox`, `--tart` ou `--agent-vm` prime sur `RUNTIME`.
 - `--isolation backend|full` prime sur `ISOLATION` ; un flag explicite reste utilisable même si `ISOLATION` contient une valeur invalide.
 - Sans `WORKSPACE_DIR`, le **répertoire de travail est la racine du projet**. Pour Tart et agent-vm, cela change ce qui est monté : le montage devient le projet lui-même au lieu de `./workspace`, et donc la porte de sécurité de ces runtimes (qui refusent un workspace contenant un `.env`, puisqu'ils le montent) porte désormais sur le projet. En Microsandbox il n'y a pas de montage : changer la source prend effet au `workspace sync` suivant, sans recréation.
@@ -619,11 +619,11 @@ macOS arm64 et x86_64 ; le passage sur le runtime hôte Linux/KVM reste égaleme
 
 ## Transition legacy
 
-Le fichier `.env` n'est plus lu du tout : `LoadConfigEnv`
-résout la configuration depuis l'environnement du processus, et un `.env`
-présent est signalé avec la commande qui l'adopte
-(`codebox config import-env <chemin>`, qui prévisualise et ne modifie jamais
-l'original). Les variables non préfixées restent lues depuis l'environnement
+Le fichier `.env` n'est plus lu du tout : `LoadConfigEnvQuiet`
+résout la configuration depuis l'environnement du processus sans charger `.env`
+automatiquement. Pour inspecter un ancien `.env`, la commande
+`codebox config import-env <chemin>` prévisualise où va chaque valeur et ne
+modifie jamais l'original. Les variables non préfixées restent lues depuis l'environnement
 pour l'instant ; leur retrait est prévu dans la première version mineure qui
 suit l'achèvement du réglage par défaut entièrement typé.
 
