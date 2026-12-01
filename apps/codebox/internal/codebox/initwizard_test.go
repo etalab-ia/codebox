@@ -1828,3 +1828,49 @@ func TestInitApplyReplacePreservesProjectPorts(t *testing.T) {
 		t.Fatalf("init --replace lost configured ports: PortsConfigured=%v Ports=%+v", got.PortsConfigured, got.Ports)
 	}
 }
+
+func TestInitPlanReplacesCreationFixed(t *testing.T) {
+	base := &ProjectManifest{
+		Runtime:   "microsandbox",
+		Isolation: "full",
+		Model:     "albert/deepseek-v4-flash",
+	}
+	tests := []struct {
+		name string
+		plan InitPlan
+		want bool
+	}{
+		{
+			name: "new project is never a replacement",
+			plan: InitPlan{Answers: InitAnswers{Runtime: RuntimeMicrosandbox, Isolation: IsolationFull, Harness: string(HarnessPi)}},
+			want: false,
+		},
+		{
+			name: "implicit default harness unchanged",
+			plan: InitPlan{ExistingManifest: base, Answers: InitAnswers{Runtime: RuntimeMicrosandbox, Isolation: IsolationFull, Harness: string(HarnessOpenCode)}},
+			want: false,
+		},
+		{
+			name: "implicit default OpenCode switched to Pi requires recreate",
+			plan: InitPlan{ExistingManifest: base, Answers: InitAnswers{Runtime: RuntimeMicrosandbox, Isolation: IsolationFull, Harness: string(HarnessPi)}},
+			want: true,
+		},
+		{
+			name: "model-only change does not require recreate",
+			plan: InitPlan{ExistingManifest: base, Answers: InitAnswers{Runtime: RuntimeMicrosandbox, Isolation: IsolationFull, Model: "albert/mistral-medium"}},
+			want: false,
+		},
+		{
+			name: "CPUs change from default 0 to explicit 4 requires recreate",
+			plan: InitPlan{ExistingManifest: base, Answers: InitAnswers{Runtime: RuntimeMicrosandbox, Isolation: IsolationFull, CPUs: 4}},
+			want: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := InitPlanReplacesCreationFixed(tc.plan); got != tc.want {
+				t.Fatalf("InitPlanReplacesCreationFixed() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

@@ -1874,21 +1874,179 @@ func TestInitRefusesToReplaceWithoutTheFlag(t *testing.T) {
 		bufio.NewReader(strings.NewReader("")), false); err != nil {
 		t.Fatalf("first init: %v", err)
 	}
-	// Second run must refuse without --replace.
+	// Second run must refuse without --replace and must not print a misleading
+	// "sera REMPLACÉ" review before refusing (#563).
 	var err error
 	var code int
-	_ = captureStdout(t, func() {
+	out := captureStdout(t, func() {
 		code, err = initRun(initOptions{Root: root, Yes: true, Set: map[string]bool{"root": true}},
 			bufio.NewReader(strings.NewReader("")), false)
 	})
 	if code != 1 || err == nil || !strings.Contains(err.Error(), "--replace") {
 		t.Fatalf("a second run must refuse without --replace: code=%d err=%v", code, err)
 	}
+	if strings.Contains(out, "sera REMPLACÉ") {
+		t.Fatalf("refused init must not print 'sera REMPLACÉ' before failing:\n%s", out)
+	}
 	// With --replace it goes through.
 	if _, err := initRun(initOptions{Root: root, Yes: true, Replace: true, Set: map[string]bool{"root": true}},
 		bufio.NewReader(strings.NewReader("")), false); err != nil {
 		t.Fatalf("init --replace: %v", err)
 	}
+}
+
+func TestInitCombinedReplaceWarnsRecreateWhenHarnessChanges(t *testing.T) {
+	setupTestEnv(t)
+	root := initTestProject(t)
+	stubInitSkillResolver(t)
+	stubCatalogueCheck(t, func(string, string) (string, error) { return "", nil })
+	// Existing manifest omits harness (implicit default OpenCode).
+	initial := codebox.ProjectManifest{
+		SchemaVersion: 8,
+		Runtime:       string(codebox.RuntimeMicrosandbox),
+		Isolation:     string(codebox.IsolationFull),
+		Model:         "albert/deepseek-v4-flash",
+		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+	}
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), initial); err != nil {
+		t.Fatal(err)
+	}
+	origHost, origHuh, origRun, origGH, origSkills := detectHostResourcesFn, wizardHuhFn, huhRun, githubInitProbeFn, projectSkillCatalogueFn
+	t.Cleanup(func() {
+		detectHostResourcesFn, wizardHuhFn, huhRun, githubInitProbeFn, projectSkillCatalogueFn = origHost, origHuh, origRun, origGH, origSkills
+	})
+	detectHostResourcesFn = func() (codebox.HostResources, error) {
+		return codebox.HostResources{CPUs: 4, MemoryMB: 8192}, nil
+	}
+	wizardHuhFn = func() bool { return true }
+	huhRun = func(*huh.Form) error { return nil }
+	githubInitProbeFn = func(string) codebox.GitHubProjectStatus { return codebox.GitHubProjectStatus{} }
+	projectSkillCatalogueFn = func(context.Context) ([]codebox.ProjectSkill, error) { return nil, nil }
+
+	opts := initOptions{
+		Root:      root,
+		Combined:  true,
+		Replace:   true,
+		Harness:   string(codebox.HarnessPi),
+		Runtime:   string(codebox.RuntimeMicrosandbox),
+		Isolation: string(codebox.IsolationFull),
+		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+		Set: map[string]bool{
+			"root": true, "harness": true, "runtime": true, "isolation": true,
+			"providers": true, "skills": true, "mcp": true, "github": true,
+		},
+	}
+	var code int
+	var err error
+	out := captureStdout(t, func() {
+		code, err = initRun(opts, bufio.NewReader(strings.NewReader("")), true)
+	})
+	if code != 0 || err != nil {
+		t.Fatalf("initRun(--replace, Combined) failed: code=%d err=%v", code, err)
+	}
+	if !strings.Contains(out, "recréer") {
+		t.Fatalf("concise combined --replace changing OpenCode -> Pi must inform user that sandbox will be recreated, got:\n%s", out)
+	}
+}
+
+func TestInitOnExistingProjectConfirmsBeforeRunningWizard(t *testing.T) {
+	setupTestEnv(t)
+	root := initTestProject(t)
+	initial := codebox.ProjectManifest{
+		SchemaVersion: 8,
+		Runtime:       string(codebox.RuntimeMicrosandbox),
+		Isolation:     string(codebox.IsolationFull),
+		Harness:       string(codebox.HarnessOpenCode),
+	}
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), initial); err != nil {
+		t.Fatal(err)
+	}
+	origTTY, origStdoutTTY, origCombined, origConfirm := initTTYFn, initStdoutTTYFn, combinedFirstRunFn, confirmInitReplaceFn
+	t.Cleanup(func() {
+		initTTYFn, initStdoutTTYFn, combinedFirstRunFn, confirmInitReplaceFn = origTTY, origStdoutTTY, origCombined, origConfirm
+	})
+	initTTYFn = func() bool { return true }
+	initStdoutTTYFn = func() bool { return true }
+
+	t.Run("declining stops before screens and leaves manifest untouched", func(t *testing.T) {
+		confirmCalls := 0
+		confirmInitReplaceFn = func(string) (bool, error) {
+			confirmCalls++
+			return false, nil
+		}
+		combinedFirstRunFn = func(initOptions, *bufio.Reader) (int, error) {
+			t.Fatal("declining replace must not launch the 6-step wizard")
+			return 1, nil
+		}
+		var code int
+		var err error
+		out := captureStdout(t, func() {
+			code, err = initCmd([]string{"--root", root})
+		})
+		if code != 0 || err != nil {
+			t.Fatalf("declined initCmd = (%d, %v), want (0, nil)", code, err)
+		}
+		if confirmCalls != 1 {
+			t.Fatalf("confirmCalls = %d, want 1", confirmCalls)
+		}
+		if !strings.Contains(out, "rien n'a été modifié") {
+			t.Fatalf("expected cancellation notice, got %q", out)
+		}
+	})
+
+	t.Run("aborting propagates error before screens", func(t *testing.T) {
+		confirmInitReplaceFn = func(string) (bool, error) { return false, huh.ErrUserAborted }
+		combinedFirstRunFn = func(initOptions, *bufio.Reader) (int, error) {
+			t.Fatal("aborted replace confirm must not launch the 6-step wizard")
+			return 1, nil
+		}
+		code, err := initCmd([]string{"--root", root})
+		if code != 1 || !errors.Is(err, huh.ErrUserAborted) {
+			t.Fatalf("aborted initCmd = (%d, %v), want (1, ErrUserAborted)", code, err)
+		}
+	})
+
+	t.Run("confirming sets Replace=true so answers are saved", func(t *testing.T) {
+		confirmCalls := 0
+		confirmInitReplaceFn = func(string) (bool, error) {
+			confirmCalls++
+			return true, nil
+		}
+		var received initOptions
+		combinedFirstRunFn = func(opts initOptions, _ *bufio.Reader) (int, error) {
+			received = opts
+			return 0, nil
+		}
+		code, err := initCmd([]string{"--root", root})
+		if code != 0 || err != nil {
+			t.Fatalf("confirmed initCmd = (%d, %v), want (0, nil)", code, err)
+		}
+		if confirmCalls != 1 {
+			t.Fatalf("confirmCalls = %d, want 1", confirmCalls)
+		}
+		if !received.Replace {
+			t.Fatal("confirmed initCmd must pass Replace=true to combinedFirstRunFn so answers are not dropped at the end")
+		}
+	})
+
+	t.Run("explicit --replace skips upfront confirmation", func(t *testing.T) {
+		confirmInitReplaceFn = func(string) (bool, error) {
+			t.Fatal("--replace must not ask confirmation again")
+			return false, nil
+		}
+		var received initOptions
+		combinedFirstRunFn = func(opts initOptions, _ *bufio.Reader) (int, error) {
+			received = opts
+			return 0, nil
+		}
+		code, err := initCmd([]string{"--root", root, "--replace"})
+		if code != 0 || err != nil {
+			t.Fatalf("initCmd --replace = (%d, %v), want (0, nil)", code, err)
+		}
+		if !received.Replace {
+			t.Fatal("initCmd --replace must preserve Replace=true")
+		}
+	})
 }
 
 func TestInitAdvancedOnExistingProjectOpensExpertSettingsDirectly(t *testing.T) {

@@ -55,18 +55,51 @@ func initCmd(args []string) (int, error) {
 		// Keep one reader for any legacy credential-stage fallback. The combined
 		// interactive flow itself is Huh-only; scripts use flags and --yes.
 		in := bufio.NewReaderSize(os.Stdin, 1)
-		if opts.Advanced && !opts.Replace && projectManifestExistsAt(opts.Root) {
-			// Interactive `codebox init --advanced` on an already-configured
-			// project opens the expert settings screen directly and saves the
-			// updated manifest instead of repeating the 6 screens and failing
-			// before the expert screen (#506).
-			opts.Replace = true
-			opts.AdvancedOnly = true
-			return initRun(opts, in, tty)
+		if projectManifestExistsAt(opts.Root) {
+			if opts.Advanced && !opts.Replace {
+				// Interactive `codebox init --advanced` on an already-configured
+				// project opens the expert settings screen directly and saves the
+				// updated manifest instead of repeating the 6 screens and failing
+				// before the expert screen (#506).
+				opts.Replace = true
+				opts.AdvancedOnly = true
+				return initRun(opts, in, tty)
+			}
+			if !opts.Replace {
+				replace, err := confirmInitReplaceFn(opts.Root)
+				if err != nil {
+					return 1, err
+				}
+				if !replace {
+					fmt.Println("Configuration conservée ; rien n'a été modifié.")
+					return 0, nil
+				}
+				opts.Replace = true
+			}
 		}
 		return combinedFirstRunFn(opts, in)
 	}
 	return initRun(opts, bufio.NewReader(os.Stdin), tty)
+}
+
+var confirmInitReplaceFn = func(root string) (bool, error) {
+	manifestPath := codebox.ProjectManifestPath(root)
+	if pc, err := codebox.DiscoverProject(root); err == nil {
+		manifestPath = codebox.ProjectManifestPath(pc.Root)
+	}
+	desc := fmt.Sprintf("Ce projet est déjà configuré (%s).\nVos choix actuels seront pré-remplis.", manifestPath)
+	if wizardHuhFn() {
+		return huhConfirm("Remplacer la configuration ?", desc, true)
+	}
+	fmt.Fprintln(os.Stderr, desc)
+	fmt.Fprint(os.Stderr, "Remplacer la configuration ? (O/n) ")
+	reply, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	switch strings.ToLower(strings.TrimSpace(reply)) {
+	case "n", "non", "no":
+		return false, nil
+	default:
+		return true, nil
+	}
 }
 
 func projectManifestExistsAt(root string) bool {
@@ -653,7 +686,6 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		}
 		allowReplace := opts.Replace || (tty && !opts.Yes && opts.Advanced)
 		if plan.ExistingManifest != nil && !allowReplace {
-			fmt.Print(codebox.FormatInitReview(plan))
 			return 1, fmt.Errorf("%s existe déjà ; relancez avec --replace pour le remplacer, ou modifiez-le directement", plan.ManifestPath)
 		}
 		// Interactive runs apply directly and get the recap afterwards
@@ -757,6 +789,9 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 			}
 			if plan.Answers.BrowserResourceGuidance != "" {
 				fmt.Fprintf(os.Stderr, "Conseil : %s\n", plan.Answers.BrowserResourceGuidance)
+			}
+			if codebox.InitPlanReplacesCreationFixed(plan) {
+				fmt.Println("Si une sandbox existe déjà, le prochain lancement proposera de sauvegarder votre travail puis de la recréer.")
 			}
 		} else {
 			// The interactive recap lands after the write (#333): the wizard

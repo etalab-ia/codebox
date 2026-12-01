@@ -913,32 +913,69 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 	return b.String()
 }
 
+// InitPlanReplacesCreationFixed reports whether replacing an existing project
+// manifest changes a creation-fixed sandbox attribute (runtime, isolation,
+// harness, browser MCP, local model server, or guest sizing) that requires
+// recreating an existing sandbox at next launch (#563).
+func InitPlanReplacesCreationFixed(plan InitPlan) bool {
+	if plan.ExistingManifest == nil {
+		return false
+	}
+	prev := *plan.ExistingManifest
+	a := plan.Answers
+	if HasBrowserMCPSelection(prev.MCPConnectors) != HasBrowserMCPSelection(a.MCPConnectors) {
+		return true
+	}
+	prevRuntime := prev.Runtime
+	if prevRuntime == "" {
+		prevRuntime = string(RuntimeMicrosandbox)
+	}
+	curRuntime := string(a.Runtime)
+	if curRuntime == "" {
+		curRuntime = string(RuntimeMicrosandbox)
+	}
+	if prevRuntime != curRuntime {
+		return true
+	}
+	prevIsolation := prev.Isolation
+	if prevIsolation == "" {
+		prevIsolation = string(IsolationFull)
+	}
+	curIsolation := string(a.Isolation)
+	if curIsolation == "" {
+		curIsolation = string(IsolationFull)
+	}
+	if prevIsolation != curIsolation {
+		return true
+	}
+	prevHarness := prev.Harness
+	if prevHarness == "" {
+		prevHarness = string(HarnessOpenCode)
+	}
+	curHarness := a.Harness
+	if curHarness == "" {
+		curHarness = string(HarnessOpenCode)
+	}
+	if prevHarness != curHarness {
+		return true
+	}
+	if prev.CPUs != a.CPUs {
+		return true
+	}
+	if prev.MemoryMB != a.MemoryMB {
+		return true
+	}
+	if localProviderBaseURL(prev.Providers) != localProviderBaseURL(a.Providers) {
+		return true
+	}
+	return false
+}
+
 // initPlanMayRequireRecreate reports whether applying plan can require
 // recreating an existing Microsandbox instance at next launch (#507).
 func initPlanMayRequireRecreate(plan InitPlan) bool {
 	a := plan.Answers
-	if plan.ExistingManifest != nil {
-		prev := *plan.ExistingManifest
-		if HasBrowserMCPSelection(prev.MCPConnectors) != HasBrowserMCPSelection(a.MCPConnectors) {
-			return true
-		}
-		if prev.Isolation != "" && a.Isolation != "" && prev.Isolation != string(a.Isolation) {
-			return true
-		}
-		if prev.Harness != "" && a.Harness != "" && prev.Harness != a.Harness {
-			return true
-		}
-		if prev.CPUs != 0 && a.CPUs != 0 && prev.CPUs != a.CPUs {
-			return true
-		}
-		if prev.MemoryMB != 0 && a.MemoryMB != 0 && prev.MemoryMB != a.MemoryMB {
-			return true
-		}
-		if localProviderBaseURL(prev.Providers) != localProviderBaseURL(a.Providers) {
-			return true
-		}
-	}
-	return HasBrowserMCPSelection(a.MCPConnectors) || localProviderBaseURL(a.Providers) != ""
+	return InitPlanReplacesCreationFixed(plan) || HasBrowserMCPSelection(a.MCPConnectors) || localProviderBaseURL(a.Providers) != ""
 }
 
 func localProviderBaseURL(providers []ProviderSettings) string {

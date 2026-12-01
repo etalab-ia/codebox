@@ -202,32 +202,36 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 		t.Fatalf("read initial manifest: %v", err)
 	}
 
-	// Running `codebox init` without `--replace` must never overwrite the
-	// existing manifest silently.
-	withoutReplace := startCommandPTY(t, env, project, builtCodeboxBin, "init")
-	driveCombinedSixScreens(withoutReplace, false, false)
-	code, out := withoutReplace.waitExit(20 * time.Second)
-	if code == 0 {
-		t.Fatalf("codebox init without --replace unexpectedly succeeded:\n%s", out)
+	// Running `codebox init` without `--replace` asks upfront before running the
+	// 6 screens (#563). Declining (n) exits cleanly without showing step [1/6]
+	// or mutating `.codebox/project.json`.
+	declineReplace := startCommandPTY(t, env, project, builtCodeboxBin, "init")
+	_ = declineReplace.waitForAll(20*time.Second, "Remplacer la configuration ?", "Ce projet est déjà configuré", "n Non")
+	declineReplace.write("n\r")
+	code, out := declineReplace.waitExit(20 * time.Second)
+	if code != 0 {
+		t.Fatalf("declining upfront replacement failed (exit %d):\n%s", code, out)
 	}
-	if !strings.Contains(out, "--replace") {
-		t.Errorf("codebox init without --replace must explain --replace:\n%s", out)
+	if strings.Contains(out, "[1/6] Bienvenue dans codebox") {
+		t.Fatalf("declining upfront replacement still entered the 6-step wizard:\n%s", out)
 	}
-	afterRefusal, err := os.ReadFile(codebox.ProjectManifestPath(project))
+	afterDecline, err := os.ReadFile(codebox.ProjectManifestPath(project))
 	if err != nil {
-		t.Fatalf("read manifest after refusal: %v", err)
+		t.Fatalf("read manifest after decline: %v", err)
 	}
-	if !bytes.Equal(initialBytes, afterRefusal) {
-		t.Fatalf("codebox init without --replace mutated project.json")
+	if !bytes.Equal(initialBytes, afterDecline) {
+		t.Fatalf("declining upfront replacement mutated project.json")
 	}
 
-	// Running `codebox init --replace` in a PTY and moving down to Pi on the
-	// agent screen must update `.codebox/project.json` on disk.
-	withReplace := startCommandPTY(t, env, project, builtCodeboxBin, "init", "--replace")
-	driveCombinedSixScreens(withReplace, false, true)
-	code, out = withReplace.waitExit(20 * time.Second)
+	// Accepting the upfront confirmation proceeds through the 6 screens and
+	// saves the updated manifest without losing choices at the end (#563).
+	acceptReplace := startCommandPTY(t, env, project, builtCodeboxBin, "init")
+	_ = acceptReplace.waitForAll(20*time.Second, "Remplacer la configuration ?", "Ce projet est déjà configuré", "entrée continuer")
+	acceptReplace.write("\r")
+	driveCombinedSixScreens(acceptReplace, false, true)
+	code, out = acceptReplace.waitExit(20 * time.Second)
 	if code != 0 {
-		t.Fatalf("codebox init --replace failed (exit %d):\n%s", code, out)
+		t.Fatalf("codebox init after accepting upfront replacement failed (exit %d):\n%s", code, out)
 	}
 	updated, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(project))
 	if err != nil {
@@ -235,6 +239,18 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 	}
 	if updated.Harness != "pi" {
 		t.Fatalf("updated manifest.Harness = %q, want pi\nPTY output:\n%s", updated.Harness, out)
+	}
+
+	// Running `codebox init --replace` skips the upfront confirmation and opens
+	// step [1/6] directly.
+	withReplace := startCommandPTY(t, env, project, builtCodeboxBin, "init", "--replace")
+	driveCombinedSixScreens(withReplace, false, false)
+	code, out = withReplace.waitExit(20 * time.Second)
+	if code != 0 {
+		t.Fatalf("codebox init --replace failed (exit %d):\n%s", code, out)
+	}
+	if strings.Contains(out, "Remplacer la configuration ?") {
+		t.Fatalf("codebox init --replace unexpectedly asked upfront confirmation:\n%s", out)
 	}
 }
 
