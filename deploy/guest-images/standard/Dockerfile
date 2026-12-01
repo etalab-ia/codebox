@@ -27,10 +27,10 @@ RUN set -eu; \
     curl -fsSL "https://registry.npmjs.org/@opencode/cli-linux-${oc_arch}-musl/-/cli-linux-${oc_arch}-musl-${OPENCODE_VERSION}.tgz" -o "$tgz"; \
     actual="$(openssl dgst -sha512 -binary "$tgz" | openssl base64 -A)"; \
     test "$actual" = "$oc_sha512"; \
-    mkdir -p /opt/codebox/opencode/bin; \
+    mkdir -p /opt/codebox/opencode-prebaked/bin; \
     tar -xzf "$tgz" -C "$tmp" package/bin/opencode; \
-    install -m 0755 "$tmp/package/bin/opencode" /opt/codebox/opencode/bin/opencode; \
-    ln -sf /opt/codebox/opencode/bin/opencode /usr/local/bin/opencode; \
+    install -m 0755 "$tmp/package/bin/opencode" /opt/codebox/opencode-prebaked/bin/opencode; \
+    ln -sf /opt/codebox/opencode-prebaked/bin/opencode /usr/local/bin/opencode; \
     test "$(opencode --version)" = "opencode v${OPENCODE_VERSION}"
 
 # 3. Pinned Pi coding agent installed strictly from committed package-lock.json with --ignore-scripts.

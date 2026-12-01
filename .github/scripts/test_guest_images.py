@@ -47,6 +47,8 @@ class PrebakedGuestImagesTest(unittest.TestCase):
         self.assertIn("npm ci --ignore-scripts", dockerfile)
         self.assertIn("openssl dgst -sha512", dockerfile)
         self.assertIn("/var/lib/codebox/toolchain-ready", dockerfile)
+        self.assertIn("/opt/codebox/opencode-prebaked/bin/opencode", dockerfile)
+        self.assertNotIn("/opt/codebox/opencode/bin/opencode", dockerfile)
         self.assertNotIn("npm install --global", dockerfile)
 
         self.assertEqual(pi_ver, pkg["dependencies"]["@earendil-works/pi-coding-agent"])
@@ -86,6 +88,8 @@ class PrebakedGuestImagesTest(unittest.TestCase):
         self.assertIn("npm ci --ignore-scripts", dockerfile)
         self.assertIn("openssl dgst -sha512", dockerfile)
         self.assertIn("/var/lib/codebox/prebaked-browser-mcps", dockerfile)
+        self.assertIn("/opt/codebox/opencode-prebaked/bin/opencode", dockerfile)
+        self.assertNotIn("/opt/codebox/opencode/bin/opencode", dockerfile)
         self.assertNotIn("npm install --global", dockerfile)
 
         self.assertEqual(chrome_mcp_ver, pkg["dependencies"]["chrome-devtools-mcp"])
