@@ -64,10 +64,7 @@ redirection de `127.0.0.1:8080` vers le port invité 8080 ou 80 ;
 `.codebox/project.json`, sans chemin hôte ni secret. Le port 4096 est réservé
 au backend OpenCode.
 
-Les manifestes sans liste explicite conservent les redirections historiques
-3000-3010. Une liste explicite remplace cette plage, y compris `[]` pour ne
-publier aucun port de preview. Les redirections sont TCP et liées à
-`127.0.0.1`, jamais à toutes les interfaces.
+Aucun port de preview n'est publié par défaut pour les nouvelles sandboxes afin que plusieurs projets puissent tourner en parallèle sans collision. Ajoutez les ports voulus à la demande avec `codebox ports add <port>` (les sandboxes déjà créées par une version antérieure conservent leurs redirections jusqu'à recréation). Les redirections sont TCP et liées à `127.0.0.1`, jamais à toutes les interfaces.
 
 Microsandbox fixe ses ports publiés à la création du sandbox. Une modification
 du manifeste n'est donc pas appliquée par `restart`; `codebox ports add` et
