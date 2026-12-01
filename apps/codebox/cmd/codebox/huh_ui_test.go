@@ -124,7 +124,7 @@ func TestInitSkillsAreTheSixDescribedOfficialEntries(t *testing.T) {
 	if got := initSkillsTitle(0, ""); !strings.Contains(got, "0 skills sélectionnées") {
 		t.Errorf("zero-skill title = %q", got)
 	}
-	for _, want := range []string{"Où enregistrer les skills ?", "Avec le projet", "Sur ce poste uniquement", "rien n'est ajouté au dépôt"} {
+	for _, want := range []string{"Où enregistrer les skills ?", "Avec le projet", "Sur ce poste uniquement", "rien n'est ajouté au repo"} {
 		if !strings.Contains(content, want) {
 			t.Errorf("skills screen missing storage detail %q: %s", want, content)
 		}
@@ -275,7 +275,7 @@ func TestInitHuhEmptySkillsAcceptedOnceAcrossMCPRetry(t *testing.T) {
 		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
 		view := ansi.Strip(form.View())
 		switch {
-		case strings.Contains(view, "Agent (harnais)"):
+		case strings.Contains(view, "OpenCode (complet) ou Pi (léger)"):
 			// Harness step: keep the default and move on.
 		case strings.Contains(view, "Sandbox"):
 			// VM step: keep the default and move on.

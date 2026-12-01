@@ -86,7 +86,7 @@ func ImportLegacyDotenv(content string) LegacyImport {
 		}
 		if isCredentialKey(k) {
 			if imp.CredentialAdvice == "" {
-				imp.CredentialAdvice = fmt.Sprintf("%s est un identifiant ; importez-le explicitement dans le magasin d'identifiants (auth add), jamais dans un fichier géré", k)
+				imp.CredentialAdvice = fmt.Sprintf("%s est un identifiant ; importez-le explicitement dans le trousseau (auth add), jamais dans un fichier géré", k)
 			}
 			continue
 		}

@@ -796,7 +796,7 @@ func (m *MicrosandboxRuntime) syncProjectSecretDelivery(ctx context.Context, bin
 		return fmt.Errorf("enregistrement de l'inventaire des secrets de projet appliqués : %w", err)
 	}
 	if len(managed) > 0 {
-		m.say("Publication de %s de secrets de projet gérés dans l'espace de travail de la sandbox.", pluralFrench(len(managed), "fichier", "fichiers"))
+		m.say("Publication de %s de secrets de projet gérés dans le workspace de la sandbox.", pluralFrench(len(managed), "fichier", "fichiers"))
 	}
 	return nil
 }
@@ -1360,7 +1360,7 @@ func (m *MicrosandboxRuntime) piManagedConfigError() error {
 		return nil
 	}
 	if _, err := ComposePiModelsConfig(m.OpenCodeOverlay); err != nil {
-		return fmt.Errorf("impossible de composer la configuration de fournisseur Pi gérée : %w", err)
+		return fmt.Errorf("impossible de composer la configuration de provider Pi gérée : %w", err)
 	}
 	if _, err := ComposePiSettingsConfig(); err != nil {
 		return fmt.Errorf("impossible de composer les paramètres Pi gérés : %w", err)
@@ -1393,7 +1393,7 @@ func piSandboxEnv(harness Harness, overlay ManagedOverlay) map[string]string {
 	}
 	models, err := ComposePiModelsConfig(overlay)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Avertissement : impossible de composer la configuration de fournisseur Pi : %v\n", err)
+		fmt.Fprintf(os.Stderr, "Avertissement : impossible de composer la configuration de provider Pi : %v\n", err)
 		return env
 	}
 	settings, err := ComposePiSettingsConfig()
@@ -1572,7 +1572,7 @@ func (m *MicrosandboxRuntime) backendHealthy(ctx context.Context) bool {
 // codebox's own spec, so a spec the runtime ignored cannot satisfy it.
 func (m *MicrosandboxRuntime) requireSealedWorkspace(ctx context.Context) error {
 	if _, exists, err := m.Client.Lookup(ctx, m.InstanceName()); err != nil {
-		return fmt.Errorf("impossible de rechercher %s pour vérifier l'isolation de son espace de travail : %w", m.InstanceName(), err)
+		return fmt.Errorf("impossible de rechercher %s pour vérifier l'isolation de son workspace : %w", m.InstanceName(), err)
 	} else if !exists {
 		return fmt.Errorf("%s n'existe pas encore ; lancez d'abord 'codebox start'", m.InstanceName())
 	}
@@ -1580,24 +1580,24 @@ func (m *MicrosandboxRuntime) requireSealedWorkspace(ctx context.Context) error 
 	// way to explain the refusal.
 	mounted, err := m.Client.WorkspaceMount(ctx, m.InstanceName())
 	if err != nil {
-		return fmt.Errorf("impossible de lire la provenance de /workspace de %s ; refus d'utiliser une instance dont l'isolation de l'espace de travail ne peut pas être vérifiée. "+
+		return fmt.Errorf("impossible de lire la provenance de /workspace de %s ; refus d'utiliser une instance dont l'isolation du workspace ne peut pas être vérifiée. "+
 			"Recréez-la avec 'codebox clean --microsandbox' puis 'codebox start --microsandbox' : %w", m.InstanceName(), err)
 	}
 	if mounted != "" {
 		return fmt.Errorf("%s a été créée avec %s monté depuis le poste sur /workspace, ce qui expose la copie du poste à la sandbox. "+
-			"Le modèle d'espace de travail scellé n'a pas de montage depuis le poste, et une instance existante n'est jamais convertie sur place : "+
+			"Le workspace isolé n'a pas de montage depuis le poste, et une instance existante n'est jamais convertie sur place : "+
 			"lancez 'codebox clean --microsandbox' puis 'codebox start --microsandbox' pour la recréer, ou utilisez un runtime historique explicite (--tart) pour ce projet",
 			m.InstanceName(), mounted)
 	}
 	// No recognized bind source is not proof either: confirm owned storage.
 	owned, err := m.Client.WorkspaceOwned(ctx, m.InstanceName())
 	if err != nil {
-		return fmt.Errorf("impossible de confirmer que /workspace de %s est un stockage propre à la sandbox ; refus d'utiliser une instance dont l'isolation de l'espace de travail ne peut pas être vérifiée. "+
+		return fmt.Errorf("impossible de confirmer que /workspace de %s est un stockage propre à la sandbox ; refus d'utiliser une instance dont l'isolation du workspace ne peut pas être vérifiée. "+
 			"Recréez-la avec 'codebox clean --microsandbox' puis 'codebox start --microsandbox' : %w", m.InstanceName(), err)
 	}
 	if !owned {
-		return fmt.Errorf("/workspace de %s n'est pas un stockage propre à la sandbox : la configuration enregistrée indique un espace de travail que ce runtime ne reconnaît pas comme scellé, "+
-			"la copie du poste peut donc être montée dans la sandbox. Le modèle scellé n'a pas de montage depuis le poste, et une instance existante n'est jamais convertie sur place : "+
+		return fmt.Errorf("/workspace de %s n'est pas un stockage propre à la sandbox : la configuration enregistrée indique un workspace que ce runtime ne reconnaît pas comme isolé, "+
+			"la copie du poste peut donc être montée dans la sandbox. Le workspace isolé n'a pas de montage depuis le poste, et une instance existante n'est jamais convertie sur place : "+
 			"lancez 'codebox clean --microsandbox' puis 'codebox start --microsandbox' pour la recréer", m.InstanceName())
 	}
 	return nil
@@ -2023,7 +2023,7 @@ func (m *MicrosandboxRuntime) resolvePersistedBindings(ctx context.Context, refs
 			// to still be a destination of the currently configured platform
 			// before resolving its credential.
 			if err := validatePersistedProviderCompatibility(ref, b, m.cfg.Providers); err != nil {
-				return nil, fmt.Errorf("impossible de récupérer %s : %w : l'enregistrement %s persisté %q ne correspond plus à la plateforme configurée ; recréez la sandbox pour appliquer le point de terminaison de la nouvelle plateforme", m.InstanceName(), err, b.Kind, hostEnv)
+				return nil, fmt.Errorf("impossible de récupérer %s : %w : l'enregistrement %s persisté %q ne correspond plus à la plateforme configurée ; recréez la sandbox pour appliquer l'endpoint de la nouvelle plateforme", m.InstanceName(), err, b.Kind, hostEnv)
 			}
 			provider, ok := providerForKind(b.Kind, m.cfg.Providers)
 			if !ok {

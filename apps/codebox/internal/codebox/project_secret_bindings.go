@@ -475,7 +475,7 @@ func credentialStoreForKind(kind string) (CredentialStore, error) {
 		if kind == storeAvailability() {
 			return defaultCredentialStoreOrError()
 		}
-		return nil, fmt.Errorf("l'index des secrets de projet nomme le magasin d'identifiants %q, que ce poste ne fournit pas (il fournit %q) : réimportez le composant sur ce poste, ou déplacez l'état depuis le poste qui l'a créé", kind, storeAvailability())
+		return nil, fmt.Errorf("l'index des secrets de projet nomme le trousseau %q, que ce poste ne fournit pas (il fournit %q) : réimportez le composant sur ce poste, ou déplacez l'état depuis le poste qui l'a créé", kind, storeAvailability())
 	}
 }
 
@@ -485,7 +485,7 @@ func defaultCredentialStoreOrError() (CredentialStore, error) {
 	if store := DefaultCredentialStore(); store != nil {
 		return store, nil
 	}
-	return nil, fmt.Errorf("aucun magasin d'identifiants natif n'est disponible sur cette plateforme ; enregistrez et importez avec --fallback pour utiliser le magasin de fichiers réservé à votre utilisateur après consentement")
+	return nil, fmt.Errorf("aucun trousseau natif n'est disponible sur cette plateforme ; enregistrez et importez avec --fallback pour utiliser le magasin de fichiers réservé à votre utilisateur après consentement")
 }
 
 // PreferRecordedCredentialStore reconciles an already-resolved store with the

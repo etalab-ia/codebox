@@ -79,7 +79,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 			return 1, err
 		}
 		hadLocal := setupPlatformsContain(current, codebox.ProviderLocal)
-		chosen, err := firstRunChoosePlatformsFn(current, in, "[2/6] Fournisseur et clé")
+		chosen, err := firstRunChoosePlatformsFn(current, in, "[2/6] Provider et clé")
 		if err != nil {
 			return 1, err
 		}
@@ -192,7 +192,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	if activeModel == "" {
 		activeModel = opts.DefaultModel
 	}
-	fmt.Printf("[2/6] Fournisseur et clé : %s ✅\n", formatFirstRunStep2Summary(defaultProviders, activeModel))
+	fmt.Printf("[2/6] Provider et clé : %s ✅\n", formatFirstRunStep2Summary(defaultProviders, activeModel))
 
 	opts.Combined = true
 	code, err := combinedFirstRunInitFn(opts, in, true)

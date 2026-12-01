@@ -331,7 +331,7 @@ func TestE2EDefaultProjectsPortSurfaceAndDotenvIsolation(t *testing.T) {
 	if strings.Contains(portsOut, secretCanary) {
 		t.Fatalf("dotenv canary leaked into ports output:\n%s", portsOut)
 	}
-	if !strings.Contains(portsOut, "Aucun port d'aperçu publié par défaut") {
+	if !strings.Contains(portsOut, "Aucun port de preview publié par défaut") {
 		t.Errorf("unexpected default ports output:\n%s", portsOut)
 	}
 
@@ -352,7 +352,7 @@ func TestE2EDefaultProjectsPortSurfaceAndDotenvIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("codebox ports list after remove failed: %v\n%s", err, portsOut)
 	}
-	if !strings.Contains(portsOut, "Aucun port d'aperçu publié par défaut") {
+	if !strings.Contains(portsOut, "Aucun port de preview publié par défaut") {
 		t.Errorf("ports list after removing last mapping = %q, want empty notice", portsOut)
 	}
 }
@@ -383,7 +383,7 @@ func driveCombinedSixScreens(session *ptySession, expectDefaultModelScreen, sele
 	_ = session.waitForAll(20*time.Second, "[1/6] Bienvenue dans codebox", "entrée continuer")
 	session.write("\r")
 
-	_ = session.waitForAll(15*time.Second, "[2/6] Fournisseur et clé", "entrée continuer")
+	_ = session.waitForAll(15*time.Second, "[2/6] Provider et clé", "entrée continuer")
 	session.write("\r")
 
 	_ = session.waitForAll(15*time.Second, "[2/6] Sélection des modèles à utiliser", "entrée continuer")
@@ -394,7 +394,7 @@ func driveCombinedSixScreens(session *ptySession, expectDefaultModelScreen, sele
 		session.write("\r")
 	}
 
-	_ = session.waitForAll(15*time.Second, "[3/6] Agent (harnais)", "Pi", "entrée continuer")
+	_ = session.waitForAll(15*time.Second, "[3/6] Agent", "Pi", "entrée continuer")
 	if selectPi {
 		session.write("\x1b[B") // move cursor from OpenCode to Pi
 	}

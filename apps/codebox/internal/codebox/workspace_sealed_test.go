@@ -354,7 +354,7 @@ func TestProvisionEmptySourceCreatesEmptyRepository(t *testing.T) {
 	if err := m.ProvisionGuestWorkspace(context.Background(), SyncOptions{Print: func(s string) { out.WriteString(s) }}); err != nil {
 		t.Fatalf("an empty source must still provision: %v", err)
 	}
-	if !strings.Contains(out.String(), "dépôt vide") {
+	if !strings.Contains(out.String(), "repo vide") {
 		t.Fatalf("the empty case must be stated plainly: %q", out.String())
 	}
 	if !hasCall(client, "exec "+msbSandbox) {

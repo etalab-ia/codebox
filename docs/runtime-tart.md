@@ -1,12 +1,12 @@
 # Runtime Tart
 
-Le bootstrap installe **OpenCode v2.4.1** via `@opencode/cli` ou l'installateur v2 épinglé. Une ancienne installation est mise à jour en place avant de lancer le serveur ou le TUI, sans recréer la VM. Le répertoire privé `~/.opencode/bin` est prioritaire sur le binaire v1 éventuellement fourni par l'image. En mode full, le TUI utilise `--standalone` pour ne pas laisser un service autonome après sa fermeture.
+Le bootstrap installe **OpenCode v2.4.1** via `@opencode/cli` ou l'installateur v2 pinné. Une ancienne installation est mise à jour en place avant de lancer le serveur ou le TUI, sans recréer la VM. Le répertoire privé `~/.opencode/bin` est prioritaire sur le binaire v1 éventuellement fourni par l'image. En mode full, le TUI utilise `--standalone` pour ne pas laisser un service autonome après sa fermeture.
 
 ## Réseau Tart et VPN
 
-`TART_MTU=1280` est la valeur par défaut pour le réseau invité Tart. Elle limite les blocages TLS observés avec certains VPN sur le Mac hôte, sans garantir la compatibilité avec tous les VPN. Le bootstrap applique cette valeur à l'interface de route IPv4 par défaut avant toute installation de logiciel ; seul le réseau de la VM est modifié. Une MTU réduite peut légèrement diminuer les performances réseau.
+`TART_MTU=1280` est la valeur par défaut pour le réseau de la sandbox Tart. Elle limite les blocages TLS observés avec certains VPN sur le Mac, sans garantir la compatibilité avec tous les VPN. Le bootstrap applique cette valeur à l'interface de route IPv4 par défaut avant toute installation de logiciel ; seul le réseau de la VM est modifié. Une MTU réduite peut légèrement diminuer les performances réseau.
 
-La variable `TART_MTU` accepte un entier de **1280 à 1500**, ou **`auto`** pour ne pas modifier la MTU. `auto` ne restaure pas une valeur précédemment appliquée ; utiliser `1500` pour revenir à la valeur habituelle. L'application nécessite `sudo` sans mot de passe dans l'invité (disponible dans l'image de base utilisée). Les erreurs sont consignées dans `codebox logs --tart`.
+La variable `TART_MTU` accepte un entier de **1280 à 1500**, ou **`auto`** pour ne pas modifier la MTU. `auto` ne restaure pas une valeur précédemment appliquée ; utiliser `1500` pour revenir à la valeur habituelle. L'application nécessite `sudo` sans mot de passe dans la sandbox (disponible dans l'image de base utilisée). Les erreurs sont consignées dans `codebox logs --tart`.
 
 Après modification, exécuter **`codebox stop` puis `codebox --tart`** pour réappliquer le réglage tout en conservant les logiciels installés. Un backend déjà sain n'est pas reconfiguré par `codebox start`. `codebox restart --tart` est également non destructif ; `codebox recreate --tart` reconstruit la VM.
 

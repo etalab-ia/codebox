@@ -28,13 +28,13 @@ import (
 // ErrFileStoreNotConsented is returned when the file fallback is
 // requested but no store file exists and no explicit consent was given.
 // It is the guard against silent plaintext creation.
-var ErrFileStoreNotConsented = fmt.Errorf("magasin d'identifiants fichier non créé : lancez une fois 'codebox auth add --fallback' pour accepter un stockage en clair réservé à votre utilisateur")
+var ErrFileStoreNotConsented = fmt.Errorf("fichier d'identifiants non créé : lancez une fois 'codebox auth add --fallback' pour accepter un stockage en clair réservé à votre utilisateur")
 
 // ErrFileStoreAbsent is the read-side twin of ErrFileStoreNotConsented:
 // the fallback file does not exist, so there is nothing to report or
 // remove. Callers use it to distinguish "never consented, absent" from
 // an existing (possibly empty) store.
-var ErrFileStoreAbsent = fmt.Errorf("magasin d'identifiants fichier absent : aucun fichier de secours n'a jamais été créé")
+var ErrFileStoreAbsent = fmt.Errorf("fichier d'identifiants absent : aucun fichier de secours n'a jamais été créé")
 
 // fileStoreSchemaVersion is the store file format version.
 const fileStoreSchemaVersion = 1
@@ -107,7 +107,7 @@ func (f *FileCredentialStore) readOnce() (fileStoreData, error) {
 		if os.IsNotExist(err) {
 			return data, ErrFileStoreNotConsented
 		}
-		return data, fmt.Errorf("magasin d'identifiants %s : %w", f.Path, err)
+		return data, fmt.Errorf("fichier d'identifiants %s : %w", f.Path, err)
 	}
 	if fi.Mode()&os.ModeSymlink != 0 {
 		return data, &StoreError{Op: "get", Kind: "file", State: "corrupt",
@@ -291,7 +291,7 @@ func (f *FileCredentialStore) mutationLock(create bool) (func(), error) {
 	} else if err != nil {
 		return nil, err
 	} else if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return nil, fmt.Errorf("le dossier du magasin d'identifiants doit être un vrai dossier, sans lien symbolique")
+		return nil, fmt.Errorf("le dossier du fichier d'identifiants doit être un vrai dossier, sans lien symbolique")
 	}
 	canonical, err := filepath.EvalSymlinks(dir)
 	if err != nil {
@@ -305,7 +305,7 @@ func (f *FileCredentialStore) mutationLock(create bool) (func(), error) {
 		return err
 	}, isTransientFilesystemError)
 	if err == nil && lockInfo.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("le verrou du magasin d'identifiants ne doit pas être un lien symbolique")
+		return nil, fmt.Errorf("le verrou du fichier d'identifiants ne doit pas être un lien symbolique")
 	} else if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}

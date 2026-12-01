@@ -37,10 +37,10 @@ identité.
 Champs collectés :
 
 - `setup` : plateformes connectées (type uniquement), modèles cochés, modèle
-  par défaut, présence d'un jeton GitHub (0/1), présence d'une identité git
+  par défaut, présence d'un token GitHub (0/1), présence d'une identité git
   (0/1) ;
 - `init` : chaque skill (0/1), chaque MCP (0/1), cas GitHub 1 à 4, réglages
-  avancés ouverts (0/1), harnais, runtime, isolation, stockage des skills ;
+  avancés ouverts (0/1), agent, runtime, isolation, stockage des skills ;
 - abandon : dernière étape atteinte quand l'assistant est quitté.
 
 Un abandon n'est enregistré que si la question de consentement a déjà reçu une
@@ -48,7 +48,7 @@ réponse (y compris un refus) : quitter un assistant avant d'atteindre cet écra
 ne produit rien, même si le partage a été activé plus tard avec `stats on`.
 
 Ne sont **jamais** collectés : code, prompts, réponses de l'agent, noms de
-projet ou de dépôt, chemins, clés, jetons, identité git, adresse IP.
+projet ou de repo, chemins, clés, tokens, identité git, adresse IP.
 Le nom saisi pour une plateforme compatible OpenAI n'est pas envoyé : seul son
 type l'est.
 
@@ -66,10 +66,10 @@ release peut le fixer avec
 `-ldflags "-X github.com/etalab-ia/codebox/apps/codebox/internal/codebox.StatsEndpointDefault=<url>"`,
 et `CODEBOX_STATS_URL` le remplace pour les tests et le développement.
 
-La valeur de release est lue dans la variable de dépôt GitHub
+La valeur de release est lue dans la variable de repo GitHub
 `CODEBOX_STATS_URL` (Settings → Secrets and variables → Actions → Variables).
 La modifier change la destination des prochaines releases sans toucher au code ;
-variable absente (fork, dépôt tiers), aucune URL n'est intégrée et rien n'est
+variable absente (fork, repo tiers), aucune URL n'est intégrée et rien n'est
 envoyé.
 
 Valeur utilisée aujourd'hui :
@@ -189,7 +189,7 @@ value to formula column …`), ce qui touche tous les événements de la même
 façon. Les retirer un par un détruirait l'ensemble des données sans rien
 signaler ; conservés, ils repartent dès que la table est corrigée.
 
-`eventId` doit donc rester une **colonne de données** (texte) : c'est le jeton
+`eventId` doit donc rester une **colonne de données** (texte) : c'est le token
 généré par le client, celui qui permet de reconnaître un renvoi. Une colonne de
 formule `UUID()` est calculée par Grist, ne peut pas recevoir cette valeur (le
 client reçoit alors un `400`), et surtout change à chaque ligne — elle rend donc

@@ -115,7 +115,7 @@ func mediateACPInitialize(envelope map[string]json.RawMessage) error {
 	if fsRaw, ok := capabilities["fs"]; ok && !bytes.Equal(bytes.TrimSpace(fsRaw), []byte("null")) {
 		var fs map[string]json.RawMessage
 		if err := json.Unmarshal(fsRaw, &fs); err != nil {
-			return fmt.Errorf("capacités de fichiers hôte ACP invalides")
+			return fmt.Errorf("capacités de fichiers du poste ACP invalides")
 		}
 		fs["readTextFile"] = json.RawMessage("false")
 		fs["writeTextFile"] = json.RawMessage("false")

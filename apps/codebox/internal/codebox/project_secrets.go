@@ -43,7 +43,7 @@ func (projectSecretsRealFS) Lstat(p string) (os.FileInfo, error) { return os.Lst
 // It does not create state or import anything.
 func NewProjectSecretStore(root, stateDir string, store CredentialStore) (*ProjectSecretStore, error) {
 	if store == nil || root == "" || stateDir == "" {
-		return nil, fmt.Errorf("le stockage des secrets de projet exige une racine, un dossier d'état et un magasin d'identifiants")
+		return nil, fmt.Errorf("le stockage des secrets de projet exige une racine, un dossier d'état et un trousseau")
 	}
 	canonical, namespace, err := projectSecretScope(root)
 	if err != nil {
@@ -134,14 +134,14 @@ type ProjectSecretImportResult struct {
 	Removed   int
 }
 
-var ErrProjectSecretCleanupPending = errors.New("nettoyage des secrets de projet en attente ; relancez avec le même magasin d'identifiants")
+var ErrProjectSecretCleanupPending = errors.New("nettoyage des secrets de projet en attente ; relancez avec le même trousseau")
 
 // ErrProjectSecretNoScope is returned when a runtime has no project scope at
 // all, so it cannot have project secrets. It exists to be told apart from a
 // store that is configured but cannot be resolved: the first is a legitimate
 // empty result, the second must stop a start before it touches a running
 // sandbox. Callers use errors.Is, so wrapping keeps the distinction.
-var ErrProjectSecretNoScope = errors.New("les liaisons de secrets de projet nécessitent une racine d'espace de travail de projet")
+var ErrProjectSecretNoScope = errors.New("les liaisons de secrets de projet nécessitent une racine de workspace de projet")
 
 // ErrProjectSecretImportMissing is returned when a binding is approved but the
 // imported value it refers to is absent from the credential store. It is
@@ -153,7 +153,7 @@ var ErrProjectSecretNoScope = errors.New("les liaisons de secrets de projet néc
 // silently keep serving the previously delivered secret (#204).
 var ErrProjectSecretImportMissing = errors.New("le secret de projet approuvé n'a pas de valeur importée")
 
-var ErrProjectSecretSnapshotChanged = errors.New("l'ensemble des secrets de projet a changé depuis l'aperçu ; relisez un aperçu à jour avant d'appliquer")
+var ErrProjectSecretSnapshotChanged = errors.New("l'ensemble des secrets de projet a changé depuis la preview ; relisez une preview à jour avant d'appliquer")
 
 // Windows Credential Manager caps the blob at 2560 bytes. WinCredStore encodes
 // our ASCII envelope as UTF-16: 951 raw bytes produce 1278 code units (2556
@@ -169,7 +169,7 @@ func validateProjectSecretValues(values map[string]string) error {
 			return fmt.Errorf("la variable dotenv %s n'est pas du texte UTF-8 valide", name)
 		}
 		if len(encodeProjectSecret(value))*2 > 2560 {
-			return fmt.Errorf("la variable dotenv %s dépasse la limite du magasin d'identifiants natif (%d octets)", name, MaxProjectSecretValueBytes)
+			return fmt.Errorf("la variable dotenv %s dépasse la limite du trousseau natif (%d octets)", name, MaxProjectSecretValueBytes)
 		}
 	}
 	return nil
@@ -296,7 +296,7 @@ func (s *ProjectSecretStore) storeError(op string, err error) error {
 	if errors.As(err, &se) {
 		state = se.State
 	}
-	return &StoreError{Op: op, Kind: s.store.Kind(), State: state, Err: errors.New("l'opération sur les secrets de projet a échoué ; vérifiez le magasin d'identifiants")}
+	return &StoreError{Op: op, Kind: s.store.Kind(), State: state, Err: errors.New("l'opération sur les secrets de projet a échoué ; vérifiez le trousseau")}
 }
 
 func (s *ProjectSecretStore) checkPaths() error {
@@ -351,10 +351,10 @@ func (s *ProjectSecretStore) readIndex() (projectSecretIndex, error) {
 		return idx, fmt.Errorf("l'index des secrets de projet %s a la version de schéma %d, cette version du binaire comprend la version 1 : réimportez le composant avec cette version", s.indexPath(), idx.SchemaVersion)
 	}
 	if idx.Namespace != s.namespace {
-		return idx, fmt.Errorf("l'index des secrets de projet %s appartient à un autre périmètre de projet : il a été importé depuis une autre racine de dépôt", s.indexPath())
+		return idx, fmt.Errorf("l'index des secrets de projet %s appartient à un autre périmètre de projet : il a été importé depuis une autre racine de repo", s.indexPath())
 	}
 	if idx.Store != s.store.Kind() {
-		return idx, fmt.Errorf("les secrets de projet ont été importés dans le magasin d'identifiants %q, mais cette commande a ouvert le magasin %q ; relancez avec le magasin correspondant (par exemple --fallback pour le magasin de fichiers réservé à votre utilisateur)", idx.Store, s.store.Kind())
+		return idx, fmt.Errorf("les secrets de projet ont été importés dans le trousseau %q, mais cette commande a ouvert le magasin %q ; relancez avec le magasin correspondant (par exemple --fallback pour le magasin de fichiers réservé à votre utilisateur)", idx.Store, s.store.Kind())
 	}
 	if !validSecretID(idx.Generation) {
 		return idx, fmt.Errorf("l'index des secrets de projet %s a un marqueur de génération invalide : supprimez-le et réimportez le composant", s.indexPath())
@@ -527,7 +527,7 @@ func (s *ProjectSecretStore) Import(ctx context.Context, profile, component stri
 // may change independently without invalidating this consent.
 func (s *ProjectSecretStore) ImportIfRevision(ctx context.Context, profile, component string, values map[string]string, expectedRevision string) (result ProjectSecretImportResult, err error) {
 	if expectedRevision == "" {
-		return result, fmt.Errorf("une révision d'aperçu est requise avant d'appliquer les secrets de projet")
+		return result, fmt.Errorf("une preview est requise avant d'appliquer les secrets de projet")
 	}
 	return s.importComponent(ctx, profile, component, values, expectedRevision)
 }

@@ -198,11 +198,11 @@ Microsandbox (recommandé) travaille sur une copie filtrée : vos fichiers .env
 et les fichiers ignorés par git ne sont pas copiés.
 
 5 étapes :
-  1. Agent (harnais) : le moteur qui travaille dans la sandbox.
+  1. Agent : le moteur qui travaille dans la sandbox.
   2. Sandbox : le type d'environnement qui exécute l'agent.
   3. Skills (facultatif) : des savoir-faire pour l'agent (sécurité, accessibilité…).
   4. MCP (facultatif) : des services que l'agent peut interroger (data.gouv.fr, chrome-devtools…).
-  5. GitHub (facultatif) : autoriser l'agent à proposer ses modifications sur ce dépôt.
+  5. GitHub (facultatif) : autoriser l'agent à proposer ses modifications sur ce repo.
 
 Les réglages techniques (ressources, isolation…) ont des valeurs par défaut.
 Les autres types de sandbox et le partage du dossier qu'ils impliquent
@@ -639,14 +639,14 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 			var blocked error
 			switch {
 			case !status.HasOrigin:
-				blocked = fmt.Errorf("le projet n'a pas d'origine distante lisible ; configurez une origine GitHub.com pour permettre à l'agent de pousser")
+				blocked = fmt.Errorf("le projet n'a pas d'origine distante lisible ; configurez une origine GitHub.com pour permettre à l'agent de push")
 			case status.TokenError != nil:
 				// A store that cannot be read is not a missing token: the
 				// remedy is to unlock it, and saying "add a token" would send
 				// the user down the wrong path.
 				blocked = fmt.Errorf("le trousseau d'identifiants GitHub n'a pas pu être lu : %w", status.TokenError)
 			case !status.HasToken:
-				blocked = fmt.Errorf("aucun jeton GitHub n'est enregistré sur ce poste ; ajoutez-en un avec 'codebox auth add github'")
+				blocked = fmt.Errorf("aucun token GitHub n'est enregistré sur ce poste ; ajoutez-en un avec 'codebox auth add github'")
 			case status.Rights != codebox.GitHubRepoRightsOK:
 				blocked = errors.New(gitHubRightsMessage(status))
 			}
@@ -1436,7 +1436,7 @@ func askHarnessStepLine(in *bufio.Reader, opts initOptions, answers codebox.Init
 	fmt.Println("OpenCode : agent historique, avec ses greffons et ses MCP. Pi : agent en terminal plus léger, dans la même sandbox.")
 	current := effectiveInitHarness(answers)
 	for {
-		answer, ok := promptLine(in, "  harnais ["+current+"] (opencode/pi) : ")
+		answer, ok := promptLine(in, "  agent ["+current+"] (opencode/pi) : ")
 		if !ok {
 			return answers, errInitNoAnswer
 		}
@@ -1470,7 +1470,7 @@ func askVMStepLine(in *bufio.Reader, opts initOptions, answers codebox.InitAnswe
 		fmt.Println(notice)
 	}
 	for {
-		answer, ok := promptLine(in, "  machine ["+string(current)+"] (microsandbox/tart/agent-vm) : ")
+		answer, ok := promptLine(in, "  sandbox ["+string(current)+"] (microsandbox/tart/agent-vm) : ")
 		if !ok {
 			return answers, errInitNoAnswer
 		}
@@ -1531,7 +1531,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 	if !opts.Set["skills"] {
 		catalogue, catalogueErr := projectSkillCatalogueFn(context.Background())
 		if catalogueErr != nil {
-			fmt.Fprintf(os.Stderr, "Attention : le catalogue de skills épinglé du projet est indisponible : %v\n", catalogueErr)
+			fmt.Fprintf(os.Stderr, "Attention : le catalogue de skills pinné du projet est indisponible : %v\n", catalogueErr)
 		} else {
 			for _, skill := range catalogue {
 				answers.KnownSkills = append(answers.KnownSkills, skill.ID)
@@ -1609,7 +1609,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 		}
 		fmt.Println("Où enregistrer les skills ?")
 		fmt.Println("  Avec le projet : elles sont versionnées, un coéquipier qui clone le projet les retrouve.")
-		fmt.Println("  Sur ce poste uniquement : rien n'est ajouté au dépôt.")
+		fmt.Println("  Sur ce poste uniquement : rien n'est ajouté au repo.")
 		answer, ok := promptLine(in, "  stockage ["+defaultStorage+"]: ")
 		if !ok {
 			return answers, errInitNoAnswer
@@ -1840,7 +1840,7 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 			case "partiel", "backend":
 				if codebox.HarnessRequiresFullIsolation(initHarnessValue(answers)) {
 					fmt.Println("  Pi exige l'isolation complète : il n'a pas de mode serveur auquel s'attacher depuis votre poste.")
-					fmt.Println("  Choisissez « complet », ou revenez au harnais OpenCode.")
+					fmt.Println("  Choisissez « complet », ou revenez à l'agent OpenCode.")
 					continue
 				}
 				answers.Isolation = codebox.IsolationBackend
@@ -2108,7 +2108,7 @@ func gitHubRepoDisplay(r codebox.GitHubRemote) string {
 // rendering an empty "compte ,". Both UIs share this so they cannot drift.
 func gitHubAccountLabel(p codebox.GitHubProjectStatus) string {
 	if p.Login == "" {
-		return "jeton accepté"
+		return "token accepté"
 	}
 	return "compte " + p.Login
 }
@@ -2116,12 +2116,12 @@ func gitHubAccountLabel(p codebox.GitHubProjectStatus) string {
 func gitHubApprovedScreen(p codebox.GitHubProjectStatus, title string) string {
 	return fmt.Sprintf(`%s
 
-Dépôt détecté : %s
-Jeton GitHub : %s, droits vérifiés sur ce dépôt ✅
+Repo détecté : %s
+Token GitHub : %s, droits vérifiés sur ce repo ✅
 
-Autoriser l'agent à pousser ses modifications sur une branche
-et à ouvrir une pull request en brouillon sur ce dépôt ? (O/n)
-Vous gardez la main : rien n'est fusionné sans votre accord.
+Autoriser l'agent à push ses modifications sur une branche
+et à ouvrir une pull request en draft sur ce repo ? (O/n)
+Vous gardez la main : rien n'est mergé sans votre accord.
 `, title, gitHubRepoDisplay(p.Remote), gitHubAccountLabel(p))
 }
 
@@ -2129,7 +2129,7 @@ func gitHubStoreErrorScreen(err error, title string) string {
 	return fmt.Sprintf(`%s
 
 Le mot de passe de votre poste protège les identifiants, et il n'a pas pu être
-lu. Tant qu'il est verrouillé, codebox ne peut pas savoir si un jeton GitHub
+lu. Tant qu'il est verrouillé, codebox ne peut pas savoir si un token GitHub
 est disponible.
 
   > Continuer sans GitHub
@@ -2170,8 +2170,8 @@ func gitHubRuntimeScreen(runtime codebox.Runtime, title string) string {
 	return fmt.Sprintf(`%s
 
 Le partage de modifications par GitHub n'est pas disponible avec %s.
-Il fonctionne avec Microsandbox, qui travaille sur une copie scellée du projet.
-Avec Tart et agent-vm, le dossier du projet est monté dans la machine : vous
+Il fonctionne avec Microsandbox, qui travaille sur une copie isolée du projet.
+Avec Tart et agent-vm, le dossier du projet est monté dans la sandbox : vous
 récupérez les modifications directement dans votre dossier.
 
   > Continuer sans GitHub
@@ -2182,18 +2182,18 @@ récupérez les modifications directement dans votre dossier.
 func gitHubNoTokenScreen(p codebox.GitHubProjectStatus, title string) string {
 	return fmt.Sprintf(`%s
 
-Dépôt détecté : %s
-Aucun jeton GitHub n'est enregistré sur ce poste.
+Repo détecté : %s
+Aucun token GitHub n'est enregistré sur ce poste.
 
   > Plus tard (codebox auth add github, puis codebox init)
-    Ajouter un jeton maintenant      → même écran qu'au setup (cf. 3.4)
+    Ajouter un token maintenant      → même écran qu'au setup (cf. 3.4)
 `, title, gitHubRepoDisplay(p.Remote))
 }
 
 func gitHubInsufficientScreen(p codebox.GitHubProjectStatus, title string) string {
 	return fmt.Sprintf(`%s
 
-Dépôt détecté : %s
+Repo détecté : %s
 %s
 
 [R] Revérifier  [C] Continuer sans GitHub
@@ -2203,30 +2203,30 @@ Dépôt détecté : %s
 func gitHubRightsMessage(p codebox.GitHubProjectStatus) string {
 	switch p.Rights {
 	case codebox.GitHubRepoRightsNoAccess:
-		return fmt.Sprintf("Votre jeton n'a pas accès à %s. Ajoutez ce dépôt au jeton sur GitHub.", p.Remote.Repo)
+		return fmt.Sprintf("Votre token n'a pas accès à %s. Ajoutez ce repo au token sur GitHub.", p.Remote.Repo)
 	case codebox.GitHubRepoRightsInsufficient:
-		return "Votre jeton n'a pas les droits nécessaires. Il lui faut Contents et Pull requests en lecture et écriture."
+		return "Votre token n'a pas les droits nécessaires. Il lui faut Contents et Pull requests en lecture et écriture."
 	case codebox.GitHubRepoRightsSSO:
 		owner := p.Remote.Repo
 		if parts := strings.SplitN(owner, "/", 2); len(parts) == 2 {
 			owner = parts[0]
 		}
-		return fmt.Sprintf("Votre jeton n'est pas autorisé pour l'organisation %s. Autorisez-le pour cette organisation sur GitHub (Single sign-on), puis revérifiez.", owner)
+		return fmt.Sprintf("Votre token n'est pas autorisé pour l'organisation %s. Autorisez-le pour cette organisation sur GitHub (Single sign-on), puis revérifiez.", owner)
 	case codebox.GitHubRepoRightsOrgPending:
 		owner := p.Remote.Repo
 		if parts := strings.SplitN(owner, "/", 2); len(parts) == 2 {
 			owner = parts[0]
 		}
-		return fmt.Sprintf("L'organisation %s n'a pas encore approuvé votre jeton.", owner)
+		return fmt.Sprintf("L'organisation %s n'a pas encore approuvé votre token.", owner)
 	case codebox.GitHubRepoRightsInvalid:
-		return "Votre jeton n'est plus accepté par GitHub. Vérifiez-le avec « codebox auth add github »."
+		return "Votre token n'est plus accepté par GitHub. Vérifiez-le avec « codebox auth add github »."
 	default:
-		return "Impossible de vérifier les droits de votre jeton pour le moment (réseau)."
+		return "Impossible de vérifier les droits de votre token pour le moment (réseau)."
 	}
 }
 
 var gitHubNoOriginPrompt = "Continuer (Entrée) ou Quitter (q) : "
-var gitHubNoTokenPrompt = "Plus tard (Entrée) ou Ajouter un jeton maintenant (a) : "
+var gitHubNoTokenPrompt = "Plus tard (Entrée) ou Ajouter un token maintenant (a) : "
 var gitHubRightsPrompt = "[R] Revérifier  [C] Continuer sans GitHub : "
 
 // gitHubYesDefault reads the case-1 (O/n) answer. Enter defaults to Oui;
@@ -2280,7 +2280,7 @@ func gitHubTokenLoop(in *bufio.Reader) (bool, error) {
 		switch strings.ToLower(strings.TrimSpace(answer)) {
 		case "", "p", "plus tard":
 			return false, nil
-		case "a", "ajouter", "ajouter un jeton maintenant":
+		case "a", "ajouter", "ajouter un token maintenant", "ajouter un jeton maintenant":
 			return true, nil
 		default:
 			fmt.Println("Réponse non reconnue. Plus tard (Entrée) ou Ajouter maintenant (a).")
@@ -2453,7 +2453,7 @@ func initUsage() {
 	fmt.Print(`Usage : codebox init [options]
 
 Configurez ce projet : où l'agent s'exécute, quel modèle il utilise, de quelle
-machine il dispose, quels MCP distants il peut employer, et quel identifiant il
+sandbox il dispose, quels MCP distants il peut employer, et quel identifiant il
 peut utiliser. Le résultat est .codebox/project.json (plus lock.json), lu par le
 chemin de lancement.
 
@@ -2475,13 +2475,13 @@ Options :
   --credential-ref <ref>  référence d'identifiant Albert du projet (par défaut : la référence globale)
   --provider <kind>       plateforme du projet, répétable : albert, mistral,
                           openai-compatible ou local ; utilise une connexion enregistrée sur le poste
-  --github                autoriser l'envoi des modifications vers le dépôt GitHub du projet
+  --github                autoriser l'envoi des modifications vers le repo GitHub du projet
   --skill <id>            sélectionner une skill exacte du catalogue (répétable ; ex. official/rgaa)
   --clear-skills          retirer toutes les skills gérées du projet
   --mcp <id>              sélectionner data-gouv ou context7 (répétable)
   --clear-mcps            retirer tous les MCP distants gérés
-  --local-only-skills     garder la sélection et les épinglages de skills dans l'état du poste, pas dans le dépôt
-  --versioned-skills      enregistrer la sélection et les épinglages de skills dans .codebox/
+  --local-only-skills     garder la sélection et les versions pinnées des skills dans l'état du poste, pas dans le repo
+  --versioned-skills      enregistrer la sélection et les versions pinnées des skills dans .codebox/
   --replace               autoriser le remplacement d'un manifeste existant
   --yes, -y               appliquer la configuration sans parcours interactif
 

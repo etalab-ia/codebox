@@ -52,8 +52,8 @@ func TestInteractiveInitReviewMatchesAcceptanceText(t *testing.T) {
 		"Récapitulatif du projet : " + filepath.Base(root),
 		"securite-developpement, rgaa                (avec le projet)",
 		"data-gouv → https://mcp.data.gouv.fr/mcp   ⚠️ injoignable",
-		"pull requests en brouillon sur owner/repo",
-		"Microsandbox, isolation complète, 2 processeurs, 4 Go",
+		"pull requests en draft sur owner/repo",
+		"Sandbox      Microsandbox, isolation complète, 2 processeurs, 4 Go",
 		"chrome-devtools — navigateur dans la sandbox, pour tester une application web : console, réseau, performances ; installation au premier lancement",
 		"L'initialisation ne démarre ni ne redémarre de sandbox.",
 		"Agent        OpenCode, modèle Qwen3 Coder",
@@ -320,7 +320,7 @@ func TestInitPlanGitHubWorkflowRequiresCanonicalRemote(t *testing.T) {
 	if err != nil {
 		t.Fatalf("canonical GitHub remote: %v", err)
 	}
-	if !strings.Contains(FormatInitReview(plan), "l'agent peut pousser ses modifications sur une branche de owner/repo") {
+	if !strings.Contains(FormatInitReview(plan), "l'agent peut push ses modifications sur une branche de owner/repo") {
 		t.Fatal("the review must identify the approved repository")
 	}
 }
@@ -539,7 +539,7 @@ func TestInitReviewWarnsAboutAnUnversionedManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Warnings) == 0 || !strings.Contains(plan.Warnings[0], "pas un dépôt Git") {
+	if len(plan.Warnings) == 0 || !strings.Contains(plan.Warnings[0], "pas un repo Git") {
 		t.Fatalf("warnings = %v", plan.Warnings)
 	}
 	// The sealed-runtime review must state what the guest receives, since that

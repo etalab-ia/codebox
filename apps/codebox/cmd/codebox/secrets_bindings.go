@@ -304,7 +304,7 @@ func secretsBindingsApproveCmd(args []string) (int, error) {
 		fmt.Println("  - un instantané pris pendant qu'elle est livrée la capture, et la supprimer ensuite ne nettoie pas cet instantané.")
 		fmt.Println("Réservez ce mode aux valeurs qu'une application doit consommer localement (un mot de passe de base de données, une clé de signature). Protégez plutôt par la livraison par défaut tout ce qui est joint par le réseau.")
 	} else {
-		fmt.Printf("Approbation de %s#%s pour %s -> variable invitée %s, destinations : %s\n",
+		fmt.Printf("Approbation de %s#%s pour %s -> variable dans la sandbox %s, destinations : %s\n",
 			binding.Component, binding.Name, binding.Profile, binding.GuestEnv, strings.Join(binding.Destinations, ", "))
 		fmt.Println("La valeur reste dans le trousseau ; seul son marqueur entre dans la sandbox, et il n'est substitué que vers ces destinations.")
 	}
@@ -337,7 +337,7 @@ func secretsBindingsApproveCmd(args []string) (int, error) {
 		}
 	}
 	if !opts.ConfirmYes {
-		description := "La valeur reste dans le trousseau ; cela enregistre quelle variable invitée ou quel fichier la reçoit."
+		description := "La valeur reste dans le trousseau ; cela enregistre quelle variable dans la sandbox ou quel fichier la reçoit."
 		if guestReadable {
 			description = "Cela rend la valeur réelle lisible dans la sandbox, où tout processus, y compris l'agent, peut la lire."
 		}
@@ -406,7 +406,7 @@ func secretsBindingsRevokeCmd(args []string) (int, error) {
 	}
 	fmt.Printf("Liaison de secret de projet %s#%s révoquée. La valeur importée reste dans le trousseau.\n", opts.Component, opts.Name)
 	if wasGuestReadable {
-		fmt.Println("La valeur réelle reste lisible dans la sandbox en cours jusqu'à ce que le prochain démarrage applique la révocation. Lancez 'codebox start' (il réconcilie la livraison) ou 'codebox restart'.")
+		fmt.Println("La valeur réelle reste lisible dans la sandbox en cours jusqu'à ce que le prochain démarrage applique la révocation. Lancez 'codebox start' (il applique la livraison) ou 'codebox restart'.")
 		fmt.Println("Un instantané pris pendant qu'elle était livrée la détient toujours ; révoquer ici ne peut pas atteindre cette copie.")
 	} else {
 		fmt.Println("Lancez 'codebox restart' (ou 'codebox start') pour la désinscrire de la sandbox en cours : l'inscription proxy est retirée à la prochaine application, et la sandbox conserve un marqueur inerte jusqu'à son redémarrage.")

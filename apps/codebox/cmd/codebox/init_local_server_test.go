@@ -410,7 +410,7 @@ func TestWarnIfLocalModelServerUnreachableNonBlocking(t *testing.T) {
 
 	var doctorOut strings.Builder
 	reportLocalModelServerDoctor(&doctorOut, []codebox.InferenceProvider{localProv})
-	if !strings.Contains(doctorOut.String(), "joignable (1 modèle(s) ; port hôte 11434)") {
+	if !strings.Contains(doctorOut.String(), "joignable (1 modèle(s) ; port du poste 11434)") {
 		t.Fatalf("doctor reachable output = %q", doctorOut.String())
 	}
 

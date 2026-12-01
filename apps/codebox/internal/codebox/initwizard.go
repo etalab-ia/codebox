@@ -613,7 +613,7 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 		return plan, err
 	}
 	if len(selected) > 0 && len(plan.SkillLocks) == 0 {
-		return plan, fmt.Errorf("les skills sélectionnés n'ont aucune donnée de verrouillage épinglée")
+		return plan, fmt.Errorf("les skills sélectionnés n'ont aucune donnée de verrouillage pinnée")
 	}
 	if len(selected) > 0 {
 		verifySkills := w.VerifySkills
@@ -705,7 +705,7 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 		})
 	}
 	if !pc.IsGit {
-		plan.Warnings = append(plan.Warnings, "ce dossier n'est pas un dépôt Git : le fichier de configuration dans .codebox/ ne sera pas versionné avec le projet")
+		plan.Warnings = append(plan.Warnings, "ce dossier n'est pas un repo Git : le fichier de configuration dans .codebox/ ne sera pas versionné avec le projet")
 	}
 	return plan, nil
 }
@@ -808,7 +808,7 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 	}
 
 	if a.GitHubWorkflow {
-		row("GitHub", "pull requests en brouillon sur "+a.GitHubRemote.Repo)
+		row("GitHub", "pull requests en draft sur "+a.GitHubRemote.Repo)
 	} else {
 		row("GitHub", "non (récupération par codebox workspace apply)")
 		continuation("une autorisation déjà enregistrée sur ce poste reste inchangée")
@@ -826,7 +826,7 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 	if a.Runtime == RuntimeMicrosandbox {
 		runtimeName = "Microsandbox"
 	}
-	row("Machine", fmt.Sprintf("%s, isolation %s, %d %s, %s", runtimeName, isolation, plan.GuestCPUs, cpuLabel, formatInitReviewMemory(plan.GuestMemoryMB)))
+	row("Sandbox", fmt.Sprintf("%s, isolation %s, %d %s, %s", runtimeName, isolation, plan.GuestCPUs, cpuLabel, formatInitReviewMemory(plan.GuestMemoryMB)))
 	model := initReviewModelName(a.Model)
 	if a.Model == "" && plan.DefaultModelName != "" {
 		model = plan.DefaultModelName
@@ -977,7 +977,7 @@ func formatLocalServerSummary(providers []ProviderSettings) string {
 			return name
 		}
 		if resolved.LocalPort > 0 {
-			return fmt.Sprintf("%s (%s ; port hôte %d ouvert vers la sandbox)", resolved.Name, resolved.BaseURL, resolved.LocalPort)
+			return fmt.Sprintf("%s (%s ; port du poste %d ouvert vers la sandbox)", resolved.Name, resolved.BaseURL, resolved.LocalPort)
 		}
 		return fmt.Sprintf("%s (%s)", resolved.Name, resolved.BaseURL)
 	}
@@ -1084,7 +1084,7 @@ func FormatInitReview(plan InitPlan) string {
 	// the three.
 	b.WriteString("               (le manifeste enregistre la référence, jamais la valeur)\n")
 	if a.GitHubWorkflow {
-		fmt.Fprintf(&b, "  GitHub       l'agent peut pousser ses modifications sur une branche de %s et ouvrir une pull request en brouillon\n", a.GitHubRemote.Repo)
+		fmt.Fprintf(&b, "  GitHub       l'agent peut push ses modifications sur une branche de %s et ouvrir une pull request en draft\n", a.GitHubRemote.Repo)
 		b.WriteString("               l'autorisation est locale à ce poste et n'est pas écrite dans le projet\n")
 	} else {
 		b.WriteString("  GitHub       aucune autorisation pour ce projet ; une autorisation déjà enregistrée sur ce poste reste inchangée\n")
@@ -1121,7 +1121,7 @@ func FormatInitReview(plan InitPlan) string {
 	} else {
 		storage := "versionnés dans .codebox/lock.json"
 		if a.SkillsLocalOnly {
-			storage = "propres à ce poste ; non partagés avec les clones du dépôt"
+			storage = "propres à ce poste ; non partagés avec les clones du repo"
 		}
 		fmt.Fprintf(&b, "  skills       %s\n", storage)
 		for _, id := range a.Skills {
@@ -1133,7 +1133,7 @@ func FormatInitReview(plan InitPlan) string {
 			b.WriteString("               une sélection locale n'ajoute aucune règle gérée à AGENTS.md\n")
 		}
 	}
-	b.WriteString("  état         versionné dans .codebox/ (partagé avec les clones du dépôt)\n")
+	b.WriteString("  état         versionné dans .codebox/ (partagé avec les clones du repo)\n")
 	fmt.Fprintf(&b, "  manifeste    %s\n", plan.ManifestPath)
 	fmt.Fprintf(&b, "  lockfile     %s\n", plan.LockPath)
 	if plan.LocalSkillsPath != "" {
@@ -1150,12 +1150,12 @@ func FormatInitReview(plan InitPlan) string {
 	if len(plan.SkillEntries) > 0 {
 		b.WriteString("  Les archives des skills sélectionnés sont résolues et vérifiées dans le cache du poste pour ces révisions ; la sandbox les installe à son prochain lancement.\n")
 	} else if len(a.Skills) > 0 {
-		b.WriteString("  Les révisions de skills existantes sont conservées ; la sandbox les réconcilie à son prochain lancement.\n")
+		b.WriteString("  Les révisions de skills existantes sont conservées ; la sandbox les synchronise à son prochain lancement.\n")
 	} else {
 		b.WriteString("  Aucune archive de skill de projet n'est sélectionnée.\n")
 	}
 	if HasBrowserMCPSelection(a.MCPConnectors) {
-		b.WriteString("  Le profil de navigateur Debian épinglé par empreinte et les paquets MCP sélectionnés se téléchargent dans la sandbox au premier lancement ; aucun navigateur du poste n'est utilisé.\n")
+		b.WriteString("  Le profil de navigateur Debian pinné par hash et les paquets MCP sélectionnés se téléchargent dans la sandbox au premier lancement ; aucun navigateur du poste n'est utilisé.\n")
 		b.WriteString("  DevTools n'écoute que sur la boucle locale de la sandbox. Passer à cette image, ou la quitter, sur une sandbox existante exige une recréation explicite ; init ne recrée jamais de sandbox.\n")
 	}
 	b.WriteString("  L'initialisation ne démarre ni ne redémarre de sandbox.\n")

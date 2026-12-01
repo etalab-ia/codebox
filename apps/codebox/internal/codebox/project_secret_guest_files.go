@@ -63,7 +63,7 @@ func assertGuestSecretHeaderDigest() {
 	}
 	sum := sha256.Sum256(line)
 	if got := hex.EncodeToString(sum[:]); got != guestSecretHeaderLineDigest {
-		panic(fmt.Sprintf("l'empreinte de l'en-tête de secret de la sandbox est %s au lieu de la valeur épinglée %s : mettez à jour guestSecretHeaderLineDigest", got, guestSecretHeaderLineDigest))
+		panic(fmt.Sprintf("le hash de l'en-tête de secret de la sandbox est %s au lieu de la valeur pinnée %s : mettez à jour guestSecretHeaderLineDigest", got, guestSecretHeaderLineDigest))
 	}
 }
 
@@ -389,7 +389,7 @@ func guestWorkspaceDotenvPath(component string) (string, error) {
 	}
 	joined := path.Join(msbGuestWorkspace, component)
 	if !strings.HasPrefix(joined, msbGuestWorkspace+"/") {
-		return "", fmt.Errorf("le composant de secret de projet %q se résout hors de l'espace de travail de la sandbox", component)
+		return "", fmt.Errorf("le composant de secret de projet %q se résout hors du workspace de la sandbox", component)
 	}
 	return joined, nil
 }
@@ -570,7 +570,7 @@ func WriteProjectSecretApplied(fs FS, stateDir, namespace string, applied Projec
 // step into an arbitrary delete inside the guest.
 func validateManagedGuestPath(guestPath string) error {
 	if !strings.HasPrefix(guestPath, msbGuestWorkspace+"/") || strings.Contains(guestPath, "..") {
-		return fmt.Errorf("le fichier de secret de projet enregistré %q n'est pas dans l'espace de travail de la sandbox", guestPath)
+		return fmt.Errorf("le fichier de secret de projet enregistré %q n'est pas dans le workspace de la sandbox", guestPath)
 	}
 	return nil
 }

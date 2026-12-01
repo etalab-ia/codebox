@@ -312,7 +312,7 @@ func readSecrets(stdin io.Reader) (string, map[string]string, error) {
 		raw := trimLine(line)
 		if strings.HasPrefix(strings.TrimSpace(raw), "{") {
 			if err := json.Unmarshal([]byte(raw), &keys); err != nil {
-				return "", nil, fmt.Errorf("analyse des clés de fournisseur de la sandbox : %w", err)
+				return "", nil, fmt.Errorf("analyse des clés de provider de la sandbox : %w", err)
 			}
 		} else if raw != "" {
 			keys[msbAPISecretEnv] = raw

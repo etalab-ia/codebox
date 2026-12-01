@@ -195,7 +195,7 @@ export function resolveProviderDisplayName(
   }
   if (lower === "mistral") return "Mistral AI";
   if (lower === "local") return "Serveur local";
-  return id || "Fournisseur";
+  return id || "Provider";
 }
 
 function normalizeProviderName(name: string): string {

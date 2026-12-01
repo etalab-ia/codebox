@@ -212,7 +212,7 @@ Durée : quelques minutes pour répondre aux questions. Espace disque : au moins
 3 étapes :
   1. Plateformes d'inférence (au moins une) : Albert API, Mistral AI ou une plateforme compatible OpenAI.
   2. Sélection des modèles à utiliser.
-  3. GitHub (facultatif) : pour pousser les modifications sur GitHub en pull request.
+  3. GitHub (facultatif) : pour push les modifications sur GitHub en pull request.
 
 Vos identifiants sont enregistrés au fil des questions,
 pour que la configuration puisse reprendre si elle est interrompue.
@@ -469,7 +469,7 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 					huh.NewGroup(
 						huh.NewSelect[string]().
 							Options(
-								huh.NewOption("Ajouter un jeton maintenant", "add"),
+								huh.NewOption("Ajouter un token maintenant", "add"),
 								huh.NewOption("Plus tard (codebox auth add github)", "later"),
 							).
 							Value(&choice),
@@ -501,10 +501,10 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 			} else {
 				if hasGitHub {
 					if j.GitHubReplacePending {
-						fmt.Println("Le jeton précédent est conservé. Le remplacement reste à terminer lors de la reprise.")
+						fmt.Println("Le token précédent est conservé. Le remplacement reste à terminer lors de la reprise.")
 						j.SkipGitHub = false
 					} else {
-						fmt.Println("Le jeton déjà enregistré est conservé.")
+						fmt.Println("Le token déjà enregistré est conservé.")
 					}
 				} else {
 					fmt.Println(githubLaterMessage)
@@ -585,7 +585,7 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 	consentDurableEnabled, consentDurableAsked := statsEnabled, statsAsked
 	j.StatsEnabled = statsEnabled
 	if j.GitHubReplacePending {
-		fmt.Println("Remplacement GitHub annulé ; le jeton existant sera conservé.")
+		fmt.Println("Remplacement GitHub annulé ; le token existant sera conservé.")
 		j.GitHubReplacePending = false
 		if err := codebox.WriteSetupJournal(fs, stateDir, j); err != nil {
 			return 1, err
@@ -653,13 +653,13 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 	}
 	if codebox.ContainsCredentialKind(j.CredentialKinds, "github") {
 		if j.GitHubVerified == nil {
-			fmt.Println("  GitHub              jeton enregistré, état de vérification inconnu (journal historique)")
+			fmt.Println("  GitHub              token enregistré, état de vérification inconnu (journal historique)")
 		} else if !*j.GitHubVerified {
-			fmt.Println("  GitHub              jeton enregistré, non vérifié")
+			fmt.Println("  GitHub              token enregistré, non vérifié")
 		} else if j.GitHubLogin != "" {
-			fmt.Printf("  GitHub              jeton vérifié, compte @%s\n", j.GitHubLogin)
+			fmt.Printf("  GitHub              token vérifié, compte @%s\n", j.GitHubLogin)
 		} else {
-			fmt.Println("  GitHub              jeton vérifié, compte non disponible")
+			fmt.Println("  GitHub              token vérifié, compte non disponible")
 		}
 	} else {
 		fmt.Println("  GitHub              plus tard")
@@ -716,7 +716,7 @@ func newSetupWizard(fs codebox.FS, stateDir string, fallback bool, validate func
 		case probe.Rejected:
 			return codebox.RejectedCredentialError{Detail: probe.Detail}
 		case probe.Unreachable:
-			return fmt.Errorf("impossible de joindre le point d'accès Albert : %s", probe.Detail)
+			return fmt.Errorf("impossible de joindre l'endpoint Albert : %s", probe.Detail)
 		}
 		return nil
 	}
@@ -2521,22 +2521,22 @@ const githubTokenURL = "https://github.com/settings/personal-access-tokens/new"
 // the file-store wording, as on the Albert key screen: the screen must not
 // promise a keychain when --fallback is in use.
 func githubScreenText(fallback bool) string {
-	storeLine := "Le jeton est enregistré dans le trousseau de ce poste."
+	storeLine := "Le token est enregistré dans le trousseau de ce poste."
 	if fallback {
-		storeLine = "Le jeton est enregistré dans un fichier de ce poste, lisible par votre seul compte."
+		storeLine = "Le token est enregistré dans un fichier de ce poste, lisible par votre seul compte."
 	}
 	return fmt.Sprintf(`[3/3] GitHub (facultatif)
 
 À quoi ça sert : l'agent travaille dans une sandbox. Pour récupérer son travail,
-il peut pousser ses modifications sur GitHub et ouvrir une pull request en brouillon,
+il peut push ses modifications sur GitHub et ouvrir une pull request en draft,
 que vous relisez avant d'accepter les modifications.
 Sans GitHub, vous récupérez les modifications avec : codebox workspace apply
 
-Il faut un jeton GitHub « fine-grained » :
+Il faut un token GitHub « fine-grained » :
   1. Créez-le ici : %s
-  2. Accès aux dépôts : uniquement les dépôts sur lesquels l'agent travaillera.
+  2. Accès aux repos : uniquement les repos sur lesquels l'agent travaillera.
   3. Droits : Contents (lecture et écriture), Pull requests (lecture et écriture).
-  4. Si le dépôt appartient à une organisation, elle peut devoir approuver le jeton.
+  4. Si le repo appartient à une organisation, elle peut devoir approuver le token.
 
 %s Il n'est activé pour un projet
 qu'après votre accord, lors de la configuration de ce projet.
@@ -2547,7 +2547,7 @@ qu'après votre accord, lors de la configuration de ce projet.
 // Enter (empty answer) is the default: "Plus tard". The legacy y/n answers
 // stay accepted: the previous screen asked a yes/no question and users (and
 // scripts) answering out of habit must not be rejected.
-const githubChoicePrompt = "[A] Ajouter un jeton maintenant  [P] Plus tard (codebox auth add github) [P] : "
+const githubChoicePrompt = "[A] Ajouter un token maintenant  [P] Plus tard (codebox auth add github) [P] : "
 
 // githubAddChoice reads the choice between adding a token now and deferring.
 // An unreadable answer (EOF) is "Plus tard": the stage is optional, so the
@@ -2570,16 +2570,16 @@ func githubAddChoice(in *bufio.Reader) bool {
 
 const (
 	// githubTokenPrompt is the input label; the typed value is never echoed.
-	githubTokenPrompt = "Collez votre jeton (il ne s'affiche pas ; vide pour passer) : "
+	githubTokenPrompt = "Collez votre token (il ne s'affiche pas ; vide pour passer) : "
 	// githubRefusedMessage explains a refused token; the wizard re-asks.
-	githubRefusedMessage = "GitHub a refusé ce jeton. Vérifiez qu'il est complet, ou créez-en un nouveau."
+	githubRefusedMessage = "GitHub a refusé ce token. Vérifiez qu'il est complet, ou créez-en un nouveau."
 	// githubUnreachableMessage distinguishes a network or proxy failure from
 	// a refusal: the token may well be valid, so the user chooses.
 	githubUnreachableMessage = "GitHub ne répond pas. Vérifiez votre connexion ou le proxy de votre administration."
 	// githubClassicMessage warns about a broad-scope token and offers to
 	// replace it. The [C]/[R] hint is part of the line-renderer message; the
 	// huh renderer shows its own options with the warning as the title.
-	githubClassicMessage = "Ce jeton est un jeton classique, avec des droits larges. Un jeton fine-grained, limité à vos dépôts, est recommandé. [C] Continuer  [R] Remplacer"
+	githubClassicMessage = "Ce token est un token classique, avec des droits larges. Un token fine-grained, limité à vos repos, est recommandé. [C] Continuer  [R] Remplacer"
 	// githubLaterMessage confirms the "Plus tard" outcome and the remedy.
 	githubLaterMessage = "Plus tard : l'étape se rattrape avec : codebox auth add github"
 )
@@ -2598,7 +2598,7 @@ func githubTokenStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Read
 	for {
 		var token string
 		if wizardHuhFn() {
-			value, err := huhSecret("Jeton GitHub", "L'entrée est masquée. Laissez vide pour passer cette étape.")
+			value, err := huhSecret("Token GitHub", "L'entrée est masquée. Laissez vide pour passer cette étape.")
 			if errors.Is(err, huh.ErrUserAborted) {
 				return false, "", false, nil
 			}
@@ -2655,11 +2655,11 @@ func githubTokenStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Read
 		switch {
 		case probe.Unreachable:
 			// "Continuer sans vérifier": stored, but unvalidated.
-			fmt.Println("Jeton enregistré sans vérification.")
+			fmt.Println("Token enregistré sans vérification.")
 		case probe.Login != "":
-			fmt.Printf("✅ Jeton valide : compte %s.\n", probe.Login)
+			fmt.Printf("✅ Token valide : compte %s.\n", probe.Login)
 		default:
-			fmt.Println("✅ Jeton valide.")
+			fmt.Println("✅ Token valide.")
 		}
 		return true, probe.Login, !probe.Unreachable, nil
 	}
@@ -2710,7 +2710,7 @@ func githubClassicChoice(in *bufio.Reader) (replace, abort bool) {
 
 // githubClassicWarning is githubClassicMessage without the line-renderer's
 // [C]/[R] hint, for the huh select title.
-const githubClassicWarning = "Ce jeton est un jeton classique, avec des droits larges. Un jeton fine-grained, limité à vos dépôts, est recommandé."
+const githubClassicWarning = "Ce token est un token classique, avec des droits larges. Un token fine-grained, limité à vos repos, est recommandé."
 
 func printPreflight(res codebox.SetupPreflight) {
 	fmt.Printf("  Plateforme : %s\n", res.Platform)

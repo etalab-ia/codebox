@@ -180,7 +180,7 @@ func TestAlbertCodeImportPreviewAndApplyAreSafeAndIdempotent(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("preview: code=%d err=%v", code, err)
 	}
-	if strings.Contains(preview, "do-not-print-this-value") || !strings.Contains(preview, "Aperçu seulement") || !strings.Contains(preview, "clone scellé") {
+	if strings.Contains(preview, "do-not-print-this-value") || !strings.Contains(preview, "Preview seulement") || !strings.Contains(preview, "clone isolé") {
 		t.Fatalf("unsafe or incomplete preview: %s", preview)
 	}
 	// The recommendation must name the imported project's directory as
@@ -419,7 +419,7 @@ func TestAlbertCodeImportRepairsMissingManagedSkillInstructionsOnReimport(t *tes
 	output := captureStdout(t, func() {
 		code, commandErr = albertCodeImportCmd([]string{"albert-code", "--root", root, "--apply"})
 	})
-	if commandErr != nil || code != 0 || !strings.Contains(output, "réconciliés dans") {
+	if commandErr != nil || code != 0 || !strings.Contains(output, "synchronisés dans") {
 		t.Fatalf("re-import did not repair managed instructions: code=%d err=%v output=%s", code, commandErr, output)
 	}
 	updated, err := os.ReadFile(filepath.Join(root, "AGENTS.md"))

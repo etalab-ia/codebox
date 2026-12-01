@@ -79,7 +79,7 @@ func TestPrintInitIntroShowsProjectAndSteps(t *testing.T) {
 		"vos fichiers .env",
 		"Les autres types de sandbox",
 		"réglages avancés.",
-		"1. Agent (harnais)",
+		"1. Agent",
 		"2. Sandbox",
 		"3. Skills (facultatif)",
 		"4. MCP (facultatif)",
@@ -478,7 +478,7 @@ func TestInitGitHubApprovalStaysOutOfProjectManifest(t *testing.T) {
 	if probeRoot != root || approvedRoot != canonicalRoot {
 		t.Fatalf("verification root = %q, approval root = %q, want %q and canonical %q", probeRoot, approvedRoot, root, canonicalRoot)
 	}
-	if !strings.Contains(out, "l'agent peut pousser ses modifications sur une branche de owner/repo") || !strings.Contains(out, "Accord GitHub enregistré") {
+	if !strings.Contains(out, "l'agent peut push ses modifications sur une branche de owner/repo") || !strings.Contains(out, "Accord GitHub enregistré") {
 		t.Fatalf("review must identify the repo and host-local approval: %q", out)
 	}
 	manifest, err := os.ReadFile(codebox.ProjectManifestPath(root))
@@ -597,7 +597,7 @@ func TestInitNoTokenShowsCase3Screen(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("initRun: code=%d err=%v out=\n%s", code, err, out)
 	}
-	if !strings.Contains(out, "Aucun jeton GitHub n'est enregistré sur ce poste.") {
+	if !strings.Contains(out, "Aucun token GitHub n'est enregistré sur ce poste.") {
 		t.Fatalf("the case-3 screen must appear: %q", out)
 	}
 	if approved {
@@ -642,7 +642,7 @@ func TestInitApprovedGitHubShowsCase1Screen(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("a Yes with verified rights must complete the run: code=%d err=%v out=\n%s", code, err, out)
 	}
-	if !strings.Contains(out, "Dépôt détecté : github.com/owner/repo") || !strings.Contains(out, "Jeton GitHub : compte kai, droits vérifiés sur ce dépôt ✅") {
+	if !strings.Contains(out, "Repo détecté : github.com/owner/repo") || !strings.Contains(out, "Token GitHub : compte kai, droits vérifiés sur ce repo ✅") {
 		t.Fatalf("the approved case-1 screen must show the repo and verified account: %q", out)
 	}
 	if !approved {
@@ -696,7 +696,7 @@ func TestInitCase4InsufficientRightsAllowsReverify(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("a re-verify followed by a Yes must complete the run: code=%d err=%v out=\n%s", code, err, out)
 	}
-	if !strings.Contains(out, "Votre jeton n'a pas les droits nécessaires.") {
+	if !strings.Contains(out, "Votre token n'a pas les droits nécessaires.") {
 		t.Fatalf("the case-4 cause must be stated: %q", out)
 	}
 	if !approved {
@@ -740,7 +740,7 @@ func TestInitCase4ContinueWithoutGitHub(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("continuing without GitHub must complete the run: code=%d err=%v out=\n%s", code, err, out)
 	}
-	if !strings.Contains(out, "Votre jeton n'a pas les droits nécessaires.") {
+	if !strings.Contains(out, "Votre token n'a pas les droits nécessaires.") {
 		t.Fatalf("the case-4 cause must be stated: %q", out)
 	}
 	if approved {
@@ -776,7 +776,7 @@ func TestInitGitHubFlagFailsLoudlyWithoutOrigin(t *testing.T) {
 
 	remote := codebox.GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"}
 	assertFlagRefused(t, codebox.GitHubProjectStatus{}, "pas d'origine distante lisible")
-	assertFlagRefused(t, codebox.GitHubProjectStatus{Remote: remote, HasOrigin: true}, "aucun jeton GitHub n'est enregistré")
+	assertFlagRefused(t, codebox.GitHubProjectStatus{Remote: remote, HasOrigin: true}, "aucun token GitHub n'est enregistré")
 	assertFlagRefused(t, codebox.GitHubProjectStatus{
 		Remote: remote, HasOrigin: true, HasToken: true, Rights: codebox.GitHubRepoRightsInsufficient,
 	}, "droits nécessaires")
@@ -2429,10 +2429,10 @@ func TestGitHubRightsMessagesAreDistinct(t *testing.T) {
 		rights codebox.GitHubRepoRights
 		want   string
 	}{
-		{codebox.GitHubRepoRightsNoAccess, "Votre jeton n'a pas accès à etalab-ia/mon-projet. Ajoutez ce dépôt au jeton sur GitHub."},
-		{codebox.GitHubRepoRightsInsufficient, "Votre jeton n'a pas les droits nécessaires. Il lui faut Contents et Pull requests en lecture et écriture."},
-		{codebox.GitHubRepoRightsOrgPending, "L'organisation etalab-ia n'a pas encore approuvé votre jeton."},
-		{codebox.GitHubRepoRightsInvalid, "Votre jeton n'est plus accepté par GitHub."},
+		{codebox.GitHubRepoRightsNoAccess, "Votre token n'a pas accès à etalab-ia/mon-projet. Ajoutez ce repo au token sur GitHub."},
+		{codebox.GitHubRepoRightsInsufficient, "Votre token n'a pas les droits nécessaires. Il lui faut Contents et Pull requests en lecture et écriture."},
+		{codebox.GitHubRepoRightsOrgPending, "L'organisation etalab-ia n'a pas encore approuvé votre token."},
+		{codebox.GitHubRepoRightsInvalid, "Votre token n'est plus accepté par GitHub."},
 	}
 	seen := map[string]bool{}
 	for _, tc := range cases {
@@ -2523,7 +2523,7 @@ func TestGitHubApprovedScreenWithoutLogin(t *testing.T) {
 	if strings.Contains(screen, "compte ,") || strings.Contains(screen, "compte  ,") {
 		t.Fatalf("an unknown login must not render an empty account name:\n%s", screen)
 	}
-	if !strings.Contains(screen, "droits vérifiés sur ce dépôt ✅") {
+	if !strings.Contains(screen, "droits vérifiés sur ce repo ✅") {
 		t.Fatalf("the verified check must still be stated:\n%s", screen)
 	}
 }
@@ -2768,7 +2768,7 @@ func TestGitHubAccountLabelAlwaysNamesSomething(t *testing.T) {
 		t.Fatalf("label with login = %q", got)
 	}
 	withoutLogin := codebox.GitHubProjectStatus{}
-	if got := gitHubAccountLabel(withoutLogin); got != "jeton accepté" {
+	if got := gitHubAccountLabel(withoutLogin); got != "token accepté" {
 		t.Fatalf("label without login = %q", got)
 	}
 	if strings.Contains(gitHubAccountLabel(withoutLogin), "compte") {
@@ -2831,7 +2831,7 @@ func TestInitIntroOmitsLegacyRuntimes(t *testing.T) {
 func TestInitStepPrefixCounters(t *testing.T) {
 	assertBeginner := func(name string, opts initOptions) {
 		t.Helper()
-		if got := initHarnessStepTitle(opts); got != "[1/5] Agent (harnais)" {
+		if got := initHarnessStepTitle(opts); got != "[1/5] Agent" {
 			t.Errorf("%s: harness title = %q", name, got)
 		}
 		if got := initVMStepTitle(opts); got != "[2/5] Sandbox" {
@@ -2960,5 +2960,18 @@ func TestInitGitHubAddWizardStoresWithoutEmptyStateDirOrJournal(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("PutCredential created stray files in CWD: %v", entries)
+	}
+}
+
+func TestGitHubTokenLoopAcceptsTokenAndLegacyWording(t *testing.T) {
+	for _, input := range []string{"ajouter un token maintenant\n", "ajouter un jeton maintenant\n", "a\n"} {
+		addNow, err := gitHubTokenLoop(bufio.NewReader(strings.NewReader(input)))
+		if err != nil || !addNow {
+			t.Fatalf("gitHubTokenLoop(%q) = (%v, %v), want (true, nil)", input, addNow, err)
+		}
+	}
+	addNow, err := gitHubTokenLoop(bufio.NewReader(strings.NewReader("plus tard\n")))
+	if err != nil || addNow {
+		t.Fatalf("gitHubTokenLoop(\"plus tard\") = (%v, %v), want (false, nil)", addNow, err)
 	}
 }

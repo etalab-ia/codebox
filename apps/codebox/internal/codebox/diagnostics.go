@@ -185,19 +185,19 @@ func (d Diagnostics) hostSection(ctx context.Context, fs FS, res SetupPreflight)
 			detail = "le poste n'expose qu'un serveur DNS IPv6 lien-local (fréquent en partage de connexion), que Microsandbox ne sait pas encore relayer ; ex. 'networksetup -setdnsservers Wi-Fi 9.9.9.9 2620:fe::fe' puis 'codebox restart', ou CODEBOX_DNS_NAMESERVERS=9.9.9.9"
 		}
 		items = append(items, DiagnosticItem{
-			Name:   "DNS de l'hôte",
+			Name:   "DNS du poste",
 			Value:  strings.Join(hostDNS.Nameservers, ", "),
 			Detail: detail,
 			Status: DiagnosticWarn,
 		})
 	} else if len(hostDNS.Nameservers) > 0 {
 		items = append(items, DiagnosticItem{
-			Name:   "DNS de l'hôte",
+			Name:   "DNS du poste",
 			Value:  strings.Join(hostDNS.Nameservers, ", "),
 			Status: DiagnosticOK,
 		})
 	}
-	return DiagnosticSection{Title: "Capacité de l'hôte", Items: items}
+	return DiagnosticSection{Title: "Capacité du poste", Items: items}
 }
 
 func (d Diagnostics) runtimeSection(ctx context.Context, fs FS, stateDir, projectDir string, res SetupPreflight) DiagnosticSection {
@@ -248,9 +248,9 @@ func (d Diagnostics) runtimeSection(ctx context.Context, fs FS, stateDir, projec
 	}
 	section.Items = append(section.Items, DiagnosticItem{Name: "Instance du projet", Value: project.InstanceName(), Status: DiagnosticInfo})
 	if state == nil {
-		section.Items = append(section.Items, DiagnosticItem{Name: "État enregistré de la machine", Value: "aucun", Detail: "aucune instance gérée n'a été créée pour ce projet", Status: DiagnosticInfo})
+		section.Items = append(section.Items, DiagnosticItem{Name: "État enregistré de la sandbox", Value: "aucun", Detail: "aucune instance gérée n'a été créée pour ce projet", Status: DiagnosticInfo})
 	} else {
-		section.Items = append(section.Items, DiagnosticItem{Name: "État enregistré de la machine", Value: "configuré", Detail: "les réglages fixés à la création sont enregistrés pour cette instance", Status: DiagnosticOK})
+		section.Items = append(section.Items, DiagnosticItem{Name: "État enregistré de la sandbox", Value: "configuré", Detail: "les réglages fixés à la création sont enregistrés pour cette instance", Status: DiagnosticOK})
 	}
 	return section
 }
@@ -270,7 +270,7 @@ func runtimeInstallDetail(installed bool) string {
 }
 
 func (d Diagnostics) toolchainSection(ctx context.Context) DiagnosticSection {
-	section := DiagnosticSection{Title: "Toolchain hôte"}
+	section := DiagnosticSection{Title: "Toolchain du poste"}
 	for _, tool := range []string{"git", "go", "node", "opencode"} {
 		section.Items = append(section.Items, d.toolItem(ctx, tool))
 	}
@@ -389,13 +389,13 @@ func (d Diagnostics) providerSection(ctx context.Context, fs FS) DiagnosticSecti
 		cancel()
 		if err == nil {
 			key = strings.TrimSpace(stored)
-			source = "magasin d'identifiants"
+			source = "trousseau"
 		} else if !errors.Is(err, ErrCredentialNotFound) && !errors.Is(err, ErrFileStoreAbsent) && !errors.Is(err, ErrFileStoreNotConsented) {
 			var storeErr *StoreError
 			if errors.As(err, &storeErr) {
-				section.Items = append(section.Items, DiagnosticItem{Name: "Magasin d'identifiants Albert", Value: storeErr.State, Detail: "le magasin " + storeErr.Kind + " n'a pas pu être lu", Status: DiagnosticWarn})
+				section.Items = append(section.Items, DiagnosticItem{Name: "Trousseau Albert", Value: storeErr.State, Detail: "le magasin " + storeErr.Kind + " n'a pas pu être lu", Status: DiagnosticWarn})
 			} else {
-				section.Items = append(section.Items, DiagnosticItem{Name: "Magasin d'identifiants Albert", Value: "non vérifié", Detail: "la clé n'a pas pu être lue", Status: DiagnosticWarn})
+				section.Items = append(section.Items, DiagnosticItem{Name: "Trousseau Albert", Value: "non vérifié", Detail: "la clé n'a pas pu être lue", Status: DiagnosticWarn})
 			}
 			// The read failed before it could reach the consented file store.
 			// Saying whether that store actually holds the credential is the
@@ -427,11 +427,11 @@ func (d Diagnostics) providerSection(ctx context.Context, fs FS) DiagnosticSecti
 	probeDetail := strings.ReplaceAll(result.Detail, key, "[redacted]")
 	switch {
 	case result.Rejected:
-		section.Items = append(section.Items, DiagnosticItem{Name: "Point d'accès Albert", Value: "refusé", Detail: probeDetail, Status: DiagnosticFailed})
+		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint Albert", Value: "refusé", Detail: probeDetail, Status: DiagnosticFailed})
 	case result.Unreachable:
-		section.Items = append(section.Items, DiagnosticItem{Name: "Point d'accès Albert", Value: "inaccessible", Detail: probeDetail, Status: DiagnosticWarn})
+		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint Albert", Value: "inaccessible", Detail: probeDetail, Status: DiagnosticWarn})
 	default:
-		section.Items = append(section.Items, DiagnosticItem{Name: "Point d'accès Albert", Value: "vérifié", Detail: "le catalogue de modèles a accepté la clé", Status: DiagnosticOK})
+		section.Items = append(section.Items, DiagnosticItem{Name: "Endpoint Albert", Value: "vérifié", Detail: "le catalogue de modèles a accepté la clé", Status: DiagnosticOK})
 	}
 	return section
 }
@@ -495,7 +495,7 @@ func (d Diagnostics) projectSection(ctx context.Context, fs FS, stateDir, projec
 			section.Items = append(section.Items, DiagnosticItem{
 				Name:   "Serveur de modèles local",
 				Value:  label,
-				Detail: fmt.Sprintf("joignable (%d modèle(s) ; port hôte %d)", len(models), resolved.LocalPort),
+				Detail: fmt.Sprintf("joignable (%d modèle(s) ; port du poste %d)", len(models), resolved.LocalPort),
 				Status: DiagnosticOK,
 			})
 		}
@@ -519,7 +519,7 @@ func (d Diagnostics) projectSection(ctx context.Context, fs FS, stateDir, projec
 		}
 		section.Items = append(section.Items, DiagnosticItem{Name: "Skills", Value: value, Detail: detail, Status: DiagnosticFailed})
 		if localOnly {
-			section.Items = append(section.Items, DiagnosticItem{Name: "Stockage des skills", Value: "sur ce poste", Detail: "la sélection n'est pas partagée avec les clones du dépôt", Status: DiagnosticInfo})
+			section.Items = append(section.Items, DiagnosticItem{Name: "Stockage des skills", Value: "sur ce poste", Detail: "la sélection n'est pas partagée avec les clones du repo", Status: DiagnosticInfo})
 		} else if len(ids) > 0 {
 			section.Items = append(section.Items, DiagnosticItem{Name: "Stockage des skills", Value: "versionné", Detail: "le manifeste et le fichier de verrouillage sont dans le projet", Status: DiagnosticInfo})
 		}
@@ -531,7 +531,7 @@ func (d Diagnostics) projectSection(ctx context.Context, fs FS, stateDir, projec
 			section.Items = append(section.Items, DiagnosticItem{Name: "Artefact de skill", Value: pkg.ID, Detail: shortDigest(pkg.Lock.SHA256), Status: DiagnosticOK})
 		}
 		if localOnly {
-			section.Items = append(section.Items, DiagnosticItem{Name: "Stockage des skills", Value: "sur ce poste", Detail: "la sélection n'est pas partagée avec les clones du dépôt", Status: DiagnosticInfo})
+			section.Items = append(section.Items, DiagnosticItem{Name: "Stockage des skills", Value: "sur ce poste", Detail: "la sélection n'est pas partagée avec les clones du repo", Status: DiagnosticInfo})
 		} else {
 			section.Items = append(section.Items, DiagnosticItem{Name: "Stockage des skills", Value: "versionné", Detail: "le manifeste et le fichier de verrouillage sont dans le projet", Status: DiagnosticInfo})
 		}
@@ -549,7 +549,7 @@ func (d Diagnostics) projectSection(ctx context.Context, fs FS, stateDir, projec
 				continue
 			}
 			if choice.Local {
-				section.Items = append(section.Items, DiagnosticItem{Name: "MCP invité " + choice.ID, Value: "sélectionné", Detail: "la disponibilité suppose un test d'intégration invité actif", Status: DiagnosticInfo})
+				section.Items = append(section.Items, DiagnosticItem{Name: "MCP sandbox " + choice.ID, Value: "sélectionné", Detail: "la disponibilité suppose un test d'intégration sandbox actif", Status: DiagnosticInfo})
 			} else {
 				section.Items = append(section.Items, DiagnosticItem{Name: "MCP distant " + choice.ID, Value: "sélectionné", Detail: "l'établissement de la connexion n'est pas testé par setup doctor", Status: DiagnosticInfo})
 			}
@@ -572,17 +572,17 @@ func (d Diagnostics) credentialSection(ctx context.Context, fs FS, stateDir stri
 	cancel()
 	if storeErr == nil {
 		// The probe does not write, so it cannot promise a write will land.
-		section.Items = append(section.Items, DiagnosticItem{Name: "Disponibilité du magasin d'identifiants", Value: storeKind, Detail: "sonde en lecture seule réussie ; une collection verrouillée peut encore refuser les écritures", Status: DiagnosticOK})
+		section.Items = append(section.Items, DiagnosticItem{Name: "Disponibilité du trousseau", Value: storeKind, Detail: "sonde en lecture seule réussie ; une collection verrouillée peut encore refuser les écritures", Status: DiagnosticOK})
 	} else {
 		var typed *StoreError
 		if errors.As(storeErr, &typed) {
-			section.Items = append(section.Items, DiagnosticItem{Name: "Disponibilité du magasin d'identifiants", Value: typed.State, Detail: "le magasin " + typed.Kind + " n'a pas pu être vérifié", Status: DiagnosticWarn})
+			section.Items = append(section.Items, DiagnosticItem{Name: "Disponibilité du trousseau", Value: typed.State, Detail: "le magasin " + typed.Kind + " n'a pas pu être vérifié", Status: DiagnosticWarn})
 		} else {
-			section.Items = append(section.Items, DiagnosticItem{Name: "Disponibilité du magasin d'identifiants", Value: "non vérifié", Detail: "échec de la sonde en lecture seule", Status: DiagnosticWarn})
+			section.Items = append(section.Items, DiagnosticItem{Name: "Disponibilité du trousseau", Value: "non vérifié", Detail: "échec de la sonde en lecture seule", Status: DiagnosticWarn})
 		}
 	}
 	if journal.StoreKind != "" {
-		section.Items = append(section.Items, DiagnosticItem{Name: "Magasin d'identifiants", Value: journal.StoreKind, Detail: "type seul ; aucune valeur secrète n'est affichée", Status: DiagnosticInfo})
+		section.Items = append(section.Items, DiagnosticItem{Name: "Trousseau", Value: journal.StoreKind, Detail: "type seul ; aucune valeur secrète n'est affichée", Status: DiagnosticInfo})
 	}
 	// The inventory comes from the store, never from the journal: a setup
 	// that finishes removes its journal, so the journal cannot prove that a
@@ -615,7 +615,7 @@ func (d Diagnostics) credentialSection(ctx context.Context, fs FS, stateDir stri
 // all is not a failure: the run path resolves credentials from the consented
 // file fallback there, so doctor still reports that inventory.
 func (d Diagnostics) storedCredentialsItem(ctx context.Context) DiagnosticItem {
-	detail := "lu depuis le magasin d'identifiants ; seuls les types sont indiqués, les valeurs ne sont jamais affichées"
+	detail := "lu depuis le trousseau ; seuls les types sont indiqués, les valeurs ne sont jamais affichées"
 	read := d.ReadCredential
 	if read == nil {
 		read = func(ctx context.Context, kind CredentialKind) (string, string, error) {
@@ -651,14 +651,14 @@ func (d Diagnostics) storedCredentialsItem(ctx context.Context) DiagnosticItem {
 	if len(stored) == 0 && len(absent) == 0 {
 		// Nothing was read at all, so nothing is known about the inventory.
 		return DiagnosticItem{Name: "Clés enregistrées", Value: "non lues", Status: DiagnosticWarn,
-			Detail: "le magasin d'identifiants a refusé toutes les lectures, ce qui ne prouve pas qu'aucune clé n'est enregistrée"}
+			Detail: "le trousseau a refusé toutes les lectures, ce qui ne prouve pas qu'aucune clé n'est enregistrée"}
 	}
 	value := "aucune"
 	status := DiagnosticInfo
 	if len(stored) > 0 {
 		value = strings.Join(stored, ", ")
 		if len(stores) > 0 {
-			detail = fmt.Sprintf("lu depuis le magasin d'identifiants %s ; seuls les types sont indiqués, les valeurs ne sont jamais affichées", strings.Join(stores, " et "))
+			detail = fmt.Sprintf("lu depuis le trousseau %s ; seuls les types sont indiqués, les valeurs ne sont jamais affichées", strings.Join(stores, " et "))
 		}
 		status = DiagnosticOK
 	}
@@ -697,7 +697,7 @@ func setupJournalItem(fs FS, stateDir string, journal SetupJournal, readErr erro
 	}
 	detail := "setup interrompu : relancez 'codebox setup' pour reprendre"
 	if len(journal.CredentialKinds) > 0 {
-		detail = fmt.Sprintf("setup interrompu : %s enregistrés à ce stade ; le magasin d'identifiants fait foi sur ce qui est réellement stocké", strings.Join(journal.CredentialKinds, ", "))
+		detail = fmt.Sprintf("setup interrompu : %s enregistrés à ce stade ; le trousseau fait foi sur ce qui est réellement stocké", strings.Join(journal.CredentialKinds, ", "))
 	}
 	return DiagnosticItem{Name: "Journal de setup", Value: value, Detail: detail, Status: DiagnosticWarn}
 }
@@ -715,7 +715,7 @@ func verifyCredentialStore(ctx context.Context, preferred string) (string, error
 	}
 	store := DefaultCredentialStore()
 	if store == nil {
-		return "none", errors.New("magasin d'identifiants natif non pris en charge sur cette plateforme")
+		return "none", errors.New("trousseau natif non pris en charge sur cette plateforme")
 	}
 	if err := store.Verify(ctx); err != nil {
 		return store.Kind(), err

@@ -150,7 +150,7 @@ EOF
 				printf "expected failure when CODEBOX_PI_CONFIG_FINGERPRINT is missing\n" >&2
 				exit 1
 			fi
-			printf "%s" "$out" | grep -F "pi-guest-prep : l'\''empreinte de la configuration Pi gérée est absente" >/dev/null
+			printf "%s" "$out" | grep -F "pi-guest-prep : le hash de la configuration Pi gérée est absent" >/dev/null
 			test ! -e /var/lib/codebox/pi-config-ready
 
 			# 3. Empty HOME must fail closed without writing marker.

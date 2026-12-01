@@ -41,7 +41,7 @@ var (
 // ErrCodeboxServerNotConfigured means the CLI has no gateway URL. The local
 // secret workflow remains available; this is not an error for projects that
 // do not declare a remote source.
-var ErrCodeboxServerNotConfigured = errors.New("aucun serveur codebox configuré ; définissez CODEBOX_SERVER_URL ou utilisez une version publiée avec un point d'accès passerelle")
+var ErrCodeboxServerNotConfigured = errors.New("aucun serveur codebox configuré ; définissez CODEBOX_SERVER_URL ou utilisez une version publiée avec un endpoint passerelle")
 
 func secretsRemoteCmd(args []string) (int, error) {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
@@ -149,7 +149,7 @@ func secretsLoginCmd(args []string) (int, error) {
 		}
 		if tokenResp.IDToken != "" {
 			if err := store.Put(context.Background(), codebox.CredentialCodeboxServerIDToken, tokenResp.IDToken); err != nil {
-				return 1, fmt.Errorf("enregistrement du jeton ProConnect pour la déconnexion : %w", err)
+				return 1, fmt.Errorf("enregistrement du token ProConnect pour la déconnexion : %w", err)
 			}
 		}
 		fmt.Fprintf(codeboxServerLoginOut, "Connecté en tant que %s (expire le %s).\n", tokenResp.Identity.Email, tokenResp.ExpiresAt.Format(time.RFC3339))
@@ -188,8 +188,8 @@ func secretsLoginCmd(args []string) (int, error) {
 		}
 		token := r.URL.Query().Get("token")
 		if token == "" {
-			http.Error(w, "échec de la connexion : aucun jeton", http.StatusBadRequest)
-			ch <- result{err: errors.New("le rappel de la passerelle n'a porté aucun jeton")}
+			http.Error(w, "échec de la connexion : aucun token", http.StatusBadRequest)
+			ch <- result{err: errors.New("le rappel de la passerelle n'a porté aucun token")}
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -214,7 +214,7 @@ func secretsLoginCmd(args []string) (int, error) {
 		}
 		if res.idToken != "" {
 			if err := store.Put(context.Background(), codebox.CredentialCodeboxServerIDToken, res.idToken); err != nil {
-				return 1, fmt.Errorf("enregistrement du jeton ProConnect pour la déconnexion : %w", err)
+				return 1, fmt.Errorf("enregistrement du token ProConnect pour la déconnexion : %w", err)
 			}
 		}
 		fmt.Fprintln(codeboxServerLoginOut, "Connecté. La session est enregistrée dans le trousseau du système.")
@@ -269,7 +269,7 @@ func secretsLogoutCmd(args []string) (int, error) {
 	}
 	if logoutURL == "" {
 		if sessionErr == nil && idTokenErr != nil {
-			fmt.Fprintln(codeboxServerLoginOut, "Cette session antérieure ne contenait aucun jeton ProConnect pour la déconnexion distante.")
+			fmt.Fprintln(codeboxServerLoginOut, "Cette session antérieure ne contenait aucun token ProConnect pour la déconnexion distante.")
 		}
 		return 0, nil
 	}

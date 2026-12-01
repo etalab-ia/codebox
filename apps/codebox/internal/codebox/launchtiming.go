@@ -216,7 +216,7 @@ func LaunchDurationPhrase(store *LaunchTimingStore, key string, kind LaunchKind)
 		if kind == LaunchCold {
 			return "cela peut prendre plusieurs minutes"
 		}
-		return "durée pas encore mesurée sur cette machine"
+		return "durée pas encore mesurée sur ce poste"
 	}
 	if low == high || high == 0 {
 		return FormatLaunchSeconds(low)

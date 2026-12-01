@@ -93,4 +93,4 @@ if ! command -v opencode > /dev/null 2>&1; then
   exit 1
 fi
 
-echo "codebox : provisionnement du template de base terminé."
+echo "codebox : provisioning du template de base terminé."

@@ -136,7 +136,7 @@ func TestMSBPiCompositionFailureIsRefusedBeforeTheGuestIsTouched(t *testing.T) {
 		"attach":  func() error { return m.runPiAgent(ctx) },
 	} {
 		err := run()
-		if err == nil || !strings.Contains(err.Error(), "impossible de composer la configuration de fournisseur Pi gérée") {
+		if err == nil || !strings.Contains(err.Error(), "impossible de composer la configuration de provider Pi gérée") {
 			t.Fatalf("%s error = %v, want the Pi composition refusal", name, err)
 		}
 	}

@@ -80,7 +80,7 @@ func TestCombinedFirstRunFreshMachineUsesSixScreenContract(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("combined first run = %d, %v", code, err)
 	}
-	if providerTitle != "[2/6] Fournisseur et clé" {
+	if providerTitle != "[2/6] Provider et clé" {
 		t.Fatalf("provider title = %q", providerTitle)
 	}
 	if len(*forms) != 3 || !strings.Contains((*forms)[0], "[1/6] Bienvenue dans codebox") ||
@@ -567,7 +567,7 @@ func TestCombinedFirstRunStep2SelectsLocalServerWithoutKeyAndExposesModels(t *te
 	if !sawLocalPicker {
 		t.Fatalf("expected Ollama models in [2/6] model picker, forms=%v", *forms)
 	}
-	if !strings.Contains(stdout, "[2/6] Fournisseur et clé : Ollama · local/qwen2.5:3b ✅") {
+	if !strings.Contains(stdout, "[2/6] Provider et clé : Ollama · local/qwen2.5:3b ✅") {
 		t.Fatalf("step [2/6] summary missing local server:\n%s", stdout)
 	}
 	settingsPath, err := codebox.UserSettingsPath()
@@ -1007,7 +1007,7 @@ func TestCombinedHuhDefaultsAreEmptyAndNumbered(t *testing.T) {
 		got  string
 		want string
 	}{
-		{got: initHarnessStepTitle(opts), want: "[3/6] Agent (harnais)"},
+		{got: initHarnessStepTitle(opts), want: "[3/6] Agent"},
 		{got: initVMStepTitle(opts), want: "[4/6] Sandbox"},
 		{got: initSkillsStepTitle(opts), want: "[5/6] "},
 		{got: initMCPStepTitle(opts), want: "[6/6] MCP (facultatif)"},
@@ -1408,7 +1408,7 @@ func TestCombinedFirstRunPrintsCheckedLinesAndKeepsKeyScreenInsideHuh(t *testing
 			t.Fatalf("step [2/6] leaked %q to stdout instead of clearing:\n%s", leaked, stdout)
 		}
 	}
-	for _, want := range []string{"[1/6] Bienvenue :", "[2/6] Fournisseur et clé :", "✅"} {
+	for _, want := range []string{"[1/6] Bienvenue :", "[2/6] Provider et clé :", "✅"} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("expected checked step line %q in stdout:\n%s", want, stdout)
 		}

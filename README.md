@@ -17,17 +17,17 @@
 
 # codebox
 
-**Un environnement OpenCode isolé dans une microVM Microsandbox, piloté par le TUI dans l'invité par défaut ou par le TUI hôte en mode backend explicite.**
+**Un environnement OpenCode isolé dans une microVM Microsandbox, piloté par le TUI dans la sandbox par défaut ou par le TUI du poste en mode backend explicite.**
 
 Par défaut, l'agent et son TUI tournent dans la microVM Microsandbox avec les modèles souverains d'[Albert API](https://albert.api.etalab.gouv.fr). Le mode backend, Tart et agent-vm restent des choix explicites.
 
 ```text
-full (défaut) : terminal hôte ──> TUI OpenCode dans l'invité
-                                  /workspace = volume invité, fichiers transférés par filtre
-                                  aucun port serveur OpenCode hôte (4096)
+full (défaut) : terminal du poste ──> TUI OpenCode dans la sandbox
+                                      /workspace = volume de la sandbox, fichiers transférés par filtre
+                                      aucun port serveur OpenCode du poste (4096)
 
-backend (explicite) : TUI hôte ──> 127.0.0.1:4096 ──> opencode serve dans l'invité
-                                  previews invitées : à la demande (`codebox ports add`)
+backend (explicite) : TUI du poste ──> 127.0.0.1:4096 ──> opencode serve dans la sandbox
+                                       previews de la sandbox : à la demande (`codebox ports add`)
 ```
 
 Ce n'est **pas un produit** : c'est un terrain de jeu pour mesurer l'UX (latence, reconnexion, persistance de session, previews web) et comparer les frontières d'isolation.
@@ -50,9 +50,9 @@ cd mon-projet
 irm https://raw.githubusercontent.com/etalab-ia/codebox/main/scripts/install.ps1 | iex
 ```
 
-L'installateur choisit une seule release stable, télécharge le binaire et `SHA256SUMS` depuis cette même release, puis compare l'empreinte avant de remplacer l'installation. Il annonce le résultat, traite `PATH` (en demandant l'autorisation avant de modifier un fichier de shell) puis lance l'assistant `codebox` dans le dossier courant.
+L'installateur choisit une seule release stable, télécharge le binaire et `SHA256SUMS` depuis cette même release, puis compare le hash avant de remplacer l'installation. Il annonce le résultat, traite `PATH` (en demandant l'autorisation avant de modifier un fichier de shell) puis lance l'assistant `codebox` dans le dossier courant.
 
-Prérequis : au moins une **plateforme d'inférence** — Albert API par défaut, Mistral AI, une plateforme compatible OpenAI ou un serveur local (Ollama, LM Studio, llama.cpp, sans clé API, avec Microsandbox). Le runtime Microsandbox est téléchargé et vérifié automatiquement au premier démarrage. En isolation complète (le défaut), OpenCode est installé dans l'invité : aucune installation sur l'hôte n'est nécessaire. En isolation partielle, l'hôte doit fournir l'OpenCode CLI (`npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.4.1`).
+Prérequis : au moins une **plateforme d'inférence** — Albert API par défaut, Mistral AI, une plateforme compatible OpenAI ou un serveur local (Ollama, LM Studio, llama.cpp, sans clé API, avec Microsandbox). Le runtime Microsandbox est téléchargé et vérifié automatiquement au premier démarrage. En isolation complète (le défaut), OpenCode est installé dans la sandbox : aucune installation sur le poste n'est nécessaire. En isolation partielle, le poste doit fournir l'OpenCode CLI (`npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.4.1`).
 
 Binaires par plateforme, installation manuelle, vérification, compilation depuis les sources : [docs/installation.md](docs/installation.md).
 
@@ -64,7 +64,7 @@ Dans le dossier d'un projet, lance simplement :
 codebox
 ```
 
-Au premier lancement, un assistant court (accueil, plateforme et clé, agent, sandbox, skills, MCP) configure le poste et le projet en une seule passe, puis démarre la microVM **Microsandbox en isolation `full`** : l'agent, sa TUI et ses identifiants tournent dans la microVM, dont l'espace de travail est scellé (aucun fichier de l'hôte n'y est monté). Le runtime Microsandbox est téléchargé et vérifié automatiquement au démarrage.
+Au premier lancement, un assistant court (accueil, provider et clé, agent, sandbox, skills, MCP) configure le poste et le projet en une seule passe, puis démarre la microVM **Microsandbox en isolation `full`** : l'agent, sa TUI et ses identifiants tournent dans la microVM, dont le workspace est isolé (aucun fichier du poste n'y est monté). Le runtime Microsandbox est téléchargé et vérifié automatiquement au démarrage.
 
 | Commande | Rôle |
 |---|---|
@@ -75,7 +75,7 @@ Au premier lancement, un assistant court (accueil, plateforme et clé, agent, sa
 
 ### Plateforme et clé
 
-Choisis Albert API (recommandé), Mistral AI, une plateforme compatible OpenAI ou un **serveur local** (Ollama, LM Studio, llama.cpp — détecté automatiquement sur `localhost`, sans clé API, avec Microsandbox). Les modèles de chaque plateforme choisie sont proposés dès l'étape 2 puis accessibles via `/models` dans OpenCode et `/model` dans Pi. La plateforme est choisie par projet, tandis que les clés API sont stockées dans le magasin d'identifiants du poste et liées à leur plateforme et leur hôte — jamais écrites dans le dépôt. Pour gérer les clés globales : `codebox setup` ou [docs/credentials.md](docs/credentials.md).
+Choisis Albert API (recommandé), Mistral AI, une plateforme compatible OpenAI ou un **serveur local** (Ollama, LM Studio, llama.cpp — détecté automatiquement sur `localhost`, sans clé API, avec Microsandbox). Les modèles de chaque plateforme choisie sont proposés dès l'étape 2 puis accessibles via `/models` dans OpenCode et `/model` dans Pi. La plateforme est choisie par projet, tandis que les clés API sont stockées dans le trousseau du poste et liées à leur plateforme et leur hôte — jamais écrites dans le repo. Pour gérer les clés globales : `codebox setup` ou [docs/credentials.md](docs/credentials.md).
 
 ### Agent
 
@@ -99,16 +99,16 @@ Pour aller plus loin (prompts d'exemple, variables d'environnement, configuratio
 
 | Page | Contenu |
 |---|---|
-| [Installation](docs/installation.md) | Binaires, installateurs, vérification, dépendances de l'hôte, compilation depuis les sources |
+| [Installation](docs/installation.md) | Binaires, installateurs, vérification, dépendances du poste, compilation depuis les sources |
 | [Démarrage rapide](docs/quickstart.md) | Premier lancement et prompts d'exemple complets |
 | [Configuration](docs/config.md) | Assistant `setup`, variables d'environnement, fichiers gérés, redirections de ports par projet, skills, MCP, modèle OpenCode |
-| [Identifiants et secrets](docs/credentials.md) | Magasin d'identifiants, résolution de la clé Albert, protection par runtime, GitHub dans l'invité |
+| [Identifiants et secrets](docs/credentials.md) | Trousseau, résolution de la clé Albert, protection par runtime, GitHub dans la sandbox |
 | [Statistiques d'usage](docs/stats.md) | Consentement, commandes `stats`, données partagées et jamais collectées, envoi non bloquant |
-| [Sécurité du workspace](docs/workspace-security.md) | Workspace scellé, filtre de transfert, export des changements |
+| [Sécurité du workspace](docs/workspace-security.md) | Workspace isolé, filtre de transfert, export des changements |
 | [Utilisation](docs/usage.md) | Commandes, instances par projet, niveaux d'isolation, répertoire de travail |
 | [VS Code et ACP](docs/vscode.md) | Configuration du client VS Code, sécurité, export des changements et qualification native |
 | [Runtime Microsandbox](docs/runtime-microsandbox.md) | Téléchargement vérifié, mode manuel (`MSB_PATH`), prérequis plateforme |
-| [Plateformes](docs/plateformes.md) | Plateformes prises en charge, magasins d'identifiants, et ce qui est réellement qualifié |
+| [Plateformes](docs/plateformes.md) | Plateformes prises en charge, trousseaux natifs, et ce qui est réellement qualifié |
 | [Runtime Tart](docs/runtime-tart.md) | Réseau et MTU, images et nommage des VM |
 | [Runtime agent-vm](docs/runtime-agent-vm.md) | VM Lima persistante, template de base |
 | [Dépannage](docs/troubleshooting.md) | Backend jamais healthy, conteneur Docker hérité |

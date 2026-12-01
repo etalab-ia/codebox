@@ -1282,7 +1282,7 @@ func TestSetupWizardApplyCancelsPendingGitHubReplacement(t *testing.T) {
 	})
 	// The cleanup runs before the apply (#333), so the recap must state the kept
 	// token without promising a replacement the run is not making.
-	if !strings.Contains(out, "Remplacement GitHub annulé ; le jeton existant sera conservé.") {
+	if !strings.Contains(out, "Remplacement GitHub annulé ; le token existant sera conservé.") {
 		t.Errorf("apply must clear the pending replacement; output:\n%s", out)
 	}
 	if strings.Contains(out, "remplacement en attente") {
@@ -1828,10 +1828,10 @@ func TestGitHubScreenText(t *testing.T) {
 	for _, want := range []string{
 		"[3/3] GitHub (facultatif)",
 		"codebox workspace apply",
-		"jeton GitHub « fine-grained »",
+		"token GitHub « fine-grained »",
 		githubTokenURL,
 		"Contents (lecture et écriture), Pull requests (lecture et écriture)",
-		"elle peut devoir approuver le jeton",
+		"elle peut devoir approuver le token",
 		"enregistré dans le trousseau de ce poste",
 	} {
 		if !strings.Contains(native, want) {
@@ -1927,13 +1927,13 @@ func TestSetupWizardGitHubValidFineGrainedToken(t *testing.T) {
 			t.Errorf("wizard run: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, "✅ Jeton valide : compte moncompte.") {
+	if !strings.Contains(out, "✅ Token valide : compte moncompte.") {
 		t.Errorf("the success line must name the account; output:\n%s", out)
 	}
 	if strings.Contains(out, "github_pat_secretvalue") {
 		t.Errorf("the token must never be displayed; output:\n%s", out)
 	}
-	for _, want := range []string{"Clé Albert API      enregistrée dans un fichier protégé (vérifiée)", "GitHub              jeton vérifié, compte @moncompte", "téléchargement, installation, puis démarrage"} {
+	for _, want := range []string{"Clé Albert API      enregistrée dans un fichier protégé (vérifiée)", "GitHub              token vérifié, compte @moncompte", "téléchargement, installation, puis démarrage"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("recap is missing %q; output:\n%s", want, out)
 		}
@@ -1970,7 +1970,7 @@ func TestSetupWizardGitHubRefusedTokenReasks(t *testing.T) {
 			t.Errorf("wizard run: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, "GitHub a refusé ce jeton. Vérifiez qu'il est complet, ou créez-en un nouveau.") {
+	if !strings.Contains(out, "GitHub a refusé ce token. Vérifiez qu'il est complet, ou créez-en un nouveau.") {
 		t.Errorf("the refusal message is missing; output:\n%s", out)
 	}
 	stored, err := storedGitHubToken(t)
@@ -2084,7 +2084,7 @@ func TestSetupWizardGitHubUnreachableContinueStoresUnvalidated(t *testing.T) {
 			t.Errorf("wizard run: code=%d err=%v", code, err)
 		}
 	})
-	if !strings.Contains(out, "Jeton enregistré sans vérification.") {
+	if !strings.Contains(out, "Token enregistré sans vérification.") {
 		t.Errorf("the unverified-storage notice is missing; output:\n%s", out)
 	}
 	if stored, err := storedGitHubToken(t); err != nil || stored != "tok-offline" {

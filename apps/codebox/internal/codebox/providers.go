@@ -175,7 +175,7 @@ func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
 	switch s.Kind {
 	case ProviderAlbert:
 		if strings.TrimSpace(s.BaseURL) != "" && normalizeBaseURL(s.BaseURL) != albertBaseURL {
-			return InferenceProvider{}, fmt.Errorf("Albert API utilise un point de terminaison fixe ; supprimez l'URL de base personnalisée")
+			return InferenceProvider{}, fmt.Errorf("Albert API utilise un endpoint fixe ; supprimez l'URL de base personnalisée")
 		}
 		return InferenceProvider{
 			Kind: ProviderAlbert, Name: "Albert API (État)", BaseURL: albertBaseURL,
@@ -184,7 +184,7 @@ func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
 		}, nil
 	case ProviderMistral:
 		if strings.TrimSpace(s.BaseURL) != "" && normalizeBaseURL(s.BaseURL) != mistralBaseURL {
-			return InferenceProvider{}, fmt.Errorf("Mistral AI utilise un point de terminaison fixe ; supprimez l'URL de base personnalisée")
+			return InferenceProvider{}, fmt.Errorf("Mistral AI utilise un endpoint fixe ; supprimez l'URL de base personnalisée")
 		}
 		host, err := providerHost(mistralBaseURL)
 		if err != nil {
@@ -412,7 +412,7 @@ func ValidateProjectProviders(projectProviders, userProviders []ProviderSettings
 		if p.Kind == ProviderLocal {
 			if !approvedLocalPorts[p.LocalPort] {
 				return fmt.Errorf(
-					"le serveur local du projet (port %d) n'est pas approuvé dans vos réglages locaux ; un dépôt ne peut pas ouvrir un port loopback du poste sans approbation hôte",
+					"le serveur local du projet (port %d) n'est pas approuvé dans vos réglages locaux ; un repo ne peut pas ouvrir un port loopback du poste sans approbation sur le poste",
 					p.LocalPort,
 				)
 			}
@@ -559,7 +559,7 @@ func validateModelsEndpointKey(ctx context.Context, client *http.Client, key, en
 	resp, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
-			return CredentialProbe{Unreachable: true, Detail: "délai dépassé : le point de terminaison n'a pas répondu à temps"}
+			return CredentialProbe{Unreachable: true, Detail: "délai dépassé : l'endpoint n'a pas répondu à temps"}
 		}
 		return CredentialProbe{Unreachable: true, Detail: err.Error()}
 	}

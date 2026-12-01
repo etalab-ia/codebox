@@ -298,7 +298,7 @@ func initHarnessStepTitle(opts initOptions) string {
 	if opts.Combined {
 		step = 3
 	}
-	return initStepPrefix(opts, step) + "Agent (harnais)"
+	return initStepPrefix(opts, step) + "Agent"
 }
 
 // initVMStepTitle is the VM screen title with the same counter rule as the
@@ -420,7 +420,7 @@ func newInitSkillsGroup(skillOptions []huh.Option[string], skills *[]string, ski
 	if includeStorage {
 		fields = append(fields, huh.NewSelect[bool]().
 			Title("Où enregistrer les skills ?").
-			Description("Avec le projet : elles sont versionnées et un coéquipier qui clone le projet les retrouve. Sur ce poste uniquement : rien n'est ajouté au dépôt.").
+			Description("Avec le projet : elles sont versionnées et un coéquipier qui clone le projet les retrouve. Sur ce poste uniquement : rien n'est ajouté au repo.").
 			Options(huh.NewOption("Avec le projet", false), huh.NewOption("Sur ce poste uniquement", true)).
 			Value(skillsLocalOnly))
 	}
@@ -650,7 +650,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 		case "skills-storage":
 			field = huh.NewSelect[bool]().
 				Title("Où enregistrer les skills ?").
-				Description("Avec le projet : elles sont versionnées avec le projet. Sur ce poste uniquement : rien n'est ajouté au dépôt.").
+				Description("Avec le projet : elles sont versionnées avec le projet. Sur ce poste uniquement : rien n'est ajouté au repo.").
 				Options(huh.NewOption("Avec le projet", false), huh.NewOption("Sur ce poste uniquement", true)).
 				Value(&skillStorageInput)
 		case "local-server":
@@ -935,7 +935,7 @@ func initRuntimeNotice(rt codebox.Runtime) string {
 		notice = "Avec un dossier partagé, l'agent voit tous les fichiers du projet, y compris .env.\n"
 	}
 	if installed, hint := runtimeInstallHintFn(rt); !installed && hint != "" {
-		notice += fmt.Sprintf("La machine choisie (%s) n'est pas installée. Installez-la : %s", rt, hint)
+		notice += fmt.Sprintf("La sandbox choisie (%s) n'est pas installée. Installez-la : %s", rt, hint)
 	}
 	return strings.TrimSpace(notice)
 }
@@ -1016,7 +1016,7 @@ func askVMStepHuh(opts initOptions, answers codebox.InitAnswers) (codebox.InitAn
 		return answers, nil
 	}
 	runtime := string(effectiveInitRuntime(answers))
-	description := "Microsandbox : copie filtrée du projet, démarrage rapide. Détails : https://github.com/etalab-ia/codebox#machine-isol%C3%A9e"
+	description := "Microsandbox : copie filtrée du projet, démarrage rapide. Détails : https://github.com/etalab-ia/codebox#sandbox"
 	if notice := initRuntimeNotice(codebox.Runtime(runtime)); notice != "" {
 		description += "\n" + notice
 	}
@@ -1126,7 +1126,7 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 	if !opts.Set["skills"] {
 		catalogue, catalogueErr = projectSkillCatalogueFn(context.Background())
 		if catalogueErr != nil {
-			fmt.Fprintf(os.Stderr, "Attention : le catalogue de skills épinglé du projet est indisponible : %v\n", catalogueErr)
+			fmt.Fprintf(os.Stderr, "Attention : le catalogue de skills pinné du projet est indisponible : %v\n", catalogueErr)
 		} else {
 			for _, skill := range catalogue {
 				answers.KnownSkills = append(answers.KnownSkills, skill.ID)
@@ -1451,12 +1451,12 @@ func askGitHubStepHuh(answers codebox.InitAnswers, title string) (codebox.InitAn
 				huh.NewGroup(
 					huh.NewNote().
 						Title(title).
-						Description(fmt.Sprintf("Le partage de modifications par GitHub n'est pas disponible avec %s.\nIl fonctionne avec Microsandbox, qui travaille sur une copie scellée du projet. Avec Tart et agent-vm, le dossier du projet est monté dans la machine : vous récupérez les modifications directement dans votre dossier.", string(answers.Runtime))),
+						Description(fmt.Sprintf("Le partage de modifications par GitHub n'est pas disponible avec %s.\nIl fonctionne avec Microsandbox, qui travaille sur une copie isolée du projet. Avec Tart et agent-vm, le dossier du projet est monté dans la sandbox : vous récupérez les modifications directement dans votre dossier.", string(answers.Runtime))),
 					huh.NewSelect[string]().
 						Title("GitHub").
 						Options(
 							huh.NewOption("Continuer sans GitHub", "continue"),
-							huh.NewOption("Quitter pour changer de type de machine", "quit"),
+							huh.NewOption("Quitter pour changer de type de sandbox", "quit"),
 						).
 						Value(&choice),
 				),
@@ -1506,7 +1506,7 @@ func askGitHubStepHuh(answers codebox.InitAnswers, title string) (codebox.InitAn
 				huh.NewGroup(
 					huh.NewNote().
 						Title(title).
-						Description(fmt.Sprintf("Le mot de passe de votre poste protège les identifiants, et il n'a pas pu être lu.\nTant qu'il est verrouillé, codebox ne peut pas savoir si un jeton GitHub est disponible.\n\nDétail : %v", probe.TokenError)),
+						Description(fmt.Sprintf("Le mot de passe de votre poste protège les identifiants, et il n'a pas pu être lu.\nTant qu'il est verrouillé, codebox ne peut pas savoir si un token GitHub est disponible.\n\nDétail : %v", probe.TokenError)),
 					huh.NewSelect[string]().
 						Title("GitHub").
 						Options(
@@ -1532,12 +1532,12 @@ func askGitHubStepHuh(answers codebox.InitAnswers, title string) (codebox.InitAn
 				huh.NewGroup(
 					huh.NewNote().
 						Title(title).
-						Description(fmt.Sprintf("Dépôt détecté : %s\nAucun jeton GitHub n'est enregistré sur ce poste.", gitHubRepoDisplay(probe.Remote))),
+						Description(fmt.Sprintf("Repo détecté : %s\nAucun token GitHub n'est enregistré sur ce poste.", gitHubRepoDisplay(probe.Remote))),
 					huh.NewSelect[string]().
-						Title("Jeton GitHub").
+						Title("Token GitHub").
 						Options(
 							huh.NewOption("Plus tard (codebox auth add github)", "later"),
-							huh.NewOption("Ajouter un jeton maintenant", "add"),
+							huh.NewOption("Ajouter un token maintenant", "add"),
 						).
 						Value(&choice),
 				),
@@ -1568,10 +1568,10 @@ func askGitHubStepHuh(answers codebox.InitAnswers, title string) (codebox.InitAn
 				huh.NewGroup(
 					huh.NewNote().
 						Title(title).
-						Description(fmt.Sprintf("Dépôt détecté : %s\nJeton GitHub : %s, droits vérifiés sur ce dépôt ✅", gitHubRepoDisplay(probe.Remote), gitHubAccountLabel(probe))),
+						Description(fmt.Sprintf("Repo détecté : %s\nToken GitHub : %s, droits vérifiés sur ce repo ✅", gitHubRepoDisplay(probe.Remote), gitHubAccountLabel(probe))),
 					huh.NewConfirm().
-						Title("Autoriser l'agent à pousser ses modifications sur une branche et à ouvrir une pull request en brouillon sur ce dépôt ?").
-						Description("Vous gardez la main : rien n'est fusionné sans votre accord.").
+						Title("Autoriser l'agent à push ses modifications sur une branche et à ouvrir une pull request en draft sur ce repo ?").
+						Description("Vous gardez la main : rien n'est mergé sans votre accord.").
 						Affirmative("Oui").
 						Negative("Non").
 						Value(&yes),
@@ -1590,9 +1590,9 @@ func askGitHubStepHuh(answers codebox.InitAnswers, title string) (codebox.InitAn
 				huh.NewGroup(
 					huh.NewNote().
 						Title(title).
-						Description(fmt.Sprintf("Dépôt détecté : %s\n%s", gitHubRepoDisplay(probe.Remote), gitHubRightsMessage(probe))),
+						Description(fmt.Sprintf("Repo détecté : %s\n%s", gitHubRepoDisplay(probe.Remote), gitHubRightsMessage(probe))),
 					huh.NewSelect[string]().
-						Title("Jeton GitHub").
+						Title("Token GitHub").
 						Options(
 							huh.NewOption("Revérifier", "reverify"),
 							huh.NewOption("Continuer sans GitHub", "continue"),
