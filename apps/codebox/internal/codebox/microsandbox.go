@@ -12,10 +12,18 @@ import (
 )
 
 const (
-	msbImage = "ghcr.io/anomalyco/opencode@sha256:b34342987ca889fc2cc19cbc046eefc2418e5980a3d696e209fbb401a288f631"
-	// The browser profile uses a multi-arch Debian index pinned to the digest
-	// verified against Docker Hub on 2026-10-04.
-	msbBrowserImage = "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251"
+	// msbBaseImage and msbBrowserBaseImage are the digest-pinned upstream base
+	// images built on by deploy/guest-images/{standard,browser}/Dockerfile.
+	msbBaseImage        = "ghcr.io/anomalyco/opencode@sha256:b34342987ca889fc2cc19cbc046eefc2418e5980a3d696e209fbb401a288f631"
+	msbBrowserBaseImage = "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251"
+
+	// msbImage and msbBrowserImage are the prebaked multi-arch Codebox guest
+	// images published by .github/workflows/build-guest-images.yml (#549).
+	// They bake in the pinned toolchain, OpenCode, Pi (standard), Chromium and
+	// chrome-devtools-mcp (browser), and gh so cold boots require zero runtime
+	// package-manager network calls under strict egress (#552).
+	msbImage        = "ghcr.io/etalab-ia/codebox-guest@sha256:1b79b6170187c21f5fa7120a7b53beeb00bc4544ef87b60b81fd237132a88cdb"
+	msbBrowserImage = "ghcr.io/etalab-ia/codebox-guest-browser@sha256:8b44b094ff05135c4078fa1ca862135c084d6c076404a3e416ea1c3a7556ca35"
 
 	msbBrowserAptSnapshot = "20261002T000000Z"
 	// Chromium point releases differ between architectures in the pinned

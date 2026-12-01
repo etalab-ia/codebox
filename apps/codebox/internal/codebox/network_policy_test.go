@@ -118,8 +118,51 @@ func TestMSBStrictBootstrapDestinationsUnbakedVsPrebaked(t *testing.T) {
 		return out
 	}
 
-	// Unbaked default standard image needs only Alpine + npm bootstrap hosts.
-	stdSet := toSet(msbStrictAllowedDestinations(msbImage, nil, nil, nil))
+	// Default prebaked standard and browser images admit zero bootstrap hosts,
+	// even when GitHub binding is approved (gh is prebaked in both images).
+	prebakedStdSet := toSet(msbStrictAllowedDestinations(msbImage, nil, []msbSecretBinding{
+		{GuestEnv: "GITHUB_TOKEN", AllowHosts: []string{"github.com", "api.github.com"}},
+	}, nil))
+	for _, want := range []string{"albert.api.etalab.gouv.fr:443", "github.com:443", "api.github.com:443"} {
+		if !prebakedStdSet[want] {
+			t.Fatalf("prebaked default standard strict allowlist missing %q: %v", want, prebakedStdSet)
+		}
+	}
+	for _, forbidden := range []string{
+		"dl-cdn.alpinelinux.org:80",
+		"dl-cdn.alpinelinux.org:443",
+		"registry.npmjs.org:443",
+		"snapshot.debian.org:443",
+		"nodejs.org:443",
+		"objects.githubusercontent.com:443",
+		"release-assets.githubusercontent.com:443",
+	} {
+		if prebakedStdSet[forbidden] {
+			t.Fatalf("prebaked default standard strict allowlist must not include bootstrap host %q", forbidden)
+		}
+	}
+
+	prebakedBrowserSet := toSet(msbStrictAllowedDestinations(msbBrowserImage, nil, nil, []string{"chrome-devtools"}))
+	if !prebakedBrowserSet["albert.api.etalab.gouv.fr:443"] {
+		t.Fatalf("prebaked default browser strict allowlist missing default provider: %v", prebakedBrowserSet)
+	}
+	for _, forbidden := range []string{
+		"dl-cdn.alpinelinux.org:80",
+		"dl-cdn.alpinelinux.org:443",
+		"registry.npmjs.org:443",
+		"snapshot.debian.org:443",
+		"nodejs.org:443",
+		"github.com:443",
+		"objects.githubusercontent.com:443",
+		"release-assets.githubusercontent.com:443",
+	} {
+		if prebakedBrowserSet[forbidden] {
+			t.Fatalf("prebaked default browser strict allowlist must not include bootstrap host %q", forbidden)
+		}
+	}
+
+	// Explicit unbaked base-image overrides retain their minimal bootstrap hosts.
+	stdSet := toSet(msbStrictAllowedDestinations(msbBaseImage, nil, nil, nil))
 	for _, want := range []string{"albert.api.etalab.gouv.fr:443", "dl-cdn.alpinelinux.org:80", "dl-cdn.alpinelinux.org:443", "registry.npmjs.org:443"} {
 		if !stdSet[want] {
 			t.Fatalf("unbaked standard strict allowlist missing bootstrap host %q: %v", want, stdSet)
@@ -131,8 +174,8 @@ func TestMSBStrictBootstrapDestinationsUnbakedVsPrebaked(t *testing.T) {
 		}
 	}
 
-	// Approving GitHub on unbaked standard image also admits gh release asset redirect hosts.
-	stdGHSet := toSet(msbStrictAllowedDestinations(msbImage, nil, []msbSecretBinding{
+	// Approving GitHub on an unbaked standard override also admits gh release asset redirect hosts.
+	stdGHSet := toSet(msbStrictAllowedDestinations(msbBaseImage, nil, []msbSecretBinding{
 		{GuestEnv: "GITHUB_TOKEN", AllowHosts: []string{"github.com", "api.github.com"}},
 	}, nil))
 	for _, want := range []string{"github.com:443", "api.github.com:443", "objects.githubusercontent.com:443", "release-assets.githubusercontent.com:443"} {
@@ -141,8 +184,8 @@ func TestMSBStrictBootstrapDestinationsUnbakedVsPrebaked(t *testing.T) {
 		}
 	}
 
-	// Unbaked browser image admits its exact first-boot hosts.
-	browserSet := toSet(msbStrictAllowedDestinations(msbBrowserImage, nil, nil, []string{"chrome-devtools"}))
+	// Unbaked browser base override admits its exact first-boot hosts.
+	browserSet := toSet(msbStrictAllowedDestinations(msbBrowserBaseImage, nil, nil, []string{"chrome-devtools"}))
 	for _, want := range []string{
 		"albert.api.etalab.gouv.fr:443",
 		"github.com:443",
@@ -154,14 +197,6 @@ func TestMSBStrictBootstrapDestinationsUnbakedVsPrebaked(t *testing.T) {
 	} {
 		if !browserSet[want] {
 			t.Fatalf("unbaked browser strict allowlist missing %q: %v", want, browserSet)
-		}
-	}
-
-	// Prebaked image admits zero bootstrap hosts.
-	prebakedSet := toSet(msbStrictAllowedDestinations("ghcr.io/etalab-ia/codebox-guest@sha256:"+strings.Repeat("b", 64), nil, nil, nil))
-	for _, forbidden := range []string{"dl-cdn.alpinelinux.org:80", "dl-cdn.alpinelinux.org:443", "registry.npmjs.org:443", "snapshot.debian.org:443", "nodejs.org:443"} {
-		if prebakedSet[forbidden] {
-			t.Fatalf("prebaked strict allowlist must not include bootstrap host %q", forbidden)
 		}
 	}
 }

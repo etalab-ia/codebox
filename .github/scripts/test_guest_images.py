@@ -31,6 +31,7 @@ class PrebakedGuestImagesTest(unittest.TestCase):
         pkg = json.loads((STD_DIR / "package.json").read_text())
         lock = json.loads((STD_DIR / "package-lock.json").read_text())
 
+        msb_base_image = extract_go_const(MICROSANDBOX_GO, "msbBaseImage")
         msb_image = extract_go_const(MICROSANDBOX_GO, "msbImage")
         opencode_ver = extract_go_const(OPENCODE_GO, "OpenCodeVersion")
         pi_ver = extract_go_const(HARNESS_GO, "PiVersion")
@@ -38,7 +39,8 @@ class PrebakedGuestImagesTest(unittest.TestCase):
         gh_amd64 = extract_go_const(GITHUB_GO, "githubCLIAMD64SHA")
         gh_arm64 = extract_go_const(GITHUB_GO, "githubCLIARM64SHA")
 
-        self.assertIn(f"FROM {msb_image}", dockerfile)
+        self.assertIn(f"FROM {msb_base_image}", dockerfile)
+        self.assertRegex(msb_image, r"^ghcr\.io/etalab-ia/codebox-guest@sha256:[0-9a-f]{64}$")
         self.assertIn(f"ARG OPENCODE_VERSION={opencode_ver}", dockerfile)
         self.assertIn(f"ARG PI_VERSION={pi_ver}", dockerfile)
         self.assertIn(f"ARG GH_VERSION={gh_ver}", dockerfile)
@@ -60,6 +62,7 @@ class PrebakedGuestImagesTest(unittest.TestCase):
         pkg = json.loads((BROWSER_DIR / "package.json").read_text())
         lock = json.loads((BROWSER_DIR / "package-lock.json").read_text())
 
+        browser_base_image = extract_go_const(MICROSANDBOX_GO, "msbBrowserBaseImage")
         browser_image = extract_go_const(MICROSANDBOX_GO, "msbBrowserImage")
         apt_snap = extract_go_const(MICROSANDBOX_GO, "msbBrowserAptSnapshot")
         node_ver = extract_go_const(MICROSANDBOX_GO, "msbBrowserNodeVersion")
@@ -73,7 +76,8 @@ class PrebakedGuestImagesTest(unittest.TestCase):
         self.assertIsNotNone(mcp_ver, "chrome-devtools-mcp version not found in mcp.go")
         chrome_mcp_ver = mcp_ver.group(1)
 
-        self.assertIn(f"FROM {browser_image}", dockerfile)
+        self.assertIn(f"FROM {browser_base_image}", dockerfile)
+        self.assertRegex(browser_image, r"^ghcr\.io/etalab-ia/codebox-guest-browser@sha256:[0-9a-f]{64}$")
         self.assertLess(
             dockerfile.index("install -y --no-install-recommends ca-certificates"),
             dockerfile.index("https://snapshot.debian.org"),

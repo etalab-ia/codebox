@@ -40,6 +40,27 @@ func TestValidatePinnedImageRef(t *testing.T) {
 	}
 }
 
+func TestDefaultGuestImagesArePrebakedAndDigestPinned(t *testing.T) {
+	t.Parallel()
+
+	for name, ref := range map[string]string{
+		"msbBaseImage":        msbBaseImage,
+		"msbBrowserBaseImage": msbBrowserBaseImage,
+		"msbImage":            msbImage,
+		"msbBrowserImage":     msbBrowserImage,
+	} {
+		if err := ValidatePinnedImageRef(ref); err != nil {
+			t.Fatalf("%s (%q) failed ValidatePinnedImageRef: %v", name, ref, err)
+		}
+	}
+	if !strings.HasPrefix(msbImage, "ghcr.io/etalab-ia/codebox-guest@sha256:") {
+		t.Fatalf("msbImage = %q, want prebaked ghcr.io/etalab-ia/codebox-guest@sha256:...", msbImage)
+	}
+	if !strings.HasPrefix(msbBrowserImage, "ghcr.io/etalab-ia/codebox-guest-browser@sha256:") {
+		t.Fatalf("msbBrowserImage = %q, want prebaked ghcr.io/etalab-ia/codebox-guest-browser@sha256:...", msbBrowserImage)
+	}
+}
+
 func TestLoadConfigGuestImageOverrides(t *testing.T) {
 	t.Parallel()
 
