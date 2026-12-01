@@ -64,4 +64,5 @@ jobs:
         env:
           CODEBOX_MSB_HARDWARE_QUALIFICATION: "1"
           MSB_BACKEND: local
+          RUST_BACKTRACE: "1"
         run: go -C apps/codebox test ./internal/codebox -run '^TestMSBHardwareQualification$' -count=1 -v -timeout=10m

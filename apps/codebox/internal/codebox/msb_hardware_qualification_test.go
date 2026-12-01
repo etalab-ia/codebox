@@ -151,7 +151,11 @@ func TestMSBHardwareQualification(t *testing.T) {
 	if err := client.Stop(ctx, name); err != nil {
 		t.Fatalf("stop real Microsandbox VM: %v", err)
 	}
+	if info, ok, lerr := client.Lookup(ctx, name); lerr == nil && ok {
+		t.Logf("sandbox status after Stop: %s", info.Status)
+	}
 	if err := client.Start(ctx, name); err != nil {
+		logMSBStartFailureDiagnostics(t, ctx, msbHome, name)
 		t.Fatalf("restart real Microsandbox VM: %v", err)
 	}
 	stdout, stderr, code, err = client.ExecCapture(ctx, name,
@@ -160,6 +164,60 @@ func TestMSBHardwareQualification(t *testing.T) {
 		t.Fatalf("workspace did not survive restart cleanly: code=%d stdout=%q stderr=%q err=%v", code, stdout, stderr, err)
 	}
 	t.Log("real VM boot, sealed workspace + .env exclusion, PTY attach roundtrip, restart persistence and version checks passed")
+}
+
+func logMSBStartFailureDiagnostics(t *testing.T, ctx context.Context, msbHome, name string) {
+	t.Helper()
+	if runtime.GOOS == "linux" {
+		if out, err := exec.Command("ls", "-la", "/dev/kvm").CombinedOutput(); err == nil {
+			t.Logf("/dev/kvm ls -la: %s", strings.TrimSpace(string(out)))
+		}
+		if f, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0); err != nil {
+			t.Logf("/dev/kvm O_RDWR probe after Stop failed: %v", err)
+		} else {
+			_ = f.Close()
+			t.Log("/dev/kvm O_RDWR probe after Stop: OK")
+		}
+	}
+	h, err := msb.GetSandbox(ctx, name)
+	if err != nil {
+		t.Logf("GetSandbox(%q) for diagnostics: %v", name, err)
+	} else {
+		defer func() { _ = h.Close() }()
+		if status, serr := h.Status(ctx); serr == nil {
+			t.Logf("sandbox status after failed Start: %s", status)
+		}
+		entries, lerr := h.Logs(ctx, msb.LogOptions{
+			Tail: 100,
+			Sources: []msb.LogSource{
+				msb.LogSourceSystem,
+				msb.LogSourceStderr,
+				msb.LogSourceStdout,
+				msb.LogSourceOutput,
+			},
+		})
+		if lerr != nil {
+			t.Logf("sandbox Logs(%q): %v", name, lerr)
+		} else {
+			for _, e := range entries {
+				t.Logf("sandbox log [%s]: %s", e.Source, strings.TrimSpace(e.Text()))
+			}
+		}
+	}
+	_ = filepath.WalkDir(msbHome, func(path string, d os.DirEntry, werr error) error {
+		if werr != nil || d.IsDir() {
+			return nil
+		}
+		if strings.HasSuffix(path, ".log") || strings.HasSuffix(path, ".err") || strings.Contains(path, "/logs/") {
+			if data, rerr := os.ReadFile(path); rerr == nil && len(data) > 0 {
+				if len(data) > 4096 {
+					data = data[len(data)-4096:]
+				}
+				t.Logf("file %s:\n%s", strings.TrimPrefix(path, msbHome+"/"), strings.TrimSpace(string(data)))
+			}
+		}
+		return nil
+	})
 }
 
 func initHardwareHostProject(t *testing.T, marker string) string {
