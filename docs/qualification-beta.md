@@ -370,6 +370,35 @@ Sur chaque hôte Microsandbox explicitement visé par la prise en charge ACP :
    `/workspace`, export relu et nettoyage. Une réussite du handshake ne vaut
    pas qualification de l'interface graphique.
 
+## Fumée pré-release macOS Apple Silicon
+
+Les runners GitHub Actions `macos-15` n'exposent pas la virtualisation imbriquée
+(`Hypervisor.framework`) : la preuve réelle d'une microVM `libkrun`, de `kqueue`
+sur stdin (`curl | sh`) et de `AttachInteractive` sur macOS s'exécute donc sur
+un poste Apple Silicon avant de fusionner une PR de publication `release-please`.
+
+Depuis un checkout de la révision candidate sur Mac Apple Silicon :
+
+```bash
+bash apps/codebox/tests/integration/qualification/macos-prerelease-smoke.sh --report /tmp/macos-smoke.md
+```
+
+Le script crée un `HOME`, un `MSB_HOME` et un dépôt Git temporaires jetables,
+scelle l'accès au Trousseau hôte, n'utilise que des marqueurs synthétiques,
+nettoie toute sandbox créée en sortie et produit un rapport Markdown rédigé
+(prêt à joindre à la PR de release) couvrant :
+
+1. inventaire binaire/plateforme/commit (`--binary` accepte aussi un binaire déjà compilé) ;
+2. installateur POSIX pipé (`curl | sh`) et contrôle `kqueue` sur `fd 0` (#560) ;
+3. parcours PTY sur le vrai binaire (`apps/codebox/tests/e2e`, lorsqu'il est présent) ;
+4. garde lecture seule de `codebox doctor --microsandbox`, `codebox init --yes` et non-chargement de `.env` ;
+5. démarrage réel `libkrun`, transfert scellé avec exclusion `.env`, aller-retour `AttachInteractive` en PTY et persistance après arrêt/redémarrage (`TestMSBHardwareQualification`) ;
+6. en option (`--with-guest-agents`), le cycle de vie complet du binaire candidat (`start`, préparation invité, `workspace status`, `stop`, `restart`, `workspace export`, `clean --microsandbox`).
+
+En CI, `test-macos-prerelease-smoke.sh` valide la syntaxe, les gardes de
+plateforme, l'isolation et la rédaction du rapport en mode `--dry-run` ; ce
+contrôle CI ne remplace jamais une exécution réelle sur Apple Silicon.
+
 ## Interprétation
 
 - CI verte prouve les cas exécutés par ses jobs, pas la disponibilité d'un
