@@ -33,11 +33,48 @@ REGISTRY_RETRY_BASE_SECONDS = 1.0
 TRANSIENT_HTTP_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 STABLE_SEMVER_RE = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)$")
 SRI_SHA512_RE = re.compile(r"^sha512-([A-Za-z0-9+/=]+)$")
-USER_AGENT = "codebox-agent-versions-watch"
+USER_AGENT = "codebox-upstream-versions-watch"
+GITHUB_ACTIONS_LOGINS = frozenset({"app/github-actions", "github-actions", "github-actions[bot]"})
 
 
 class WatchError(RuntimeError):
     """An upstream version resolution, verification, or update precondition failed."""
+
+
+@dataclass(frozen=True)
+class TargetLifecycleSpec:
+    key: str
+    display_name: str
+    branch_prefix: str
+    commit_prefix: str
+    issue_title_prefix: str
+    legacy_issue_title_prefixes: tuple[str, ...] = ()
+
+
+TARGET_LIFECYCLE_SPECS: dict[str, TargetLifecycleSpec] = {
+    "microsandbox": TargetLifecycleSpec(
+        key="microsandbox",
+        display_name="Microsandbox",
+        branch_prefix="automation/msb-runtime-v",
+        commit_prefix="chore(msb): update Microsandbox runtime to v",
+        issue_title_prefix="Microsandbox runtime update",
+        legacy_issue_title_prefixes=("Mise à jour du runtime Microsandbox",),
+    ),
+    "opencode": TargetLifecycleSpec(
+        key="opencode",
+        display_name="OpenCode",
+        branch_prefix="automation/opencode-v",
+        commit_prefix="chore(opencode): update OpenCode to v",
+        issue_title_prefix="OpenCode update",
+    ),
+    "pi": TargetLifecycleSpec(
+        key="pi",
+        display_name="Pi",
+        branch_prefix="automation/pi-v",
+        commit_prefix="chore(pi): update Pi to v",
+        issue_title_prefix="Pi update",
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -823,6 +860,359 @@ def apply_update(
     print(f"Prepared {spec.display_name} v{old} -> v{new}; PR body: {body_path}")
 
 
+def strip_v_prefix(tag: str) -> str:
+    if not isinstance(tag, str) or not tag.startswith("v"):
+        raise WatchError(f"expected v-prefixed release tag, got {tag!r}")
+    version = tag[1:]
+    parse_semver(version)
+    return version
+
+
+def select_github_release(
+    releases: list[dict],
+    latest_release: dict,
+    pinned_version: str,
+    min_age_days: int,
+    now: datetime | None = None,
+) -> dict:
+    if min_age_days < 0:
+        raise WatchError("min_age_days must be non-negative")
+    pinned_tuple = parse_semver(pinned_version)
+    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    cutoff = now_utc - timedelta(days=min_age_days)
+
+    if not isinstance(latest_release, dict) or not isinstance(releases, list):
+        raise WatchError("invalid GitHub releases payload")
+    latest_version = strip_v_prefix(latest_release.get("tag_name", ""))
+    latest_tuple = parse_semver(latest_version)
+    latest_published = str(latest_release.get("published_at") or "")
+
+    candidates: list[dict] = list(releases)
+    if all(not isinstance(item, dict) or item.get("tag_name") != f"v{latest_version}" for item in candidates):
+        candidates.append(latest_release)
+
+    eligible: list[tuple[tuple[int, int, int], str, str]] = []
+    seen_versions: set[str] = set()
+    for item in candidates:
+        if not isinstance(item, dict) or item.get("draft") or item.get("prerelease"):
+            continue
+        tag = item.get("tag_name", "")
+        if not isinstance(tag, str) or not tag.startswith("v"):
+            continue
+        candidate = tag[1:]
+        if not STABLE_SEMVER_RE.fullmatch(candidate) or candidate in seen_versions:
+            continue
+        seen_versions.add(candidate)
+        candidate_tuple = parse_semver(candidate)
+        if candidate_tuple <= pinned_tuple or candidate_tuple > latest_tuple:
+            continue
+        published_raw = item.get("published_at")
+        if not isinstance(published_raw, str) or not published_raw:
+            continue
+        if parse_iso8601(published_raw) <= cutoff:
+            eligible.append((candidate_tuple, candidate, published_raw))
+
+    if not eligible:
+        return {
+            "pinned_version": pinned_version,
+            "latest_version": latest_version,
+            "latest_published_at": latest_published,
+            "min_age_days": min_age_days,
+            "update_available": False,
+            "candidate_version": "",
+        }
+
+    eligible.sort(key=lambda entry: entry[0])
+    _, chosen_version, chosen_published = eligible[-1]
+    return {
+        "pinned_version": pinned_version,
+        "latest_version": latest_version,
+        "latest_published_at": latest_published,
+        "min_age_days": min_age_days,
+        "update_available": True,
+        "candidate_version": chosen_version,
+        "published_at": chosen_published,
+    }
+
+
+def fetch_github_releases(upstream_repo: str) -> tuple[list[dict], dict]:
+    try:
+        latest_res = subprocess.run(
+            ["gh", "api", f"repos/{upstream_repo}/releases/latest"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        list_res = subprocess.run(
+            ["gh", "api", f"repos/{upstream_repo}/releases?per_page=50"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        latest = json.loads(latest_res.stdout)
+        releases = json.loads(list_res.stdout)
+    except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
+        stderr = getattr(error, "stderr", "")
+        raise WatchError(f"fetch GitHub releases for {upstream_repo}: {error} {stderr}".strip()) from error
+    if not isinstance(latest, dict) or not isinstance(releases, list):
+        raise WatchError(f"unexpected GitHub releases JSON shape for {upstream_repo}")
+    return releases, latest
+
+
+def parse_branch_version(spec: TargetLifecycleSpec, head_ref: object) -> str | None:
+    if not isinstance(head_ref, str) or not head_ref.startswith(spec.branch_prefix):
+        return None
+    version = head_ref[len(spec.branch_prefix) :]
+    return version if STABLE_SEMVER_RE.fullmatch(version) else None
+
+
+def parse_issue_version(spec: TargetLifecycleSpec, title: object) -> str | None:
+    if not isinstance(title, str):
+        return None
+    patterns = [(f"{spec.issue_title_prefix}: v", " available")]
+    for legacy in spec.legacy_issue_title_prefixes:
+        patterns.append((f"{legacy} : v", " disponible"))
+        patterns.append((f"{legacy}: v", " disponible"))
+    for prefix, suffix in patterns:
+        if title.startswith(prefix) and title.endswith(suffix):
+            version = title[len(prefix) : len(title) - len(suffix)]
+            if STABLE_SEMVER_RE.fullmatch(version):
+                return version
+    return None
+
+
+def is_bot_actor(actor: object) -> bool:
+    if not isinstance(actor, dict):
+        return False
+    return actor.get("login") in GITHUB_ACTIONS_LOGINS or actor.get("name") in GITHUB_ACTIONS_LOGINS
+
+
+def is_untouched_bot_draft(pr: dict) -> bool:
+    if pr.get("isDraft") is not True or not is_bot_actor(pr.get("author")):
+        return False
+    commits = pr.get("commits")
+    if not isinstance(commits, list) or not commits:
+        return False
+    for commit in commits:
+        if not isinstance(commit, dict):
+            return False
+        authors = commit.get("authors")
+        if not isinstance(authors, list) or not authors or not all(is_bot_actor(a) for a in authors):
+            return False
+    return True
+
+
+def classify_open_prs(spec: TargetLifecycleSpec, candidate_version: str, open_prs: list[dict]) -> dict[str, str]:
+    candidate_tuple = parse_semver(candidate_version)
+    exact_matches: list[int] = []
+    higher_matches: list[tuple[tuple[int, int, int], str, int]] = []
+
+    for pr in open_prs:
+        if not isinstance(pr, dict):
+            continue
+        version = parse_branch_version(spec, pr.get("headRefName"))
+        number = pr.get("number")
+        if version is None or not isinstance(number, int):
+            continue
+        ver_tuple = parse_semver(version)
+        if ver_tuple == candidate_tuple:
+            exact_matches.append(number)
+        elif ver_tuple > candidate_tuple:
+            higher_matches.append((ver_tuple, version, number))
+
+    if len(exact_matches) > 1:
+        raise WatchError(f"duplicate open {spec.display_name} update PRs for v{candidate_version}: {exact_matches}")
+    if higher_matches:
+        higher_matches.sort(key=lambda entry: entry[0])
+        _, newer_ver, newer_num = higher_matches[-1]
+        return {
+            "newer_pr_open": "true",
+            "newer_pr_number": str(newer_num),
+            "newer_pr_version": newer_ver,
+            "pr_number": "",
+        }
+    return {
+        "newer_pr_open": "false",
+        "newer_pr_number": "",
+        "newer_pr_version": "",
+        "pr_number": str(exact_matches[0]) if exact_matches else "",
+    }
+
+
+def plan_supersede_actions(
+    spec: TargetLifecycleSpec,
+    candidate_version: str,
+    new_pr_number: int,
+    new_issue_number: int,
+    open_prs: list[dict],
+    open_issues: list[dict],
+) -> tuple[int, list[tuple[int, str]], list[tuple[int, str]], list[tuple[int, str]]]:
+    if new_issue_number <= 0:
+        raise WatchError("a positive tracking issue number is required to supersede older issues")
+    candidate_tuple = parse_semver(candidate_version)
+    expected_head = f"{spec.branch_prefix}{candidate_version}"
+
+    matching_new = [
+        pr["number"]
+        for pr in open_prs
+        if isinstance(pr, dict) and pr.get("headRefName") == expected_head and isinstance(pr.get("number"), int)
+    ]
+    if len(matching_new) > 1:
+        raise WatchError(f"duplicate open {spec.display_name} update PRs on {expected_head}: {matching_new}")
+    resolved_pr = new_pr_number if new_pr_number > 0 else (matching_new[0] if matching_new else 0)
+    if resolved_pr <= 0 or resolved_pr not in matching_new:
+        raise WatchError(
+            f"cannot supersede older {spec.display_name} PRs: expected open PR #{resolved_pr} on {expected_head}"
+        )
+
+    older_prs: list[tuple[tuple[int, int, int], str, dict]] = []
+    for pr in open_prs:
+        if not isinstance(pr, dict) or not isinstance(pr.get("number"), int) or pr["number"] == resolved_pr:
+            continue
+        version = parse_branch_version(spec, pr.get("headRefName"))
+        if version is None:
+            continue
+        ver_tuple = parse_semver(version)
+        if ver_tuple < candidate_tuple:
+            older_prs.append((ver_tuple, version, pr))
+    older_prs.sort(key=lambda entry: (entry[0], entry[2]["number"]))
+
+    pr_closures: list[tuple[int, str]] = []
+    pr_notes: list[tuple[int, str]] = []
+    preserved_versions: set[str] = set()
+    ref_marker = f"#{resolved_pr}"
+
+    for _, version, pr in older_prs:
+        pr_num = int(pr["number"])
+        if is_untouched_bot_draft(pr):
+            pr_closures.append((pr_num, version))
+        else:
+            preserved_versions.add(version)
+            comments = pr.get("comments") if isinstance(pr.get("comments"), list) else []
+            already_noted = any(
+                isinstance(comment, dict) and ref_marker in str(comment.get("body") or "") for comment in comments
+            )
+            if not already_noted:
+                pr_notes.append((pr_num, version))
+
+    older_issues: list[tuple[tuple[int, int, int], str, int]] = []
+    for issue in open_issues:
+        if not isinstance(issue, dict) or not isinstance(issue.get("number"), int):
+            continue
+        issue_num = int(issue["number"])
+        if issue_num == new_issue_number or not is_bot_actor(issue.get("author")):
+            continue
+        version = parse_issue_version(spec, issue.get("title"))
+        if version is None:
+            continue
+        ver_tuple = parse_semver(version)
+        if ver_tuple < candidate_tuple and version not in preserved_versions:
+            older_issues.append((ver_tuple, version, issue_num))
+    older_issues.sort(key=lambda entry: (entry[0], entry[2]))
+    issue_closures = [(num, ver) for _, ver, num in older_issues]
+
+    return resolved_pr, pr_closures, pr_notes, issue_closures
+
+
+def supersede_older_updates(
+    spec: TargetLifecycleSpec,
+    candidate_version: str,
+    new_pr_number: int,
+    new_issue_number: int,
+) -> None:
+    try:
+        pr_res = subprocess.run(
+            [
+                "gh",
+                "pr",
+                "list",
+                "--state",
+                "open",
+                "--limit",
+                "100",
+                "--json",
+                "number,headRefName,isDraft,author,commits,comments",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        issue_res = subprocess.run(
+            [
+                "gh",
+                "issue",
+                "list",
+                "--state",
+                "open",
+                "--label",
+                "enhancement",
+                "--limit",
+                "100",
+                "--json",
+                "number,title,author",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        open_prs = json.loads(pr_res.stdout)
+        open_issues = json.loads(issue_res.stdout)
+    except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
+        stderr = getattr(error, "stderr", "")
+        raise WatchError(f"list open PRs/issues for superseding: {error} {stderr}".strip()) from error
+
+    resolved_pr, pr_closures, pr_notes, issue_closures = plan_supersede_actions(
+        spec,
+        candidate_version,
+        new_pr_number,
+        new_issue_number,
+        open_prs,
+        open_issues,
+    )
+
+    for old_pr, old_ver in pr_closures:
+        comment = f"Superseded by #{resolved_pr} (`v{candidate_version}`)."
+        try:
+            subprocess.run(
+                ["gh", "pr", "close", str(old_pr), "--delete-branch", "--comment", comment],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+        except (OSError, subprocess.CalledProcessError) as error:
+            stderr = getattr(error, "stderr", "")
+            raise WatchError(f"close superseded PR #{old_pr} (v{old_ver}): {error} {stderr}".strip()) from error
+        print(f"Closed superseded {spec.display_name} draft PR #{old_pr} (v{old_ver}) -> #{resolved_pr}.")
+
+    for old_pr, old_ver in pr_notes:
+        note = f"Note: a newer cooled {spec.display_name} release (`v{candidate_version}`) is available in #{resolved_pr}."
+        try:
+            subprocess.run(
+                ["gh", "pr", "comment", str(old_pr), "--body", note],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+        except (OSError, subprocess.CalledProcessError) as error:
+            stderr = getattr(error, "stderr", "")
+            raise WatchError(f"comment on active PR #{old_pr} (v{old_ver}): {error} {stderr}".strip()) from error
+        print(f"Left active {spec.display_name} PR #{old_pr} (v{old_ver}) open with note -> #{resolved_pr}.")
+
+    for old_issue, old_ver in issue_closures:
+        comment = f"Superseded by #{new_issue_number} (#{resolved_pr}, `v{candidate_version}`)."
+        try:
+            subprocess.run(
+                ["gh", "issue", "close", str(old_issue), "--reason", "not planned", "--comment", comment],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+        except (OSError, subprocess.CalledProcessError) as error:
+            stderr = getattr(error, "stderr", "")
+            raise WatchError(f"close superseded issue #{old_issue} (v{old_ver}): {error} {stderr}".strip()) from error
+        print(f"Closed superseded {spec.display_name} issue #{old_issue} (v{old_ver}) -> #{new_issue_number}.")
+
+
 def write_github_outputs(output_path: Path | None, values: dict[str, str]) -> None:
     if output_path is None:
         return
@@ -844,6 +1234,21 @@ def main() -> None:
     resolve_parser.add_argument("--metadata-path", type=Path, required=True)
     resolve_parser.add_argument("--github-output", type=Path)
 
+    gh_release_parser = subparsers.add_parser(
+        "resolve-github-release",
+        help="Resolve pinned and cooldown-eligible GitHub release version (Microsandbox)",
+    )
+    gh_release_parser.add_argument("--pinned-version", required=True)
+    gh_release_parser.add_argument("--upstream-repo", default="superradcompany/microsandbox")
+    gh_release_parser.add_argument("--min-age-days", type=int, default=7)
+    gh_release_parser.add_argument("--metadata-path", type=Path, required=True)
+    gh_release_parser.add_argument("--github-output", type=Path)
+
+    open_prs_parser = subparsers.add_parser("check-open-prs", help="Check open automation update PRs for a target")
+    open_prs_parser.add_argument("--target", choices=sorted(TARGET_LIFECYCLE_SPECS), required=True)
+    open_prs_parser.add_argument("--candidate-version", required=True)
+    open_prs_parser.add_argument("--github-output", type=Path)
+
     issue_parser = subparsers.add_parser("verify-and-issue", help="Verify provenance/signatures and open tracking issue")
     issue_parser.add_argument("--agent", choices=sorted(AGENT_SPECS), required=True)
     issue_parser.add_argument("--metadata-path", type=Path, required=True)
@@ -858,10 +1263,16 @@ def main() -> None:
     update_parser.add_argument("--issue-number", type=int, required=True)
     update_parser.add_argument("--body-path", type=Path, required=True)
 
+    supersede_parser = subparsers.add_parser("supersede", help="Supersede older bot draft PRs and tracking issues")
+    supersede_parser.add_argument("--target", choices=sorted(TARGET_LIFECYCLE_SPECS), required=True)
+    supersede_parser.add_argument("--candidate-version", required=True)
+    supersede_parser.add_argument("--new-pr-number", type=int, default=0)
+    supersede_parser.add_argument("--new-issue-number", type=int, required=True)
+
     args = parser.parse_args()
-    spec = AGENT_SPECS[args.agent]
 
     if args.command == "resolve":
+        spec = AGENT_SPECS[args.agent]
         pinned = read_pinned_version(args.repo_root, spec)
         packument = fetch_npm_packument(spec.npm_package)
         metadata = select_candidate_release(packument, pinned, args.min_age_days)
@@ -874,6 +1285,8 @@ def main() -> None:
                 "pinned_version": pinned,
                 "candidate_version": candidate,
                 "latest_version": metadata["latest_version"],
+                "latest_published_at": str(metadata.get("latest_published_at", "")),
+                "min_age_days": str(args.min_age_days),
                 "update_available": update_available,
                 "display_name": spec.display_name,
                 "npm_package": spec.npm_package,
@@ -887,6 +1300,69 @@ def main() -> None:
         )
         return
 
+    if args.command == "resolve-github-release":
+        lifecycle = TARGET_LIFECYCLE_SPECS["microsandbox"]
+        releases, latest = fetch_github_releases(args.upstream_repo)
+        metadata = select_github_release(releases, latest, args.pinned_version, args.min_age_days)
+        args.metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
+        candidate = metadata["candidate_version"]
+        update_available = "true" if metadata["update_available"] else "false"
+        write_github_outputs(
+            args.github_output,
+            {
+                "pinned_version": args.pinned_version,
+                "candidate_version": candidate,
+                "latest_version": metadata["latest_version"],
+                "latest_published_at": str(metadata.get("latest_published_at", "")),
+                "min_age_days": str(args.min_age_days),
+                "update_available": update_available,
+                "display_name": lifecycle.display_name,
+                "npm_package": "",
+                "branch": f"{lifecycle.branch_prefix}{candidate}" if candidate else "",
+                "commit_title": f"{lifecycle.commit_prefix}{candidate}" if candidate else "",
+            },
+        )
+        print(
+            f"{lifecycle.display_name}: pinned={args.pinned_version} latest={metadata['latest_version']} "
+            f"eligible={candidate or 'none'} (min_age_days={args.min_age_days})"
+        )
+        return
+
+    if args.command == "check-open-prs":
+        lifecycle = TARGET_LIFECYCLE_SPECS[args.target]
+        try:
+            res = subprocess.run(
+                ["gh", "pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,title"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            open_prs = json.loads(res.stdout)
+        except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
+            stderr = getattr(error, "stderr", "")
+            raise WatchError(f"list open {lifecycle.display_name} PRs: {error} {stderr}".strip()) from error
+        outputs = classify_open_prs(lifecycle, args.candidate_version, open_prs)
+        write_github_outputs(args.github_output, outputs)
+        if outputs["newer_pr_open"] == "true":
+            print(
+                f"Skipping {lifecycle.display_name} v{args.candidate_version}: newer update PR "
+                f"#{outputs['newer_pr_number']} (v{outputs['newer_pr_version']}) is already open."
+            )
+        elif outputs["pr_number"]:
+            print(f"An update PR for {lifecycle.branch_prefix}{args.candidate_version} is already open (#{outputs['pr_number']}).")
+        return
+
+    if args.command == "supersede":
+        lifecycle = TARGET_LIFECYCLE_SPECS[args.target]
+        supersede_older_updates(
+            lifecycle,
+            args.candidate_version,
+            args.new_pr_number,
+            args.new_issue_number,
+        )
+        return
+
+    spec = AGENT_SPECS[args.agent]
     if args.command == "verify-and-issue":
         metadata = json.loads(args.metadata_path.read_text())
         if not metadata.get("update_available"):
