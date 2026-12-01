@@ -254,6 +254,28 @@ jobs:
             echo "::endgroup::"
           done
 
+  # Executes the real embedded guest provisioning scripts (guest-prep.sh,
+  # pi-guest-prep.sh, browser-guest-nss-trust.sh) and managed Pi config
+  # contracts inside Docker containers using the pinned OCI guest images.
+  # Does not require KVM or boot a libkrun microVM.
+  integration-guest-prep:
+    needs: platform-scope
+    if: needs.platform-scope.outputs.run_platforms == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: apps/codebox/go.mod
+          cache: true
+          cache-dependency-path: apps/codebox/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Test containerized guest-prep scripts and Pi contracts
+        run: sh apps/codebox/tests/integration/guest-prep/run.sh
+
   # Linux builds inside Ubuntu 20.04 so the binary remains compatible with the
   # SDK's glibc baseline instead of inheriting the runner host's newer glibc.
   platform-linux:
