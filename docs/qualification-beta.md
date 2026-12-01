@@ -392,8 +392,8 @@ nettoie toute sandbox créée en sortie et produit un rapport Markdown rédigé
 2. installateur POSIX pipé (`curl | sh`) et contrôle `kqueue` sur `fd 0` (#560) ;
 3. parcours PTY sur le vrai binaire (`apps/codebox/tests/e2e`, lorsqu'il est présent) ;
 4. garde lecture seule de `codebox doctor --microsandbox`, `codebox init --yes` et non-chargement de `.env` ;
-5. démarrage réel `libkrun`, transfert scellé avec exclusion `.env`, aller-retour `AttachInteractive` en PTY et persistance après arrêt/redémarrage (`TestMSBHardwareQualification`) ;
-6. en option (`--with-guest-agents`), le cycle de vie complet du binaire candidat (`start`, préparation invité, `workspace status`, `stop`, `restart`, `workspace export`, `clean --microsandbox`).
+5. démarrage réel `libkrun` avec le binaire candidat (`codebox start --microsandbox`), exclusion `.env`, attachement PTY `30x90` via `codebox shell --microsandbox`, arrêt/redémarrage, persistance, `codebox workspace export` et nettoyage (`codebox clean --microsandbox`) ;
+6. en option (`--with-guest-agents`), un projet isolé configuré sur le harnais Pi (`codebox init --harness pi`, démarrage, `pi --version` en PTY et nettoyage).
 
 En CI, `test-macos-prerelease-smoke.sh` valide la syntaxe, les gardes de
 plateforme, l'isolation et la rédaction du rapport en mode `--dry-run` ; ce

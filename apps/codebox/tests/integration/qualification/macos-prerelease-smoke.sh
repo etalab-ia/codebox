@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# One-command, isolated pre-release smoke runner for Apple Silicon macOS.
+# Exécuteur isolé en une commande pour la fumée pré-release sur macOS Apple Silicon.
 #
-# GitHub-hosted macos-15 runners do not expose Hypervisor.framework nested
-# virtualization, so real libkrun microVM + macOS kqueue + PTY attach checks
-# must execute on real Apple Silicon hardware before merging a CLI release PR.
+# Les runners GitHub Actions macos-15 n'exposent pas la virtualisation imbriquée
+# (Hypervisor.framework) : la preuve réelle d'une microVM libkrun, de kqueue sur
+# stdin et de l'attachement PTY doit s'exécuter sur un Mac Apple Silicon avant de
+# fusionner une PR de publication CLI.
 #
-# Everything runs inside a disposable temp directory with isolated HOME, XDG_*,
-# MSB_HOME, sealed Keychain stub, and synthetic canary values so the host's
-# real configuration, Keychain, and sandboxes are never touched.
+# Tout s'exécute dans un dossier temporaire jetable (HOME, XDG_*, MSB_HOME,
+# trousseau scellé et marqueurs synthétiques) afin de ne jamais modifier la
+# configuration, le Trousseau ou les sandboxes réels du poste.
 set -euo pipefail
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
@@ -22,36 +23,38 @@ SKIP_INSTALLER=0
 
 usage() {
 	cat <<'EOF'
-Usage: bash apps/codebox/tests/integration/qualification/macos-prerelease-smoke.sh [options]
+Usage : bash apps/codebox/tests/integration/qualification/macos-prerelease-smoke.sh [options]
 
-Runs an isolated, non-destructive pre-release smoke sequence on Apple Silicon macOS:
-  S1  Candidate binary inventory (version, commit SHA, macOS version, arch)
-  S2  Piped scripts/install.sh (curl | sh) + real macOS kqueue PTY verification (#560)
-  S3  Real-binary PTY user-journey suite (apps/codebox/tests/e2e, when present)
-  S4  Read-only doctor guard + isolated project init + synthetic .env isolation
-  S5  Real libkrun microVM boot, sealed workspace .env exclusion, AttachInteractive
-      PTY roundtrip, and stop/restart persistence (TestMSBHardwareQualification)
-  S6  Optional (--with-guest-agents): real microVM OpenCode/Pi guest-prep probe
+Exécute une séquence de fumée pré-release isolée et non destructive sur macOS Apple Silicon :
+  S1  Inventaire du binaire candidat (version, commit, version macOS, architecture)
+  S2  Installateur POSIX pipé (curl | sh) et contrôle kqueue sur fd 0 (#560)
+  S3  Parcours PTY sur le vrai binaire (apps/codebox/tests/e2e, si présent et Go disponible)
+  S4  Garde lecture seule de doctor + init isolé + non-chargement d'un .env synthétique
+  S5  MicroVM libkrun réelle avec le binaire candidat : start, exclusion .env,
+      attachement PTY (codebox shell, taille 30x90), stop/restart, persistance,
+      workspace export et nettoyage
+  S6  Optionnel (--with-guest-agents) : vérification des agents invités OpenCode
+      et Pi dans des projets isolés
 
-Options:
-  --binary PATH        Use an existing candidate codebox binary instead of building ./cmd/codebox
-  --report PATH        Write the redacted Markdown summary report to PATH (default: stdout)
-  --with-guest-agents  Also check live guest agent readiness (requires network)
-  --skip-installer     Skip S2 POSIX installer check
-  --dry-run            Verify prerequisites, isolation layout, and report redaction without booting a VM
-  --help               Show this help and exit
+Options :
+  --binary CHEMIN      Utiliser un binaire codebox déjà compilé au lieu de compiler ./cmd/codebox
+  --report CHEMIN      Écrire le rapport Markdown rédigé dans CHEMIN (défaut : sortie standard)
+  --with-guest-agents  Vérifier aussi la préparation réseau des agents invités OpenCode et Pi
+  --skip-installer     Ignorer le contrôle S2 de l'installateur POSIX
+  --dry-run            Vérifier les prérequis, l'isolation et la rédaction sans démarrer de microVM
+  --help, -h           Afficher cette aide et quitter
 EOF
 }
 
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 		--binary)
-			[ "$#" -ge 2 ] || { printf 'error: --binary requires a path\n' >&2; exit 2; }
+			[ "$#" -ge 2 ] || { printf 'erreur : --binary exige un chemin de fichier\n' >&2; exit 2; }
 			BINARY_ARG=$2
 			shift 2
 			;;
 		--report)
-			[ "$#" -ge 2 ] || { printf 'error: --report requires a path\n' >&2; exit 2; }
+			[ "$#" -ge 2 ] || { printf 'erreur : --report exige un chemin de fichier\n' >&2; exit 2; }
 			REPORT_PATH=$2
 			shift 2
 			;;
@@ -72,7 +75,7 @@ while [ "$#" -gt 0 ]; do
 			exit 0
 			;;
 		*)
-			printf 'error: unknown option: %s\n' "$1" >&2
+			printf 'erreur : option inconnue : %s\n' "$1" >&2
 			usage >&2
 			exit 2
 			;;
@@ -80,7 +83,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 ORIGINAL_HOME="${HOME:-}"
-ORIGINAL_USER="${USER:-$(id -un 2>/dev/null || echo unknown)}"
+ORIGINAL_USER="${USER:-$(id -un 2>/dev/null || echo inconnu)}"
 HOST_OS="${CODEBOX_SMOKE_OS_OVERRIDE:-$(uname -s)}"
 HOST_ARCH="${CODEBOX_SMOKE_ARCH_OVERRIDE:-$(uname -m)}"
 HV_FRAMEWORK="${CODEBOX_SMOKE_HV_PATH:-/System/Library/Frameworks/Hypervisor.framework}"
@@ -89,22 +92,39 @@ if [ "$HOST_OS" != "Darwin" ] || [ "$HOST_ARCH" != "arm64" ]; then
 	if [ "$DRY_RUN" -eq 1 ] && [ "${CODEBOX_SMOKE_ALLOW_NON_MACOS:-0}" = "1" ]; then
 		:
 	else
-		printf 'error: macOS Apple Silicon (Darwin/arm64) is required; detected %s/%s\n' "$HOST_OS" "$HOST_ARCH" >&2
+		printf 'erreur : macOS Apple Silicon (Darwin/arm64) requis ; hôte détecté : %s/%s\n' "$HOST_OS" "$HOST_ARCH" >&2
 		exit 2
 	fi
 fi
 
 if [ "$DRY_RUN" -eq 0 ] && [ ! -e "$HV_FRAMEWORK" ]; then
-	printf 'error: Hypervisor.framework not found at %s\n' "$HV_FRAMEWORK" >&2
+	printf 'erreur : Hypervisor.framework introuvable à %s\n' "$HV_FRAMEWORK" >&2
 	exit 2
 fi
 
 if [ -n "$BINARY_ARG" ]; then
 	if [ ! -f "$BINARY_ARG" ] || [ ! -x "$BINARY_ARG" ]; then
-		printf 'error: --binary must point to an executable file: %s\n' "$BINARY_ARG" >&2
+		printf 'erreur : --binary doit désigner un fichier exécutable : %s\n' "$BINARY_ARG" >&2
 		exit 2
 	fi
 	BINARY_ARG=$(CDPATH='' cd "$(dirname "$BINARY_ARG")" && printf '%s/%s' "$(pwd)" "$(basename "$BINARY_ARG")")
+fi
+
+# En exécution réelle, échouer immédiatement si un prérequis obligatoire pour
+# les étapes matérielles (git, python3 pour le PTY, ou go pour compiler) manque.
+if [ "$DRY_RUN" -eq 0 ]; then
+	if ! command -v git >/dev/null 2>&1; then
+		printf 'erreur : git est requis pour exécuter la fumée pré-release\n' >&2
+		exit 2
+	fi
+	if ! command -v python3 >/dev/null 2>&1; then
+		printf 'erreur : python3 est requis pour vérifier l'\''attachement PTY de la microVM\n' >&2
+		exit 2
+	fi
+	if [ -z "$BINARY_ARG" ] && ! command -v go >/dev/null 2>&1; then
+		printf 'erreur : la chaîne Go est requise sans --binary pour compiler codebox\n' >&2
+		exit 2
+	fi
 fi
 
 WORK_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/codebox-macos-smoke.XXXXXX")
@@ -115,24 +135,12 @@ mkdir -p "$LOG_DIR"
 
 SYNTHETIC_KEY="synthetic-macos-smoke-albert-key-not-a-secret"
 SYNTHETIC_DOTENV_CANARY="host-canary-not-a-secret"
+SMOKE_MARKER="smoke-marker-$$"
+SMOKE_PROJECT=""
+SMOKE_PI_PROJECT=""
+CANDIDATE_BIN=""
 
-cleanup() {
-	status=$?
-	if [ -d "$WORK_ROOT" ]; then
-		# Best-effort teardown of any disposable sandbox inside isolated MSB_HOME.
-		if [ -n "${CANDIDATE_BIN:-}" ] && [ -x "${CANDIDATE_BIN:-}" ] && [ -d "$WORK_ROOT/project" ] && [ -n "${SMOKE_PATH:-}" ]; then
-			(
-				cd "$WORK_ROOT/project"
-				run_isolated "$CANDIDATE_BIN" clean --microsandbox >/dev/null 2>&1 || true
-			)
-		fi
-		rm -rf "$WORK_ROOT"
-	fi
-	exit "$status"
-}
-trap cleanup EXIT
-
-# Prepare completely isolated host environment.
+# Préparer un environnement hôte complètement isolé avant d'installer le trap.
 SMOKE_HOME="$WORK_ROOT/home"
 SMOKE_MSB_HOME="$WORK_ROOT/msb-home"
 SEALED_BIN="$WORK_ROOT/sealed-bin"
@@ -147,14 +155,14 @@ mkdir -p \
 
 cat > "$SMOKE_HOME/.gitconfig" <<'EOF'
 [user]
-	name = Codebox Pre-Release Smoke
+	name = Codebox Fumee Pre-Release
 	email = smoke@example.gouv.fr
 [init]
 	defaultBranch = main
 EOF
 
-# Seal native macOS Keychain CLI so smoke runs never touch the maintainer's
-# real login Keychain or block on GUI authorization prompts.
+# Sceller la CLI native du Trousseau macOS pour ne jamais toucher le trousseau
+# réel du poste ni déclencher de boîte de dialogue graphique.
 cat > "$SEALED_BIN/security" <<'EOF'
 #!/bin/sh
 printf 'security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n' >&2
@@ -164,6 +172,62 @@ chmod +x "$SEALED_BIN/security"
 
 SMOKE_PATH="$SEALED_BIN:$SMOKE_HOME/.local/bin:${PATH:-/usr/local/bin:/usr/bin:/bin}"
 
+run_isolated() {
+	env -i \
+		HOME="$SMOKE_HOME" \
+		USER="codebox-smoke" \
+		LOGNAME="codebox-smoke" \
+		PATH="$SMOKE_PATH" \
+		SHELL="/bin/zsh" \
+		TERM="${TERM:-xterm-256color}" \
+		LANG="C.UTF-8" \
+		XDG_CONFIG_HOME="$SMOKE_HOME/.config" \
+		XDG_DATA_HOME="$SMOKE_HOME/.local/share" \
+		XDG_STATE_HOME="$SMOKE_HOME/.local/state" \
+		XDG_CACHE_HOME="$SMOKE_HOME/.cache" \
+		MSB_HOME="$SMOKE_MSB_HOME" \
+		MSB_BACKEND="local" \
+		GIT_CONFIG_GLOBAL="$SMOKE_HOME/.gitconfig" \
+		GIT_CONFIG_NOSYSTEM="1" \
+		"$@"
+}
+
+run_go_isolated() {
+	go_cache=$(go env GOCACHE 2>/dev/null || true)
+	go_modcache=$(go env GOMODCACHE 2>/dev/null || true)
+	go_path=$(go env GOPATH 2>/dev/null || true)
+	(
+		export HOME="$SMOKE_HOME"
+		export XDG_CONFIG_HOME="$SMOKE_HOME/.config"
+		export XDG_DATA_HOME="$SMOKE_HOME/.local/share"
+		export XDG_STATE_HOME="$SMOKE_HOME/.local/state"
+		export XDG_CACHE_HOME="$SMOKE_HOME/.cache"
+		export PATH="$SMOKE_PATH"
+		[ -n "$go_cache" ] && export GOCACHE="$go_cache"
+		[ -n "$go_modcache" ] && export GOMODCACHE="$go_modcache"
+		[ -n "$go_path" ] && export GOPATH="$go_path"
+		unset MSB_PATH MSB_LIBKRUNFW_PATH
+		"$@"
+	)
+}
+
+cleanup() {
+	status=$?
+	if [ -d "$WORK_ROOT" ]; then
+		for proj in "$SMOKE_PROJECT" "$SMOKE_PI_PROJECT"; do
+			if [ -n "$proj" ] && [ -d "$proj" ] && [ -n "$CANDIDATE_BIN" ] && [ -x "$CANDIDATE_BIN" ]; then
+				(
+					cd "$proj"
+					run_isolated "$CANDIDATE_BIN" clean --microsandbox >/dev/null 2>&1 || true
+				)
+			fi
+		done
+		rm -rf "$WORK_ROOT"
+	fi
+	exit "$status"
+}
+trap cleanup EXIT
+
 record_result() {
 	step_id=$1
 	step_name=$2
@@ -172,7 +236,8 @@ record_result() {
 	printf '%s\t%s\t%s\t%s\n' "$step_id" "$step_name" "$step_status" "$step_detail" >> "$RESULTS_FILE"
 }
 
-# Literal (non-regex) redaction of sensitive host paths, username, and synthetic keys.
+# Rédaction littérale (hors regex) des chemins hôtes, du nom d'utilisateur et
+# des marqueurs synthétiques.
 redact_text() {
 	awk \
 		-v work_root="$WORK_ROOT" \
@@ -198,7 +263,7 @@ redact_text() {
 			}
 			line = replace_all(line, syn_key, "<REDACTED_SYNTHETIC_KEY>")
 			line = replace_all(line, syn_canary, "<REDACTED_CANARY>")
-			if (orig_user != "" && orig_user != "root" && orig_user != "unknown") {
+			if (orig_user != "" && orig_user != "root" && orig_user != "inconnu") {
 				line = replace_all(line, "/" orig_user "/", "/<USER>/")
 			}
 			print line
@@ -206,44 +271,179 @@ redact_text() {
 		'
 }
 
-run_isolated() {
-	env -i \
-		HOME="$SMOKE_HOME" \
-		USER="codebox-smoke" \
-		LOGNAME="codebox-smoke" \
-		PATH="$SMOKE_PATH" \
-		SHELL="/bin/zsh" \
-		TERM="${TERM:-xterm-256color}" \
-		LANG="C.UTF-8" \
-		XDG_CONFIG_HOME="$SMOKE_HOME/.config" \
-		XDG_DATA_HOME="$SMOKE_HOME/.local/share" \
-		XDG_STATE_HOME="$SMOKE_HOME/.local/state" \
-		XDG_CACHE_HOME="$SMOKE_HOME/.cache" \
-		MSB_HOME="$SMOKE_MSB_HOME" \
-		MSB_BACKEND="local" \
-		GIT_CONFIG_GLOBAL="$SMOKE_HOME/.gitconfig" \
-		GIT_CONFIG_NOSYSTEM="1" \
-		"$@"
+# Exécute une commande dans un vrai PTY 30x90 via python3, envoie un script
+# shell au processus interactif et vérifie la sortie attendue.
+run_pty_shell_probe() {
+	probe_dir=$1
+	probe_cmd=$2
+	probe_expect=$3
+	(
+		cd "$probe_dir"
+		run_isolated python3 - "$CANDIDATE_BIN" "$probe_cmd" "$probe_expect" <<'PY'
+import errno
+import fcntl
+import os
+import pty
+import select
+import struct
+import subprocess
+import sys
+import termios
+import time
+
+bin_path, guest_cmd, expect = sys.argv[1], sys.argv[2], sys.argv[3]
+master, slave = pty.openpty()
+try:
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 90, 0, 0))
+    proc = subprocess.Popen(
+        [bin_path, "shell", "--microsandbox"],
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        close_fds=True,
+    )
+    os.close(slave)
+    slave = -1
+
+    # Laisser le shell invité s'initialiser avant d'envoyer les commandes.
+    time.sleep(0.5)
+    payload = (guest_cmd + "; exit $?\n").encode("utf-8")
+    os.write(master, payload)
+
+    chunks = []
+    deadline = time.monotonic() + 90.0
+    while time.monotonic() < deadline:
+        r, _, _ = select.select([master], [], [], 0.2)
+        if r:
+            try:
+                data = os.read(master, 4096)
+                if not data:
+                    break
+                chunks.append(data)
+            except OSError as exc:
+                if exc.errno == errno.EIO:
+                    break
+                raise
+        if proc.poll() is not None:
+            # Drainer le reste de la sortie éventuelle.
+            while True:
+                r2, _, _ = select.select([master], [], [], 0.1)
+                if not r2:
+                    break
+                try:
+                    data = os.read(master, 4096)
+                    if not data:
+                        break
+                    chunks.append(data)
+                except OSError:
+                    break
+            break
+
+    if proc.poll() is None:
+        proc.kill()
+        proc.wait(timeout=5)
+        sys.stderr.write("expiration du délai d'attente sur codebox shell --microsandbox\n")
+        sys.exit(1)
+
+    output = b"".join(chunks).decode("utf-8", errors="replace")
+    sys.stdout.write(output)
+    if proc.returncode != 0:
+        sys.stderr.write(f"codebox shell --microsandbox a retourné le code {proc.returncode}\n")
+        sys.exit(proc.returncode or 1)
+    if expect not in output:
+        sys.stderr.write(f"marqueur attendu introuvable dans la sortie PTY : {expect!r}\n")
+        sys.exit(1)
+finally:
+    if slave >= 0:
+        os.close(slave)
+    os.close(master)
+PY
+	)
 }
 
-GIT_SHA=$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo "unknown")
+run_s5_microvm_lifecycle() {
+	s5_rc=0
+	(
+		cd "$SMOKE_PROJECT" && \
+		run_isolated "$CANDIDATE_BIN" start --microsandbox && \
+		run_isolated "$CANDIDATE_BIN" workspace status --microsandbox >"$WORK_ROOT/s5-ws-status.out" && \
+		grep -Fq ".env" "$WORK_ROOT/s5-ws-status.out" && \
+		run_pty_shell_probe "$SMOKE_PROJECT" \
+			"stty size && cat /workspace/README.md && test ! -e /workspace/.env && printf '%s\n' '$SMOKE_MARKER' > /workspace/smoke-marker && printf 'SMOKE_PTY_OK:%s\n' '$SMOKE_MARKER'" \
+			"SMOKE_PTY_OK:$SMOKE_MARKER" >"$WORK_ROOT/s5-pty-1.out" && \
+		grep -Fq "30 90" "$WORK_ROOT/s5-pty-1.out" && \
+		grep -Fq "smoke-readme" "$WORK_ROOT/s5-pty-1.out" && \
+		run_isolated "$CANDIDATE_BIN" stop --microsandbox && \
+		run_isolated "$CANDIDATE_BIN" restart --microsandbox && \
+		run_pty_shell_probe "$SMOKE_PROJECT" \
+			"cat /workspace/smoke-marker && test ! -e /workspace/.env && printf 'SMOKE_PERSIST_OK:%s\n' '$SMOKE_MARKER'" \
+			"SMOKE_PERSIST_OK:$SMOKE_MARKER" >"$WORK_ROOT/s5-pty-2.out" && \
+		run_isolated "$CANDIDATE_BIN" workspace export --microsandbox --out "$WORK_ROOT/smoke-export.patch" && \
+		test -s "$WORK_ROOT/smoke-export.patch" && \
+		grep -Fq "$SMOKE_MARKER" "$WORK_ROOT/smoke-export.patch"
+	) || s5_rc=$?
+
+	# Nettoyer la sandbox séparément sans jamais masquer un échec précédent.
+	clean_rc=0
+	(
+		cd "$SMOKE_PROJECT" && run_isolated "$CANDIDATE_BIN" clean --microsandbox
+	) || clean_rc=$?
+
+	if [ "$s5_rc" -ne 0 ]; then
+		return "$s5_rc"
+	fi
+	return "$clean_rc"
+}
+
+run_s6_guest_agents() {
+	SMOKE_PI_PROJECT="$WORK_ROOT/project-pi"
+	mkdir -p "$SMOKE_PI_PROJECT"
+	(
+		cd "$SMOKE_PI_PROJECT" && \
+		run_isolated git init -q && \
+		printf 'smoke-pi-readme\n' > README.md && \
+		run_isolated git add README.md && \
+		run_isolated git commit -q -m "init"
+	) || return 1
+
+	s6_rc=0
+	(
+		cd "$SMOKE_PI_PROJECT" && \
+		run_isolated "$CANDIDATE_BIN" init --root "$SMOKE_PI_PROJECT" --runtime microsandbox --isolation full --harness pi --yes && \
+		run_isolated "$CANDIDATE_BIN" start --microsandbox && \
+		run_pty_shell_probe "$SMOKE_PI_PROJECT" \
+			"pi --version && printf 'SMOKE_PI_%s\n' 'OK'" \
+			"SMOKE_PI_OK"
+	) || s6_rc=$?
+
+	clean_rc=0
+	(
+		cd "$SMOKE_PI_PROJECT" && run_isolated "$CANDIDATE_BIN" clean --microsandbox
+	) || clean_rc=$?
+
+	if [ "$s6_rc" -ne 0 ]; then
+		return "$s6_rc"
+	fi
+	return "$clean_rc"
+}
+
+GIT_SHA=$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo "inconnu")
 OS_VERSION="$HOST_OS"
 if [ "$HOST_OS" = "Darwin" ] && command -v sw_vers >/dev/null 2>&1; then
 	OS_VERSION="macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
 fi
 
-CANDIDATE_BIN=""
-CANDIDATE_VERSION="unknown"
+CANDIDATE_VERSION="indisponible"
 FAILURES=0
 
-# --- S1: Candidate binary & inventory ---
+# --- S1 : Inventaire du binaire candidat ---
 if [ "$DRY_RUN" -eq 1 ]; then
 	if [ -n "$BINARY_ARG" ]; then
 		CANDIDATE_BIN=$BINARY_ARG
-		CANDIDATE_VERSION=$(run_isolated "$CANDIDATE_BIN" version 2>&1 | tr '\n' ' ' | sed 's/  */ /g' || echo "unavailable")
-		record_result "S1" "Candidate binary inventory" "DRY-RUN" "Using provided binary ($CANDIDATE_VERSION)"
+		CANDIDATE_VERSION=$(run_isolated "$CANDIDATE_BIN" version 2>&1 | tr '\n' ' ' | sed 's/  */ /g' || echo "indisponible")
+		record_result "S1" "Inventaire du binaire candidat" "SIMULATION" "Binaire fourni utilisé ($CANDIDATE_VERSION)"
 	else
-		record_result "S1" "Candidate binary inventory" "DRY-RUN" "Would compile ./cmd/codebox into isolated temp dir"
+		record_result "S1" "Inventaire du binaire candidat" "SIMULATION" "Compilerait ./cmd/codebox dans un dossier temporaire isolé"
 	fi
 else
 	if [ -n "$BINARY_ARG" ]; then
@@ -251,187 +451,162 @@ else
 	else
 		CANDIDATE_BIN="$WORK_ROOT/codebox"
 		if ! (cd "$APPS_CODEBOX" && CGO_ENABLED=1 go build -o "$CANDIDATE_BIN" ./cmd/codebox) >"$LOG_DIR/s1-build.log" 2>&1; then
-			record_result "S1" "Candidate binary inventory" "FAIL" "go build ./cmd/codebox failed"
+			record_result "S1" "Inventaire du binaire candidat" "ÉCHEC" "Échec de go build ./cmd/codebox"
 			FAILURES=$((FAILURES + 1))
+			CANDIDATE_BIN=""
 		fi
 	fi
-	if [ "$FAILURES" -eq 0 ]; then
-		CANDIDATE_VERSION=$(run_isolated "$CANDIDATE_BIN" version 2>&1 | tr '\n' ' ' | sed 's/  */ /g' || echo "unavailable")
-		record_result "S1" "Candidate binary inventory" "PASS" "$CANDIDATE_VERSION"
+	if [ -n "$CANDIDATE_BIN" ] && [ -x "$CANDIDATE_BIN" ]; then
+		CANDIDATE_VERSION=$(run_isolated "$CANDIDATE_BIN" version 2>&1 | tr '\n' ' ' | sed 's/  */ /g' || echo "indisponible")
+		record_result "S1" "Inventaire du binaire candidat" "SUCCÈS" "$CANDIDATE_VERSION"
 	fi
 fi
 
-run_go_isolated() {
-	go_cache=$(go env GOCACHE 2>/dev/null || true)
-	go_modcache=$(go env GOMODCACHE 2>/dev/null || true)
-	go_path=$(go env GOPATH 2>/dev/null || true)
-	(
-		export HOME="$SMOKE_HOME"
-		export XDG_CONFIG_HOME="$SMOKE_HOME/.config"
-		export XDG_DATA_HOME="$SMOKE_HOME/.local/share"
-		export XDG_STATE_HOME="$SMOKE_HOME/.local/state"
-		export XDG_CACHE_HOME="$SMOKE_HOME/.cache"
-		export PATH="$SMOKE_PATH"
-		[ -n "$go_cache" ] && export GOCACHE="$go_cache"
-		[ -n "$go_modcache" ] && export GOMODCACHE="$go_modcache"
-		[ -n "$go_path" ] && export GOPATH="$go_path"
-		unset MSB_PATH MSB_LIBKRUNFW_PATH
-		"$@"
-	)
-}
-
-# --- S2: Piped scripts/install.sh + macOS kqueue PTY verification ---
+# --- S2 : Installateur POSIX pipé + contrôle kqueue macOS ---
 if [ "$SKIP_INSTALLER" -eq 1 ]; then
-	record_result "S2" "Piped install.sh + macOS kqueue PTY" "SKIP" "Skipped via --skip-installer"
+	record_result "S2" "Installateur POSIX pipé et kqueue macOS" "IGNORÉ" "Ignoré via --skip-installer"
 elif [ "$DRY_RUN" -eq 1 ]; then
-	record_result "S2" "Piped install.sh + macOS kqueue PTY" "DRY-RUN" "Would run sh apps/codebox/tests/installers/test-posix.sh"
+	record_result "S2" "Installateur POSIX pipé et kqueue macOS" "SIMULATION" "Exécuterait sh apps/codebox/tests/installers/test-posix.sh"
 else
 	if (
 		export PATH="$SMOKE_PATH"
 		sh "$APPS_CODEBOX/tests/installers/test-posix.sh"
 	) >"$LOG_DIR/s2-installer.log" 2>&1; then
-		record_result "S2" "Piped install.sh + macOS kqueue PTY" "PASS" "test-posix.sh passed including macOS kqueue check on fd 0"
+		record_result "S2" "Installateur POSIX pipé et kqueue macOS" "SUCCÈS" "test-posix.sh réussi (contrôle kqueue sur fd 0 inclus)"
 	else
-		record_result "S2" "Piped install.sh + macOS kqueue PTY" "FAIL" "test-posix.sh failed (see redacted tail)"
+		record_result "S2" "Installateur POSIX pipé et kqueue macOS" "ÉCHEC" "Échec de test-posix.sh (voir extrait rédigé)"
 		FAILURES=$((FAILURES + 1))
 	fi
 fi
 
-# --- S3: Real-binary PTY user journeys (apps/codebox/tests/e2e) ---
+# --- S3 : Parcours PTY sur le vrai binaire (apps/codebox/tests/e2e) ---
 if [ "$DRY_RUN" -eq 1 ]; then
 	if [ -d "$APPS_CODEBOX/tests/e2e" ]; then
-		record_result "S3" "Real-binary PTY user journeys" "DRY-RUN" "Would run go -C apps/codebox test -v -count=1 ./tests/e2e"
+		record_result "S3" "Parcours PTY sur le vrai binaire" "SIMULATION" "Exécuterait go -C apps/codebox test -v -count=1 ./tests/e2e"
 	else
-		record_result "S3" "Real-binary PTY user journeys" "DRY-RUN" "apps/codebox/tests/e2e not present in this checkout (would skip)"
+		record_result "S3" "Parcours PTY sur le vrai binaire" "SIMULATION" "apps/codebox/tests/e2e absent de ce checkout"
 	fi
 elif [ ! -d "$APPS_CODEBOX/tests/e2e" ] || ! command -v go >/dev/null 2>&1; then
-	record_result "S3" "Real-binary PTY user journeys" "SKIP" "Go toolchain or apps/codebox/tests/e2e unavailable"
+	record_result "S3" "Parcours PTY sur le vrai binaire" "IGNORÉ" "Chaîne Go ou suite apps/codebox/tests/e2e absente"
 else
 	if run_go_isolated go -C "$APPS_CODEBOX" test -v -count=1 ./tests/e2e >"$LOG_DIR/s3-e2e-pty.log" 2>&1; then
-		record_result "S3" "Real-binary PTY user journeys" "PASS" "go test ./tests/e2e passed on macOS"
+		record_result "S3" "Parcours PTY sur le vrai binaire" "SUCCÈS" "go test ./tests/e2e réussi sur macOS"
 	else
-		record_result "S3" "Real-binary PTY user journeys" "FAIL" "go test ./tests/e2e failed"
+		record_result "S3" "Parcours PTY sur le vrai binaire" "ÉCHEC" "Échec de go test ./tests/e2e"
 		FAILURES=$((FAILURES + 1))
 	fi
 fi
 
-# --- S4: Read-only doctor guard + isolated init + .env canary isolation ---
+# --- S4 : Garde lecture seule de doctor + init isolé + non-chargement .env ---
 if [ "$DRY_RUN" -eq 1 ]; then
-	record_result "S4" "Doctor read-only guard + isolated init + .env isolation" "DRY-RUN" "Would verify doctor leaves empty MSB_HOME untouched, init writes manifest, and .env is never loaded"
+	record_result "S4" "Garde doctor, init isolé et exclusion .env" "SIMULATION" "Vérifierait que doctor laisse MSB_HOME vide intact, que init crée le manifeste et que .env est ignoré"
 elif [ -z "$CANDIDATE_BIN" ] || [ ! -x "$CANDIDATE_BIN" ]; then
-	record_result "S4" "Doctor read-only guard + isolated init + .env isolation" "SKIP" "No candidate binary available"
+	record_result "S4" "Garde doctor, init isolé et exclusion .env" "ÉCHEC" "Aucun binaire candidat disponible après S1"
+	FAILURES=$((FAILURES + 1))
 else
 	SMOKE_PROJECT="$WORK_ROOT/project"
 	mkdir -p "$SMOKE_PROJECT"
 	(
-		cd "$SMOKE_PROJECT"
-		run_isolated git init -q
-		printf 'smoke-readme\n' > README.md
-		printf 'ALBERT_API_KEY=%s\nRUNTIME=dotenv-invalid-runtime\n' "$SYNTHETIC_DOTENV_CANARY" > .env
-		chmod 600 .env
-		run_isolated git add README.md
+		cd "$SMOKE_PROJECT" && \
+		run_isolated git init -q && \
+		printf 'smoke-readme\n' > README.md && \
+		printf 'ALBERT_API_KEY=%s\nRUNTIME=dotenv-invalid-runtime\n' "$SYNTHETIC_DOTENV_CANARY" > .env && \
+		chmod 600 .env && \
+		run_isolated git add README.md && \
 		run_isolated git commit -q -m "init"
 	)
 
 	s4_ok=1
-	# 1. doctor --microsandbox on empty MSB_HOME must fail without creating files.
 	if (cd "$SMOKE_PROJECT" && run_isolated "$CANDIDATE_BIN" doctor --microsandbox) >"$LOG_DIR/s4-doctor.log" 2>&1; then
 		s4_ok=0
-		record_result "S4" "Doctor read-only guard + isolated init + .env isolation" "FAIL" "doctor --microsandbox unexpectedly succeeded on empty MSB_HOME"
+		record_result "S4" "Garde doctor, init isolé et exclusion .env" "ÉCHEC" "doctor --microsandbox a réussi à tort sur un MSB_HOME vide"
 		FAILURES=$((FAILURES + 1))
 	elif [ -n "$(ls -A "$SMOKE_MSB_HOME" 2>/dev/null || true)" ]; then
 		s4_ok=0
-		record_result "S4" "Doctor read-only guard + isolated init + .env isolation" "FAIL" "doctor --microsandbox mutated empty MSB_HOME"
+		record_result "S4" "Garde doctor, init isolé et exclusion .env" "ÉCHEC" "doctor --microsandbox a modifié un MSB_HOME vide"
 		FAILURES=$((FAILURES + 1))
 	fi
 
-	# 2. Seed synthetic fallback key + init --yes + verify .env is ignored.
 	if [ "$s4_ok" -eq 1 ]; then
 		if ! printf '%s\n' "$SYNTHETIC_KEY" | (cd "$SMOKE_PROJECT" && run_isolated "$CANDIDATE_BIN" auth add albert --stdin --fallback) >"$LOG_DIR/s4-auth.log" 2>&1; then
 			s4_ok=0
-			record_result "S4" "Doctor read-only guard + isolated init + .env isolation" "FAIL" "auth add --stdin --fallback failed"
+			record_result "S4" "Garde doctor, init isolé et exclusion .env" "ÉCHEC" "Échec de auth add albert --stdin --fallback"
 			FAILURES=$((FAILURES + 1))
 		fi
 	fi
 	if [ "$s4_ok" -eq 1 ]; then
 		if ! (cd "$SMOKE_PROJECT" && run_isolated "$CANDIDATE_BIN" init --root "$SMOKE_PROJECT" --runtime microsandbox --isolation full --yes) >"$LOG_DIR/s4-init.log" 2>&1; then
 			s4_ok=0
-			record_result "S4" "Doctor read-only guard + isolated init + .env isolation" "FAIL" "codebox init --yes failed"
+			record_result "S4" "Garde doctor, init isolé et exclusion .env" "ÉCHEC" "Échec de codebox init --yes"
 			FAILURES=$((FAILURES + 1))
 		fi
 	fi
 	if [ "$s4_ok" -eq 1 ]; then
 		if grep -Fq "$SYNTHETIC_DOTENV_CANARY" "$LOG_DIR/s4-doctor.log" "$LOG_DIR/s4-init.log" 2>/dev/null || grep -Fq "RUNTIME doit valoir" "$LOG_DIR/s4-doctor.log" 2>/dev/null; then
 			s4_ok=0
-			record_result "S4" "Doctor read-only guard + isolated init + .env isolation" "FAIL" ".env canary leaked or was loaded"
+			record_result "S4" "Garde doctor, init isolé et exclusion .env" "ÉCHEC" "Le fichier .env a fuité ou a été chargé"
 			FAILURES=$((FAILURES + 1))
 		fi
 	fi
 	if [ "$s4_ok" -eq 1 ]; then
-		record_result "S4" "Doctor read-only guard + isolated init + .env isolation" "PASS" "doctor read-only on empty MSB_HOME, manifest created, .env ignored"
+		record_result "S4" "Garde doctor, init isolé et exclusion .env" "SUCCÈS" "doctor lecture seule sur MSB_HOME vide, manifeste créé, .env ignoré"
 	fi
 fi
 
-# --- S5: Real Apple Silicon libkrun microVM boot, sealed workspace, PTY attach, restart ---
+# --- S5 : MicroVM libkrun réelle avec le binaire candidat (obligatoire) ---
 if [ "$DRY_RUN" -eq 1 ]; then
-	record_result "S5" "Real libkrun microVM + sealed workspace + PTY attach + restart" "DRY-RUN" "Would run CODEBOX_MSB_HARDWARE_QUALIFICATION=1 TestMSBHardwareQualification on Hypervisor.framework"
-elif ! command -v go >/dev/null 2>&1; then
-	record_result "S5" "Real libkrun microVM + sealed workspace + PTY attach + restart" "SKIP" "Go toolchain unavailable (run from repo checkout with Go to execute TestMSBHardwareQualification)"
+	record_result "S5" "MicroVM libkrun, espace scellé, PTY 30x90, restart et export" "SIMULATION" "Exécuterait start, workspace status, codebox shell en PTY 30x90, stop/restart, persistance, workspace export et clean"
+elif [ -z "$CANDIDATE_BIN" ] || [ ! -x "$CANDIDATE_BIN" ] || [ -z "$SMOKE_PROJECT" ] || [ ! -d "$SMOKE_PROJECT" ]; then
+	record_result "S5" "MicroVM libkrun, espace scellé, PTY 30x90, restart et export" "ÉCHEC" "Contrôle matériel obligatoire impossible : binaire candidat ou projet isolé absent"
+	FAILURES=$((FAILURES + 1))
 else
-	if (
-		export CODEBOX_MSB_HARDWARE_QUALIFICATION=1
-		export MSB_BACKEND=local
-		run_go_isolated go -C "$APPS_CODEBOX" test ./internal/codebox -run '^TestMSBHardwareQualification$' -count=1 -v -timeout=9m
-	) >"$LOG_DIR/s5-libkrun.log" 2>&1; then
-		record_result "S5" "Real libkrun microVM + sealed workspace + PTY attach + restart" "PASS" "Managed runtime, libkrun boot, .env exclusion, AttachInteractive PTY, and restart persistence passed"
+	s5_status=0
+	run_s5_microvm_lifecycle >"$LOG_DIR/s5-microvm.log" 2>&1 || s5_status=$?
+	if [ "$s5_status" -eq 0 ]; then
+		record_result "S5" "MicroVM libkrun, espace scellé, PTY 30x90, restart et export" "SUCCÈS" "Démarrage libkrun, exclusion .env, PTY 30x90, redémarrage, export et nettoyage vérifiés"
 	else
-		record_result "S5" "Real libkrun microVM + sealed workspace + PTY attach + restart" "FAIL" "TestMSBHardwareQualification failed (inspect logs)"
+		record_result "S5" "MicroVM libkrun, espace scellé, PTY 30x90, restart et export" "ÉCHEC" "Échec du cycle de vie microVM (code $s5_status ; voir extrait rédigé)"
 		FAILURES=$((FAILURES + 1))
 	fi
 fi
 
-# --- S6: Optional live candidate CLI guest-prep, workspace export, restart, clean ---
+# --- S6 : Optionnel (--with-guest-agents) : agent invité Pi en projet isolé ---
 if [ "$WITH_GUEST_AGENTS" -eq 0 ]; then
-	record_result "S6" "Live candidate CLI start + guest-prep + export + restart (--with-guest-agents)" "SKIP" "Opt-in via --with-guest-agents"
+	record_result "S6" "Agents invités réseau (--with-guest-agents)" "IGNORÉ" "Optionnel via --with-guest-agents"
 elif [ "$DRY_RUN" -eq 1 ]; then
-	record_result "S6" "Live candidate CLI start + guest-prep + export + restart (--with-guest-agents)" "DRY-RUN" "Would run candidate codebox start/workspace/stop/restart/clean --microsandbox in isolated project"
-elif [ -z "$CANDIDATE_BIN" ] || [ ! -x "$CANDIDATE_BIN" ] || [ ! -d "${SMOKE_PROJECT:-}" ]; then
-	record_result "S6" "Live candidate CLI start + guest-prep + export + restart (--with-guest-agents)" "SKIP" "Isolated candidate binary or project unavailable"
+	record_result "S6" "Agents invités réseau (--with-guest-agents)" "SIMULATION" "Exécuterait un projet isolé avec --harness pi (init, start, pi --version en PTY, clean)"
+elif [ -z "$CANDIDATE_BIN" ] || [ ! -x "$CANDIDATE_BIN" ]; then
+	record_result "S6" "Agents invités réseau (--with-guest-agents)" "ÉCHEC" "Binaire candidat indisponible pour le contrôle --with-guest-agents"
+	FAILURES=$((FAILURES + 1))
 else
-	if (
-		cd "$SMOKE_PROJECT"
-		run_isolated "$CANDIDATE_BIN" start --microsandbox
-		run_isolated "$CANDIDATE_BIN" workspace status --microsandbox
-		run_isolated "$CANDIDATE_BIN" stop --microsandbox
-		run_isolated "$CANDIDATE_BIN" restart --microsandbox
-		run_isolated "$CANDIDATE_BIN" workspace export --microsandbox --out "$WORK_ROOT/smoke-export.patch"
-		run_isolated "$CANDIDATE_BIN" clean --microsandbox
-	) >"$LOG_DIR/s6-guest-agents.log" 2>&1; then
-		record_result "S6" "Live candidate CLI start + guest-prep + export + restart (--with-guest-agents)" "PASS" "Candidate CLI start, guest-prep, workspace status/export, stop/restart, and clean passed"
+	s6_status=0
+	run_s6_guest_agents >"$LOG_DIR/s6-guest-agents.log" 2>&1 || s6_status=$?
+	if [ "$s6_status" -eq 0 ]; then
+		record_result "S6" "Agents invités réseau (--with-guest-agents)" "SUCCÈS" "Projet isolé Pi démarré, pi --version vérifié en PTY et nettoyé"
 	else
-		record_result "S6" "Live candidate CLI start + guest-prep + export + restart (--with-guest-agents)" "FAIL" "Candidate CLI microsandbox lifecycle failed (inspect logs)"
+		record_result "S6" "Agents invités réseau (--with-guest-agents)" "ÉCHEC" "Échec du contrôle agents invités (code $s6_status ; voir extrait rédigé)"
 		FAILURES=$((FAILURES + 1))
 	fi
 fi
 
 VERDICT="GO"
 if [ "$DRY_RUN" -eq 1 ]; then
-	VERDICT="DRY-RUN (no microVM executed)"
+	VERDICT="SIMULATION (aucune microVM exécutée)"
 elif [ "$FAILURES" -gt 0 ]; then
-	VERDICT="NO-GO ($FAILURES failed step(s))"
+	VERDICT="NO-GO ($FAILURES étape(s) en échec)"
 fi
 
 generate_report() {
 	cat <<EOF
-### macOS Apple Silicon Pre-Release Smoke Report
+### Rapport de fumée pré-release macOS Apple Silicon
 
-- **Commit:** \`$GIT_SHA\`
-- **Host:** $OS_VERSION (\`$HOST_OS/$HOST_ARCH\`)
-- **Candidate:** $CANDIDATE_VERSION
-- **Isolation:** Temp \`HOME\` + \`MSB_HOME\` + sealed Keychain stub (host config untouched)
-- **Verdict:** **$VERDICT**
+- **Commit :** \`$GIT_SHA\`
+- **Hôte :** $OS_VERSION (\`$HOST_OS/$HOST_ARCH\`)
+- **Candidat :** $CANDIDATE_VERSION
+- **Isolation :** \`HOME\` + \`MSB_HOME\` temporaires + Trousseau scellé (poste hôte intact)
+- **Verdict :** **$VERDICT**
 
-| Step | Check | Result | Detail |
+| Étape | Contrôle | Résultat | Détail |
 | --- | --- | --- | --- |
 EOF
 	while IFS="$(printf '\t')" read -r sid sname sstatus sdetail; do
@@ -439,7 +614,7 @@ EOF
 	done < "$RESULTS_FILE"
 
 	if [ "$FAILURES" -gt 0 ]; then
-		printf '\n<details><summary>Redacted failure tails</summary>\n\n'
+		printf '\n<details><summary>Extraits rédigés des journaux en échec</summary>\n\n'
 		for lf in "$LOG_DIR"/*.log; do
 			[ -f "$lf" ] || continue
 			printf '#### %s\n```\n' "$(basename "$lf")"

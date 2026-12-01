@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Hermetic CI unit test for macos-prerelease-smoke.sh.
-# Validates argument handling, fail-closed platform guards, isolation (zero
-# writes to real HOME/MSB_HOME), dry-run report generation, and redaction of
-# host paths, usernames, and synthetic secrets on both Linux and macOS.
+# Test unitaire hermétique en CI pour macos-prerelease-smoke.sh.
+# Valide les options CLI, les gardes de plateforme (échec fermé), l'isolation
+# (aucune écriture dans HOME/MSB_HOME réels), la rédaction du rapport, ainsi que
+# la propagation d'échec dans S5/S6 lorsque clean réussit après un start en échec.
 #
-# Note: passing this test validates script logic and safety guards only — NOT
-# Apple Silicon Hypervisor.framework / libkrun execution.
+# Remarque : la réussite de ce test valide la logique et les garde-fous du script
+# uniquement — jamais l'exécution Hypervisor.framework / libkrun sur Apple Silicon.
 set -euo pipefail
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
@@ -20,47 +20,46 @@ fail() {
 	exit 1
 }
 
-# 1. Syntax check + --help usage output
-bash -n "$TARGET" || fail "bash -n syntax check failed"
+# 1. Vérification syntaxique + aide en français
+bash -n "$TARGET" || fail "échec de bash -n"
 help_out=$(bash "$TARGET" --help)
-grep -Fq "Usage: bash apps/codebox/tests/integration/qualification/macos-prerelease-smoke.sh" <<<"$help_out" || fail "--help missing usage header"
-grep -Fq -- "--dry-run" <<<"$help_out" || fail "--help missing --dry-run option"
+grep -Fq "Usage : bash apps/codebox/tests/integration/qualification/macos-prerelease-smoke.sh" <<<"$help_out" || fail "--help ne contient pas l'en-tête Usage en français"
+grep -Fq -- "--dry-run" <<<"$help_out" || fail "--help ne mentionne pas --dry-run"
 checks=$((checks + 1))
 
-# 2. Unknown flags and missing --binary path must fail closed (exit 2)
+# 2. Option inconnue et --binary inexistant doivent échouer fermé (code 2) en français
 if bash "$TARGET" --unknown-flag >"$TMP/unknown.out" 2>&1; then
-	fail "unknown flag unexpectedly succeeded"
+	fail "une option inconnue a réussi à tort"
 fi
-grep -Fq "unknown option" "$TMP/unknown.out" || fail "unknown flag did not report unknown option"
+grep -Fq "option inconnue" "$TMP/unknown.out" || fail "message d'option inconnue absent"
 
 if CODEBOX_SMOKE_OS_OVERRIDE=Darwin CODEBOX_SMOKE_ARCH_OVERRIDE=arm64 bash "$TARGET" --dry-run --binary "$TMP/does-not-exist" >"$TMP/badbin.out" 2>&1; then
-	fail "missing --binary path unexpectedly succeeded"
+	fail "un --binary inexistant a réussi à tort"
 fi
-grep -Fq -- "--binary" "$TMP/badbin.out" || fail "missing --binary path did not report --binary error"
+grep -Fq -- "--binary doit désigner un fichier exécutable" "$TMP/badbin.out" || fail "message d'erreur --binary en français absent"
 checks=$((checks + 1))
 
-# 3. Non-macOS / non-arm64 hosts must fail closed without override
+# 3. Les hôtes non-macOS ou non-arm64 doivent échouer fermé sans surcharge
 if CODEBOX_SMOKE_OS_OVERRIDE=Linux CODEBOX_SMOKE_ARCH_OVERRIDE=x86_64 bash "$TARGET" --dry-run >"$TMP/nonmac.out" 2>&1; then
-	fail "non-macOS host unexpectedly succeeded without override"
+	fail "un hôte Linux a réussi sans surcharge"
 fi
-grep -Fq "Darwin/arm64" "$TMP/nonmac.out" || fail "non-macOS refusal did not name Darwin/arm64"
+grep -Fq "macOS Apple Silicon (Darwin/arm64) requis" "$TMP/nonmac.out" || fail "le refus non-macOS ne mentionne pas Darwin/arm64 en français"
 
 if CODEBOX_SMOKE_OS_OVERRIDE=Darwin CODEBOX_SMOKE_ARCH_OVERRIDE=x86_64 bash "$TARGET" --dry-run >"$TMP/intel.out" 2>&1; then
-	fail "Intel macOS host unexpectedly succeeded"
+	fail "un hôte macOS Intel a réussi à tort"
 fi
-grep -Fq "Darwin/arm64" "$TMP/intel.out" || fail "Intel macOS refusal did not name Darwin/arm64"
+grep -Fq "macOS Apple Silicon (Darwin/arm64) requis" "$TMP/intel.out" || fail "le refus macOS Intel ne mentionne pas Darwin/arm64 en français"
 checks=$((checks + 1))
 
-# 4. Missing Hypervisor.framework on real (non-dry-run) macOS arm64 must fail closed
+# 4. L'absence de Hypervisor.framework en mode réel sur Darwin/arm64 doit échouer fermé
 if CODEBOX_SMOKE_OS_OVERRIDE=Darwin CODEBOX_SMOKE_ARCH_OVERRIDE=arm64 CODEBOX_SMOKE_HV_PATH="$TMP/no-hv" bash "$TARGET" >"$TMP/nohv.out" 2>&1; then
-	fail "missing Hypervisor.framework unexpectedly succeeded"
+	fail "l'absence de Hypervisor.framework a réussi à tort"
 fi
-grep -Fq "Hypervisor.framework" "$TMP/nohv.out" || fail "missing Hypervisor.framework did not explain cause"
+grep -Fq "Hypervisor.framework introuvable" "$TMP/nohv.out" || fail "le refus Hypervisor.framework en français est absent"
 checks=$((checks + 1))
 
-# 5. Dry-run with isolated fake HOME + fake candidate binary: verifies zero
-# host mutation, report file output, and redaction of real HOME, username,
-# temp paths, and synthetic secret values.
+# 5. Simulation avec HOME/MSB_HOME isolés et faux binaire : vérifie l'absence
+# de mutation hôte, l'écriture du rapport et la rédaction des données sensibles
 fake_home="$TMP/secret-home-alice"
 fake_msb="$TMP/secret-msb-home"
 mkdir -p "$fake_home" "$fake_msb"
@@ -83,39 +82,207 @@ MSB_HOME="$fake_msb" \
 CODEBOX_SMOKE_ALLOW_NON_MACOS=1 \
 	bash "$TARGET" --dry-run --binary "$fake_bin" --report "$report_file"
 
-test -s "$report_file" || fail "dry-run did not write report file"
-grep -Fq "DRY-RUN (no microVM executed)" "$report_file" || fail "dry-run verdict missing from report"
-grep -Fq "| S1 |" "$report_file" || fail "report missing S1 row"
-grep -Fq "| S5 |" "$report_file" || fail "report missing S5 row"
-grep -Fq "<HOST_HOME>" "$report_file" || fail "report did not redact HOST_HOME"
-grep -Fq "/<USER>/" "$report_file" || fail "report did not redact username path segment"
-grep -Fq "<REDACTED_SYNTHETIC_KEY>" "$report_file" || fail "report did not redact synthetic key"
-grep -Fq "<REDACTED_CANARY>" "$report_file" || fail "report did not redact canary"
+test -s "$report_file" || fail "la simulation n'a pas écrit le rapport"
+grep -Fq "SIMULATION (aucune microVM exécutée)" "$report_file" || fail "verdict SIMULATION absent du rapport"
+grep -Fq "| S1 |" "$report_file" || fail "ligne S1 absente"
+grep -Fq "| S5 |" "$report_file" || fail "ligne S5 absente"
+grep -Fq "<HOST_HOME>" "$report_file" || fail "HOST_HOME non rédigé"
+grep -Fq "/<USER>/" "$report_file" || fail "segment utilisateur non rédigé"
+grep -Fq "<REDACTED_SYNTHETIC_KEY>" "$report_file" || fail "clé synthétique non rédigée"
+grep -Fq "<REDACTED_CANARY>" "$report_file" || fail "marqueur .env non rédigé"
 
 for leaked in "$fake_home" "alice-dev" "synthetic-macos-smoke-albert-key-not-a-secret" "host-canary-not-a-secret"; do
 	if grep -Fq "$leaked" "$report_file"; then
-		fail "report leaked sensitive value: $leaked"
+		fail "le rapport a fuité une valeur sensible : $leaked"
 	fi
 done
 
-# Host HOME and MSB_HOME must remain completely untouched.
 if [ -n "$(ls -A "$fake_home")" ]; then
-	fail "dry-run mutated real HOME directory"
+	fail "la simulation a modifié le HOME réel"
 fi
 if [ -n "$(ls -A "$fake_msb")" ]; then
-	fail "dry-run mutated real MSB_HOME directory"
+	fail "la simulation a modifié le MSB_HOME réel"
 fi
 checks=$((checks + 1))
 
-# 6. --skip-installer and --with-guest-agents flags are reflected accurately in report
+# 6. Les options --skip-installer et --with-guest-agents sont reflétées dans le rapport
 flag_report="$TMP/flags-report.md"
 HOME="$fake_home" \
 USER="alice-dev" \
 MSB_HOME="$fake_msb" \
 CODEBOX_SMOKE_ALLOW_NON_MACOS=1 \
 	bash "$TARGET" --dry-run --skip-installer --with-guest-agents --binary "$fake_bin" --report "$flag_report"
-grep -Fq "| S2 | Piped install.sh + macOS kqueue PTY | **SKIP** |" "$flag_report" || fail "--skip-installer did not mark S2 SKIP"
-grep -Fq "| S6 | Live candidate CLI start + guest-prep + export + restart (--with-guest-agents) | **DRY-RUN** |" "$flag_report" || fail "--with-guest-agents did not mark S6 DRY-RUN"
+grep -Fq "| S2 | Installateur POSIX pipé et kqueue macOS | **IGNORÉ** |" "$flag_report" || fail "--skip-installer n'a pas marqué S2 IGNORÉ"
+grep -Fq "| S6 | Agents invités réseau (--with-guest-agents) | **SIMULATION** |" "$flag_report" || fail "--with-guest-agents n'a pas marqué S6 SIMULATION"
 checks=$((checks + 1))
 
-printf 'ok - %d macOS pre-release smoke runner checks passed\n' "$checks"
+# 7. Régression propagation d'échec et échec fermé : en exécution simulée
+# Darwin/arm64 avec Hypervisor.framework factice, si `start` échoue mais que
+# `clean` réussit, S5 et S6 doivent retourner ÉCHEC et le verdict doit être NO-GO
+# (jamais masqué par clean ni transformé en GO).
+fake_hv="$TMP/fake-hv"
+mkdir -p "$fake_hv"
+
+failing_start_bin="$TMP/failing-start-codebox"
+cat > "$failing_start_bin" <<'EOF'
+#!/bin/sh
+cmd="${1:-}"
+case "$cmd" in
+  version)
+    printf 'codebox 0.99.0-test\n'
+    exit 0
+    ;;
+  doctor)
+    printf 'runtime absent\n' >&2
+    exit 1
+    ;;
+  auth|init)
+    exit 0
+    ;;
+  start)
+    printf 'échec simulé du démarrage microVM\n' >&2
+    exit 1
+    ;;
+  clean)
+    printf 'nettoyage réussi\n'
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+EOF
+chmod +x "$failing_start_bin"
+
+fail_report="$TMP/fail-report.md"
+if HOME="$fake_home" \
+	USER="alice-dev" \
+	MSB_HOME="$fake_msb" \
+	CODEBOX_SMOKE_OS_OVERRIDE=Darwin \
+	CODEBOX_SMOKE_ARCH_OVERRIDE=arm64 \
+	CODEBOX_SMOKE_HV_PATH="$fake_hv" \
+	bash "$TARGET" --skip-installer --with-guest-agents --binary "$failing_start_bin" --report "$fail_report"
+then
+	fail "un start en échec avec clean réussi a produit GO à tort"
+fi
+grep -Fq "NO-GO" "$fail_report" || fail "verdict NO-GO absent après échec de start"
+grep -Fq "| S5 | MicroVM libkrun, espace scellé, PTY 30x90, restart et export | **ÉCHEC** |" "$fail_report" || fail "S5 n'a pas propagé l'échec de start"
+grep -Fq "| S6 | Agents invités réseau (--with-guest-agents) | **ÉCHEC** |" "$fail_report" || fail "S6 n'a pas propagé l'échec de start malgré clean=0"
+if [ -n "$(ls -A "$fake_home")" ] || [ -n "$(ls -A "$fake_msb")" ]; then
+	fail "l'exécution échouée a modifié HOME ou MSB_HOME réels"
+fi
+checks=$((checks + 1))
+
+# 8. Régression prérequis manquant sans --dry-run : l'absence de python3 doit
+# refuser l'exécution (code 2) au lieu de sauter la microVM et produire GO.
+empty_path_bin="$TMP/no-python-bin"
+mkdir -p "$empty_path_bin"
+for tool in bash sh git dirname basename pwd mktemp mkdir cat chmod rm env awk tr sed grep ls uname id; do
+	tool_path=$(command -v "$tool" 2>/dev/null || true)
+	if [ -n "$tool_path" ]; then
+		ln -sf "$tool_path" "$empty_path_bin/$tool"
+	fi
+done
+if PATH="$empty_path_bin" \
+	CODEBOX_SMOKE_OS_OVERRIDE=Darwin \
+	CODEBOX_SMOKE_ARCH_OVERRIDE=arm64 \
+	CODEBOX_SMOKE_HV_PATH="$fake_hv" \
+	bash "$TARGET" --skip-installer --binary "$fake_bin" >"$TMP/nopy.out" 2>&1
+then
+	fail "l'absence de python3 en mode réel a réussi à tort"
+fi
+grep -Fq "python3 est requis" "$TMP/nopy.out" || fail "message d'erreur python3 requis absent"
+checks=$((checks + 1))
+
+# 9. Parcours complet simulé (S4 + S5 PTY 30x90 + restart + export + S6 Pi) :
+# vérifie le harnais Python PTY (TIOCSWINSZ 30x90) et le verdict GO sur Linux et macOS.
+passing_bin="$TMP/passing-codebox"
+cat > "$passing_bin" <<'EOF'
+#!/bin/sh
+cmd="${1:-}"
+case "$cmd" in
+  version)
+    printf 'codebox 0.99.0-pass\n'
+    exit 0
+    ;;
+  doctor)
+    printf 'runtime absent\n' >&2
+    exit 1
+    ;;
+  auth|init|start|stop|restart|clean)
+    exit 0
+    ;;
+  workspace)
+    sub="${2:-}"
+    case "$sub" in
+      status)
+        printf 'Exclus par le filtre par défaut :\n  .env (fichier .env)\n'
+        exit 0
+        ;;
+      export)
+        out=""
+        shift 2
+        while [ "$#" -gt 0 ]; do
+          if [ "$1" = "--out" ] && [ "$#" -ge 2 ]; then
+            out=$2
+            shift 2
+          else
+            shift
+          fi
+        done
+        [ -n "$out" ] || exit 1
+        marker=$(cat "$HOME/.smoke-marker" 2>/dev/null || echo "missing")
+        printf '+%s\n' "$marker" > "$out"
+        exit 0
+        ;;
+    esac
+    exit 1
+    ;;
+  shell)
+    # Lire la commande envoyée dans le vrai PTY et exécuter stty size sur le PTY réel.
+    IFS= read -r line || exit 1
+    stty size
+    case "$line" in
+      *SMOKE_PTY_OK*)
+        marker=$(printf '%s\n' "$line" | sed -n "s/.*'\(smoke-marker-[0-9]*\)'.*/\1/p")
+        printf '%s\n' "$marker" > "$HOME/.smoke-marker"
+        printf 'smoke-readme\nSMOKE_PTY_OK:%s\n' "$marker"
+        ;;
+      *SMOKE_PERSIST_OK*)
+        marker=$(cat "$HOME/.smoke-marker")
+        printf '%s\nSMOKE_PERSIST_OK:%s\n' "$marker" "$marker"
+        ;;
+      *SMOKE_PI_*)
+        printf 'pi 0.67.68\nSMOKE_PI_OK\n'
+        ;;
+      *)
+        exit 1
+        ;;
+    esac
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+EOF
+chmod +x "$passing_bin"
+
+go_report="$TMP/go-report.md"
+HOME="$fake_home" \
+USER="alice-dev" \
+MSB_HOME="$fake_msb" \
+CODEBOX_SMOKE_OS_OVERRIDE=Darwin \
+CODEBOX_SMOKE_ARCH_OVERRIDE=arm64 \
+CODEBOX_SMOKE_HV_PATH="$fake_hv" \
+	bash "$TARGET" --skip-installer --with-guest-agents --binary "$passing_bin" --report "$go_report"
+
+grep -Fq "**GO**" "$go_report" || fail "verdict GO absent du rapport complet simulé"
+grep -Fq "| S5 | MicroVM libkrun, espace scellé, PTY 30x90, restart et export | **SUCCÈS** |" "$go_report" || fail "S5 n'est pas SUCCÈS sur le parcours PTY 30x90"
+grep -Fq "| S6 | Agents invités réseau (--with-guest-agents) | **SUCCÈS** |" "$go_report" || fail "S6 n'est pas SUCCÈS sur le parcours Pi simulé"
+if [ -n "$(ls -A "$fake_home")" ] || [ -n "$(ls -A "$fake_msb")" ]; then
+	fail "le parcours simulé complet a modifié HOME ou MSB_HOME réels"
+fi
+checks=$((checks + 1))
+
+printf 'ok - %d contrôles du script de fumée pré-release macOS réussis\n' "$checks"
