@@ -40,7 +40,7 @@ run_case() {
 }
 
 case_g1_pi_guest_prep() {
-	docker run --rm \
+	docker run --rm --network=none \
 		-v "$LAB:/fixtures:ro" \
 		-e CODEBOX_PI_VERSION="$CODEBOX_PI_VERSION" \
 		-e CODEBOX_GIT_NAME="Codebox Integration" \
@@ -54,7 +54,11 @@ case_g1_pi_guest_prep() {
 			export CODEBOX_PI_MCP_JSON="$(cat /fixtures/pi-mcp.json)"
 			export CODEBOX_PI_CONFIG_FINGERPRINT="$(cat /fixtures/pi-fingerprint.txt)"
 
-			sh /fixtures/pi-guest-prep.sh
+			first_out="$(sh /fixtures/pi-guest-prep.sh)"
+			if printf "%s" "$first_out" | grep -E "installation des paquets|installation de Pi" >/dev/null; then
+				printf "prebaked pi-guest-prep unexpectedly ran package installs:\n%s\n" "$first_out" >&2
+				exit 1
+			fi
 
 			test -f /var/lib/codebox/toolchain-ready
 			test "$(pi --version 2>&1)" = "$CODEBOX_PI_VERSION"
@@ -95,7 +99,9 @@ case_g1_pi_guest_prep() {
 			ext_dir="$HOME/.pi/agent/extensions/codebox-status"
 			mkdir -p "$ext_dir"
 			cp /fixtures/pi-status-extension.ts /fixtures/status-core.ts "$ext_dir/"
-			if [ -d /opt/codebox/pi/lib/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-tui ]; then
+			if [ -d /opt/codebox/pi/node_modules/@earendil-works/pi-tui ]; then
+				ln -s /opt/codebox/pi/node_modules "$ext_dir/node_modules"
+			elif [ -d /opt/codebox/pi/lib/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-tui ]; then
 				ln -s /opt/codebox/pi/lib/node_modules/@earendil-works/pi-coding-agent/node_modules "$ext_dir/node_modules"
 			elif [ -d /opt/codebox/pi/lib/node_modules/@earendil-works/pi-tui ]; then
 				ln -s /opt/codebox/pi/lib/node_modules "$ext_dir/node_modules"
@@ -121,7 +127,7 @@ case_g1_pi_guest_prep() {
 }
 
 case_g2_pi_guest_prep_fail_closed() {
-	docker run --rm \
+	docker run --rm --network=none \
 		-v "$LAB:/fixtures:ro" \
 		-e CODEBOX_PI_VERSION="$CODEBOX_PI_VERSION" \
 		--entrypoint /bin/sh \
@@ -131,6 +137,7 @@ case_g2_pi_guest_prep_fail_closed() {
 			# execute fast without hitting apk or npm.
 			mkdir -p /var/lib/codebox /usr/local/bin
 			touch /var/lib/codebox/toolchain-ready
+			rm -f /usr/local/bin/pi
 			cat > /usr/local/bin/pi <<EOF
 #!/bin/sh
 printf "%s\n" "$CODEBOX_PI_VERSION"
@@ -164,7 +171,7 @@ EOF
 }
 
 case_g3_opencode_guest_prep() {
-	docker run --rm \
+	docker run --rm --network=none \
 		-v "$LAB:/fixtures:ro" \
 		-e CODEBOX_OPENCODE_VERSION="$CODEBOX_OPENCODE_VERSION" \
 		-e CODEBOX_GIT_NAME="Codebox Integration" \
@@ -172,12 +179,17 @@ case_g3_opencode_guest_prep() {
 		--entrypoint /bin/sh \
 		"$CODEBOX_GUEST_IMAGE" \
 		-eu -c '
-			sh /fixtures/guest-prep.sh
+			first_out="$(sh /fixtures/guest-prep.sh)"
+			if printf "%s" "$first_out" | grep -E "installation des paquets|installation d'\''OpenCode" >/dev/null; then
+				printf "prebaked guest-prep unexpectedly ran package installs:\n%s\n" "$first_out" >&2
+				exit 1
+			fi
 
 			test -f /var/lib/codebox/toolchain-ready
 			test "$(opencode --version)" = "opencode v${CODEBOX_OPENCODE_VERSION}"
 			test -L /usr/local/bin/opencode
-			test "$(readlink /usr/local/bin/opencode)" = "/opt/codebox/opencode/bin/opencode"
+			test "$(readlink /usr/local/bin/opencode)" = "/opt/codebox/opencode-prebaked/bin/opencode"
+			command -v gh >/dev/null
 
 			test "$(git config --global user.name)" = "Codebox Integration"
 			test "$(git config --global user.email)" = "integration@example.gouv.fr"
@@ -194,14 +206,13 @@ case_g3_opencode_guest_prep() {
 }
 
 case_g4_browser_nss_trust() {
-	docker run --rm \
+	docker run --rm --network=none \
 		-v "$LAB:/fixtures:ro" \
 		--entrypoint /bin/sh \
 		"$CODEBOX_BROWSER_IMAGE" \
 		-eu -c '
-			export DEBIAN_FRONTEND=noninteractive
-			apt-get update -qq >/dev/null
-			apt-get install -y -qq --no-install-recommends libnss3-tools openssl >/dev/null
+			command -v certutil >/dev/null
+			command -v openssl >/dev/null
 
 			work="$(mktemp -d)"
 			openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=Synthetic Microsandbox CA" \
@@ -269,11 +280,42 @@ assert.deepEqual(emptyMCP.mcpServers, {}, "empty MCP selection must produce empt
 NODE
 }
 
-run_case "G1 pi-guest-prep.sh end-to-end inside pinned Alpine OCI image" case_g1_pi_guest_prep
-run_case "G2 pi-guest-prep.sh fail-closed diagnostics inside pinned Alpine OCI image" case_g2_pi_guest_prep_fail_closed
-run_case "G3 guest-prep.sh end-to-end inside pinned Alpine OCI image" case_g3_opencode_guest_prep
-run_case "G4 browser-guest-nss-trust.sh inside pinned Debian bookworm-slim OCI image" case_g4_browser_nss_trust
+case_g6_browser_guest_prep_offline() {
+	docker run --rm --network=none \
+		-v "$LAB:/fixtures:ro" \
+		-e CODEBOX_OPENCODE_VERSION="$CODEBOX_OPENCODE_VERSION" \
+		-e CODEBOX_BROWSER_MCP_PACKAGES="$CODEBOX_BROWSER_MCP_PACKAGES" \
+		-e CODEBOX_BROWSER_MCP_BINARIES="$CODEBOX_BROWSER_MCP_BINARIES" \
+		-e CODEBOX_BROWSER_MCP_FINGERPRINT="browser-offline-fp" \
+		-e CODEBOX_GIT_NAME="Codebox Integration" \
+		-e CODEBOX_GIT_EMAIL="integration@example.gouv.fr" \
+		--entrypoint /bin/sh \
+		"$CODEBOX_BROWSER_IMAGE" \
+		-eu -c '
+			first_out="$(sh /fixtures/browser-guest-prep.sh)"
+			if printf "%s" "$first_out" | grep -E "mise à jour des index apt|installation des paquets|téléchargement de Node|installation d'\''OpenCode|installation des MCP navigateur" >/dev/null; then
+				printf "prebaked browser-guest-prep unexpectedly ran network installs:\n%s\n" "$first_out" >&2
+				exit 1
+			fi
+
+			test -f /var/lib/codebox/toolchain-ready
+			test "$(cat /var/lib/codebox/browser-mcps-ready)" = "browser-offline-fp"
+			test "$(opencode --version)" = "opencode v${CODEBOX_OPENCODE_VERSION}"
+			test "$(readlink /usr/local/bin/opencode)" = "/opt/codebox/opencode-prebaked/bin/opencode"
+			command -v chromium >/dev/null
+			command -v chrome-devtools-mcp >/dev/null
+			command -v gh >/dev/null
+			test "$(git config --global user.name)" = "Codebox Integration"
+			test "$(git config --global user.email)" = "integration@example.gouv.fr"
+		'
+}
+
+run_case "G1 pi-guest-prep.sh offline end-to-end inside prebaked standard OCI image" case_g1_pi_guest_prep
+run_case "G2 pi-guest-prep.sh fail-closed diagnostics offline inside prebaked standard OCI image" case_g2_pi_guest_prep_fail_closed
+run_case "G3 guest-prep.sh offline end-to-end inside prebaked standard OCI image" case_g3_opencode_guest_prep
+run_case "G4 browser-guest-nss-trust.sh offline inside prebaked browser OCI image" case_g4_browser_nss_trust
 run_case "G5 Pi managed configuration JSON contracts" case_g5_pi_managed_config_contracts
+run_case "G6 browser-guest-prep.sh offline end-to-end inside prebaked browser OCI image" case_g6_browser_guest_prep_offline
 
 printf '\npasses: %d, failures: %d\n' "$passes" "$failures"
 [ "$failures" -eq 0 ]

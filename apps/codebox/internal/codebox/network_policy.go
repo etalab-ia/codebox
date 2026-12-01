@@ -88,19 +88,20 @@ var curatedRegistryDestinations = []msbAllowedDestination{
 }
 
 // msbBootstrapDestinationsForImage returns the minimal outbound hosts required
-// for first-boot guest provisioning when running on an unbaked upstream base
-// image (msbImage / msbBrowserImage). Once a prebaked image (#549) is used via
-// CODEBOX_GUEST_IMAGE / CODEBOX_BROWSER_IMAGE or replaces the default constants,
+// for first-boot guest provisioning when a caller explicitly overrides
+// CODEBOX_GUEST_IMAGE / CODEBOX_BROWSER_IMAGE back to an unbaked upstream base
+// image (msbBaseImage / msbBrowserBaseImage). For the default prebaked guest
+// images (msbImage / msbBrowserImage, #549) and any custom prebaked image,
 // this returns nil so strict mode permits zero package-manager downloads.
 func msbBootstrapDestinationsForImage(image string) []msbAllowedDestination {
 	switch image {
-	case msbImage:
+	case msbBaseImage:
 		return []msbAllowedDestination{
 			{Host: "dl-cdn.alpinelinux.org", Port: "80"},
 			{Host: "dl-cdn.alpinelinux.org", Port: "443"},
 			{Host: "registry.npmjs.org", Port: "443"},
 		}
-	case msbBrowserImage:
+	case msbBrowserBaseImage:
 		return []msbAllowedDestination{
 			{Host: "github.com", Port: "443"},
 			{Host: "nodejs.org", Port: "443"},
@@ -115,9 +116,9 @@ func msbBootstrapDestinationsForImage(image string) []msbAllowedDestination {
 }
 
 // msbStrictAllowedDestinations derives the deterministic, sorted set of exact
-// outbound HTTPS/TCP destinations required by the project's guest image
-// bootstrap (unbaked defaults only), configured LLM providers, explicitly
-// approved proxy bindings, and enabled remote MCP servers.
+// outbound HTTPS/TCP destinations required by configured LLM providers,
+// explicitly approved proxy bindings, enabled remote MCP servers, and
+// (when explicitly overridden to an unbaked base image) guest bootstrap hosts.
 func msbStrictAllowedDestinations(image string, providers []InferenceProvider, bindings []msbSecretBinding, mcpIDs []string) []msbAllowedDestination {
 	seen := make(map[msbAllowedDestination]struct{})
 	add := func(host, port string) {
@@ -187,9 +188,10 @@ func msbStrictAllowedDestinations(image string, providers []InferenceProvider, b
 			add(h, "443")
 		}
 	}
-	// On unbaked standard images with GitHub binding approved, githubCLIInstallScript
-	// fetches the SHA-256-verified gh release tarball via GitHub release asset redirects.
-	if hasGitHubBinding && image == msbImage {
+	// On unbaked standard base overrides with GitHub binding approved,
+	// githubCLIInstallScript fetches the SHA-256-verified gh release tarball
+	// via GitHub release asset redirects. Prebaked msbImage already ships gh.
+	if hasGitHubBinding && image == msbBaseImage {
 		add("objects.githubusercontent.com", "443")
 		add("release-assets.githubusercontent.com", "443")
 	}

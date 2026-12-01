@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/etalab-ia/codebox/apps/codebox/assets"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
@@ -24,6 +25,7 @@ func main() {
 	for _, name := range []string{
 		"guest-prep.sh",
 		"pi-guest-prep.sh",
+		"browser-guest-prep.sh",
 		"browser-guest-nss-trust.sh",
 		"pi-status-extension.ts",
 		"status-core.ts",
@@ -82,12 +84,20 @@ func main() {
 	write(filepath.Join(dir, "pi-models-mistral.json"), mistralModels, 0o644)
 	write(filepath.Join(dir, "pi-mcp-empty.json"), emptyMCP, 0o644)
 
+	var browserPkgs, browserBins []string
+	for _, connector := range codebox.BrowserMCPs() {
+		browserPkgs = append(browserPkgs, connector.Package+"@"+connector.Version)
+		browserBins = append(browserBins, connector.Command)
+	}
+
 	versionsEnv := fmt.Sprintf(
-		"CODEBOX_GUEST_IMAGE=%q\nCODEBOX_BROWSER_IMAGE=%q\nCODEBOX_OPENCODE_VERSION=%q\nCODEBOX_PI_VERSION=%q\n",
+		"CODEBOX_GUEST_IMAGE=%q\nCODEBOX_BROWSER_IMAGE=%q\nCODEBOX_OPENCODE_VERSION=%q\nCODEBOX_PI_VERSION=%q\nCODEBOX_BROWSER_MCP_PACKAGES=%q\nCODEBOX_BROWSER_MCP_BINARIES=%q\n",
 		codebox.DefaultGuestImage(),
 		codebox.BrowserGuestImage(),
 		codebox.OpenCodeVersion,
 		codebox.PiVersion,
+		strings.Join(browserPkgs, " "),
+		strings.Join(browserBins, " "),
 	)
 	write(filepath.Join(dir, "versions.env"), versionsEnv, 0o644)
 }
