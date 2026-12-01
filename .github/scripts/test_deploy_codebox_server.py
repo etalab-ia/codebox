@@ -523,7 +523,10 @@ class DeploymentTest(unittest.TestCase):
     def test_release_deploys_only_new_server_images(self):
         workflow = RELEASE_WORKFLOW.read_text()
         self.assertIn("image_digest: ${{ steps.image.outputs.digest }}", workflow)
-        self.assertIn("- id: image\n        uses: docker/build-push-action@v7", workflow)
+        self.assertRegex(
+            workflow,
+            r"- id: image\n\s+uses: docker/build-push-action@[0-9a-f]{40}\b",
+        )
         deploy = workflow.split("  deploy-codebox-server:\n", 1)[1].split(
             "\n  notify-codebox-server-deployment-failure:", 1
         )[0]
