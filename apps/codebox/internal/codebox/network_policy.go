@@ -270,10 +270,9 @@ func msbAllowedDestinationKeys(dests []msbAllowedDestination) []string {
 // from applied. Removing a destination (for example after revoking a secret
 // binding) does NOT require recreating the VM: the secret proxy removes the
 // revoked credential in place via OpRefreshCredentials + OpRestartVM.
+// Callers distinguish legacy unrecorded state via InstanceState.NetworkMode;
+// an empty applied slice on a recorded policy is a valid empty allowlist.
 func hasAddedDestinations(applied, desired []string) bool {
-	if len(applied) == 0 {
-		return false
-	}
 	existing := make(map[string]struct{}, len(applied))
 	for _, d := range applied {
 		existing[d] = struct{}{}

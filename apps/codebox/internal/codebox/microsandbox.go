@@ -1829,7 +1829,7 @@ func (m *MicrosandboxRuntime) rejectRecreationOnlyStates(ctx context.Context, bi
 	// Network mode and added egress destinations are also creation-fixed (#552):
 	// refuse before Stop so a sandbox created with --network open cannot
 	// silently survive a standard `codebox restart` without recreating.
-	if err := m.rejectNetworkPolicyChange(bindings); err != nil {
+	if err := m.rejectNetworkPolicyChange(ctx, sandbox, bindings); err != nil {
 		return true, err
 	}
 	if err := m.rejectIsolationMismatch(ctx, sandbox); err != nil {
@@ -2379,8 +2379,9 @@ func (m *MicrosandboxRuntime) rejectResourceSizingChange() error {
 		m.InstanceName(), applied.CPUs, applied.MemoryMB, m.cfg.CPUs, m.cfg.MemoryMB)
 }
 
-func (m *MicrosandboxRuntime) rejectNetworkPolicyChange(bindings []resolvedBinding) error {
-	applied, err := ReadInstanceState(DefaultFS, instanceStatePath(DefaultStateDir(), m.InstanceName()))
+func (m *MicrosandboxRuntime) rejectNetworkPolicyChange(ctx context.Context, sandbox msbSandboxInfo, bindings []resolvedBinding) error {
+	statePath := instanceStatePath(DefaultStateDir(), m.InstanceName())
+	applied, err := ReadInstanceState(DefaultFS, statePath)
 	if err != nil {
 		return fmt.Errorf("impossible de lire l'état enregistré de %s pour vérifier la politique réseau ; refus de redémarrer sur un enregistrement non vérifiable. "+
 			"Recréez-la avec 'codebox recreate --microsandbox' si l'enregistrement ne peut pas être récupéré : %w", m.InstanceName(), err)
@@ -2392,6 +2393,9 @@ func (m *MicrosandboxRuntime) rejectNetworkPolicyChange(bindings []resolvedBindi
 	reasons := networkPolicyCreationFixedReasons(applied, desired)
 	if len(reasons) == 0 {
 		return nil
+	}
+	if err := m.reconcileRevocationsBeforeRecreate(ctx, bindings, applied, desired, statePath, sandbox.Status == "running"); err != nil {
+		return err
 	}
 	return &ErrRecreateNeeded{
 		Instance: m.InstanceName(),

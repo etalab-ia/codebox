@@ -463,6 +463,14 @@ func msbNetworkConfigFor(mode NetworkMode, destinations []msbAllowedDestination,
 				Port:        port,
 			})
 		}
+		if len(cfg.Rules) > 1 {
+			// Microsandbox enables strict hostname enforcement by default and
+			// requires transparent TLS interception for hostname-only HTTPS
+			// allow rules. Setting TLS explicitly keeps HTTPS allowlisted hosts
+			// reachable even when no WithSecrets proxy entries are configured
+			// (for example, local-model-only sessions or hardware qualification).
+			cfg.TLS = &msb.TLSConfig{}
+		}
 	}
 	if localModelPort > 0 && localModelPort <= 65535 {
 		cfg.Rules = append(cfg.Rules, msb.PolicyRule{

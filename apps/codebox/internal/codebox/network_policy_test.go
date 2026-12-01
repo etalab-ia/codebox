@@ -553,3 +553,258 @@ func TestMSBRestartMissingSandboxPersistsNetworkPolicyAndBlocksDowngrade(t *test
 	}
 	_ = os.RemoveAll(filepath.Dir(path))
 }
+
+func TestMSBNetworkConfigEnablesTLSInterceptionForHostnameAllowlists(t *testing.T) {
+	strictWithHost := msbNetworkConfigFor(NetworkModeStrict, []msbAllowedDestination{{Host: "albert.api.etalab.gouv.fr", Port: "443"}}, 0, nil)
+	if strictWithHost.TLS == nil {
+		t.Fatal("strict mode with hostname destinations must enable TLS interception for Microsandbox strict hostname checks")
+	}
+
+	registries := msbNetworkConfigFor(NetworkModeRegistries, nil, 0, nil)
+	if registries.TLS == nil {
+		t.Fatal("registries mode must enable TLS interception for curated HTTPS registry allowlist rules")
+	}
+
+	strictEmpty := msbNetworkConfigFor(NetworkModeStrict, nil, 0, nil)
+	if strictEmpty.TLS != nil {
+		t.Fatalf("strict mode with zero hostname destinations should not enable unnecessary TLS interception: %+v", strictEmpty.TLS)
+	}
+
+	open := msbNetworkConfigFor(NetworkModeOpen, nil, 0, nil)
+	if open.TLS != nil {
+		t.Fatalf("open mode uses public profile and should not force TLS interception: %+v", open.TLS)
+	}
+}
+
+func TestNetworkPolicyDetectsAdditionToExplicitlyEmptyAllowlist(t *testing.T) {
+	isolateHostState(t)
+
+	// 1. Legacy unrecorded state (NetworkMode == "") stays conservative so
+	// upgrading older state files does not falsely trigger destination drift.
+	legacyApplied := &InstanceState{NetworkMode: "", NetworkAllowedDestinations: nil}
+	withMCPDesired := DesiredState{
+		NetworkMode:                NetworkModeStrict,
+		NetworkAllowedDestinations: []string{"mcp.data.gouv.fr:443"},
+	}
+	if reasons := networkPolicyCreationFixedReasons(legacyApplied, withMCPDesired); len(reasons) != 0 {
+		t.Fatalf("legacy state without recorded NetworkMode must not trigger destination-added recreate, got %v", reasons)
+	}
+
+	// 2. Recorded strict sandbox using a prebaked image + local model server
+	// has a valid empty NetworkAllowedDestinations list. Enabling a remote MCP
+	// afterwards must require recreation on both Reconcile and Restart.
+	prebaked := "ghcr.io/etalab-ia/codebox-guest@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	localOnly := []InferenceProvider{{
+		Kind:      ProviderLocal,
+		Name:      "Ollama",
+		BaseURL:   "http://localhost:11434/v1",
+		Host:      LocalModelHost,
+		LocalPort: 11434,
+		NoKey:     true,
+	}}
+	client := sealedFakeMSB()
+	client.status = "running"
+	m := newTestMicrosandbox(t, client)
+	m.cfg.GuestImage = prebaked
+	m.cfg.Providers = localOnly
+	m.cfg.APIKey = ""
+	m.cfg.NetworkMode = NetworkModeStrict
+	m.Probe = func(context.Context, string, string, string) HealthProbe {
+		return HealthProbe{Healthy: true}
+	}
+
+	initialState := m.desiredState(true, nil, nil).toState()
+	if initialState.NetworkMode != string(NetworkModeStrict) || len(initialState.NetworkAllowedDestinations) != 0 {
+		t.Fatalf("prebaked local-only strict state = mode %q dests %v, want strict + empty", initialState.NetworkMode, initialState.NetworkAllowedDestinations)
+	}
+	path := instanceStatePath(DefaultStateDir(), m.InstanceName())
+	if err := WriteInstanceState(DefaultFS, path, initialState); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(filepath.Dir(path)) }()
+
+	// User enables the remote data-gouv MCP connector.
+	m.OpenCodeOverlay.MCPConnectors = []string{"data-gouv"}
+
+	var need *ErrRecreateNeeded
+	if err := m.Reconcile(context.Background()); !errors.As(err, &need) {
+		t.Fatalf("Reconcile must require recreate when adding MCP destination to empty strict allowlist, got: %v", err)
+	}
+	client.calls = nil
+	if err := m.Restart(context.Background()); !errors.As(err, &need) {
+		t.Fatalf("Restart must require recreate when adding MCP destination to empty strict allowlist, got: %v", err)
+	}
+	for _, call := range client.calls {
+		if strings.HasPrefix(call, "stop") || strings.HasPrefix(call, "start") {
+			t.Fatalf("Restart must refuse before Stop/Start: calls=%v", client.calls)
+		}
+	}
+}
+
+func TestReconcileRemovesRevokedGuestReadableSecretBeforeNetworkRecreateError(t *testing.T) {
+	isolateHostState(t)
+
+	m, client := newGuestFSRuntime(t, nil)
+	client.fakeMSBClient.exists = true
+	client.fakeMSBClient.status = "running"
+	m.cfg.Isolation = IsolationFull
+	m.cfg.NetworkMode = NetworkModeOpen
+	m.Probe = func(context.Context, string, string, string) HealthProbe { return HealthProbe{Healthy: true} }
+
+	store := newProjectSecretFakeStore()
+	s := projectSecretFixture(t, m.cfg.WorkspaceDir, m.StateDir, store)
+	m.ProjectSecrets = s
+	importProjectSecrets(t, s, "development", ".env", map[string]string{"DB_PASSWORD": "local-secret"})
+	if err := SetProjectSecretActiveProfile(DefaultFS, m.StateDir, s.Namespace(), "development"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveProjectSecretBinding(DefaultFS, m.StateDir, s.Namespace(), ProjectSecretBinding{
+		Profile: "development", Component: ".env", Name: "DB_PASSWORD", Delivery: ProjectSecretDeliveryGuest,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Deliver the guest-readable secret while the sandbox is in open mode.
+	bindings, err := m.resolveBindings(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.syncProjectSecretDelivery(context.Background(), bindings); err != nil {
+		t.Fatal(err)
+	}
+	guestPath := msbGuestWorkspace + "/.env"
+	if _, ok := client.files[guestPath]; !ok {
+		t.Fatalf("expected guest-readable secret file at %s before revocation", guestPath)
+	}
+
+	// Record open-mode state with the same proxy CredentialRev (guest-readable
+	// deliveries do not enter proxy bindings).
+	statePath := instanceStatePath(DefaultStateDir(), m.InstanceName())
+	if err := WriteInstanceState(DefaultFS, statePath, m.desiredState(true, bindings, nil).toState()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(filepath.Dir(statePath)) }()
+
+	// Revoke the guest-readable secret and invoke standard strict Reconcile.
+	if _, err := RevokeProjectSecretBinding(DefaultFS, m.StateDir, s.Namespace(), "development", ".env", "DB_PASSWORD"); err != nil {
+		t.Fatal(err)
+	}
+	m.cfg.NetworkMode = NetworkModeStrict
+	client.calls = nil
+
+	err = m.Reconcile(context.Background())
+	var need *ErrRecreateNeeded
+	if !errors.As(err, &need) {
+		t.Fatalf("expected ErrRecreateNeeded for open->strict drift, got: %v", err)
+	}
+	if _, still := client.files[guestPath]; still {
+		t.Fatalf("Reconcile must remove revoked guest-readable secret file before returning ErrRecreateNeeded; files=%v", client.files)
+	}
+	inv, err := ReadProjectSecretApplied(DefaultFS, m.StateDir, s.Namespace())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inv.Files) != 0 {
+		t.Fatalf("applied guest secret file inventory must be empty after revocation, got %v", inv.Files)
+	}
+	for _, call := range client.calls {
+		if strings.HasPrefix(call, "stop") || strings.HasPrefix(call, "remove") {
+			t.Fatalf("refused Reconcile must not stop or remove the instance: calls=%v", client.calls)
+		}
+	}
+}
+
+func TestMSBRestartAppliesProxyAndGuestReadableRevocationsBeforeNetworkRecreateError(t *testing.T) {
+	isolateHostState(t)
+
+	m, client := newGuestFSRuntime(t, nil)
+	client.fakeMSBClient.exists = true
+	client.fakeMSBClient.status = "running"
+	m.cfg.Isolation = IsolationFull
+	m.cfg.NetworkMode = NetworkModeOpen
+	m.Probe = func(context.Context, string, string, string) HealthProbe { return HealthProbe{Healthy: true} }
+
+	store := newProjectSecretFakeStore()
+	s := projectSecretFixture(t, m.cfg.WorkspaceDir, m.StateDir, store)
+	m.ProjectSecrets = s
+	importProjectSecrets(t, s, "development", ".env", map[string]string{"DB_PASSWORD": "local-secret"})
+	if err := SetProjectSecretActiveProfile(DefaultFS, m.StateDir, s.Namespace(), "development"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApproveProjectSecretBinding(DefaultFS, m.StateDir, s.Namespace(), ProjectSecretBinding{
+		Profile: "development", Component: ".env", Name: "DB_PASSWORD", Delivery: ProjectSecretDeliveryGuest,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	bindings, err := m.resolveBindings(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.syncProjectSecretDelivery(context.Background(), bindings); err != nil {
+		t.Fatal(err)
+	}
+	guestPath := msbGuestWorkspace + "/.env"
+	if _, ok := client.files[guestPath]; !ok {
+		t.Fatalf("expected guest-readable secret file at %s before revocation", guestPath)
+	}
+
+	// Record open-mode state with an extra proxy binding that will also be revoked.
+	initialBindings := append(append([]resolvedBinding(nil), bindings...), resolvedBinding{
+		msbSecretBinding: msbSecretBinding{
+			GuestEnv:   "EXTRA_TOKEN",
+			HostEnv:    "CODEBOX_SECRET_EXTRA_TOKEN",
+			AllowHosts: []string{"extra.example.gouv.fr"},
+		},
+		value: "secret-value",
+	})
+	applied := m.desiredState(true, initialBindings, nil).toState()
+	statePath := instanceStatePath(DefaultStateDir(), m.InstanceName())
+	if err := WriteInstanceState(DefaultFS, statePath, applied); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.RemoveAll(filepath.Dir(statePath)) }()
+
+	// Revoke guest-readable secret; EXTRA_TOKEN is no longer in resolved bindings.
+	if _, err := RevokeProjectSecretBinding(DefaultFS, m.StateDir, s.Namespace(), "development", ".env", "DB_PASSWORD"); err != nil {
+		t.Fatal(err)
+	}
+	m.cfg.NetworkMode = NetworkModeStrict
+	client.calls = nil
+
+	err = m.Restart(context.Background())
+	var need *ErrRecreateNeeded
+	if !errors.As(err, &need) {
+		t.Fatalf("Restart must refuse open->strict drift with ErrRecreateNeeded, got: %v", err)
+	}
+	sawModify := false
+	for _, call := range client.calls {
+		if strings.HasPrefix(call, "modify ") {
+			sawModify = true
+		}
+		if strings.HasPrefix(call, "stop") || strings.HasPrefix(call, "start") || strings.HasPrefix(call, "remove") {
+			t.Fatalf("refused Restart must not stop, start, or remove the sandbox: calls=%v", client.calls)
+		}
+	}
+	if !sawModify {
+		t.Fatalf("Restart must refresh proxy credentials before returning ErrRecreateNeeded; calls=%v", client.calls)
+	}
+	for _, b := range client.modifiedBindings {
+		if b.GuestEnv == "EXTRA_TOKEN" {
+			t.Fatalf("modifiedBindings still contains revoked EXTRA_TOKEN: %+v", client.modifiedBindings)
+		}
+	}
+	if _, still := client.files[guestPath]; still {
+		t.Fatalf("Restart must remove revoked guest-readable secret file before returning ErrRecreateNeeded; files=%v", client.files)
+	}
+	persisted, rerr := ReadInstanceState(DefaultFS, statePath)
+	if rerr != nil || persisted == nil {
+		t.Fatalf("ReadInstanceState: %v (%v)", persisted, rerr)
+	}
+	if persisted.CredentialRev == applied.CredentialRev {
+		t.Fatal("persisted CredentialRev was not updated after Restart pre-recreate revocation")
+	}
+	if persisted.NetworkMode != string(NetworkModeOpen) {
+		t.Fatalf("persisted NetworkMode must remain %q until recreate, got %q", NetworkModeOpen, persisted.NetworkMode)
+	}
+}

@@ -553,28 +553,9 @@ func (m *MicrosandboxRuntime) Reconcile(ctx context.Context) error {
 		// withdrawing approval never leaves a revoked proxy registration or
 		// guest-readable secret file active in an existing guest (#552,
 		// docs/engineering-playbook.md §4).
-		if facts.Exists && resolved && (applied == nil || applied.CredentialRev != desired.CredentialRev) {
-			if err := withHostSecrets(bindings, func() error {
-				if err := m.applyReconcileOp(ctx, OpRefreshCredentials, bindings); err != nil {
-					return err
-				}
-				if facts.Running {
-					if err := m.syncProjectSecretDelivery(ctx, bindings); err != nil {
-						return err
-					}
-				}
-				return nil
-			}); err != nil {
+		if facts.Exists && resolved {
+			if err := m.reconcileRevocationsBeforeRecreate(ctx, bindings, applied, desired, path, facts.Running); err != nil {
 				return err
-			}
-			if applied != nil {
-				updated := *applied
-				updated.CredentialRev = desired.CredentialRev
-				updated.CredentialGen = credentialGenJSON(desired.CredentialGeneration)
-				updated.BoundCredentials = append([]string(nil), desired.BoundCredentials...)
-				if err := WriteInstanceState(DefaultFS, path, updated); err != nil {
-					return fmt.Errorf("enregistrement de la révocation des identifiants de %s : %w", m.InstanceName(), err)
-				}
 			}
 		}
 		return &ErrRecreateNeeded{
@@ -810,7 +791,7 @@ func (d DesiredState) toState() InstanceState {
 		PortsConfigured:            d.PortsConfigured,
 		Ports:                      append([]PortMapping(nil), d.Ports...),
 		LocalModelPort:             d.LocalModelPort,
-		NetworkMode:                string(d.NetworkMode.Effective()),
+		NetworkMode:                string(d.NetworkMode),
 		NetworkAllowedDestinations: append([]string(nil), d.NetworkAllowedDestinations...),
 		ConfigRevision:             d.ConfigRevision(),
 		GitHubOrigin:               d.GitHubOrigin,
@@ -881,15 +862,47 @@ func creationFixedReasons(applied *InstanceState, desired DesiredState) []string
 }
 
 func networkPolicyCreationFixedReasons(applied *InstanceState, desired DesiredState) []string {
-	if applied == nil {
+	if applied == nil || applied.NetworkMode == "" {
 		return nil
 	}
 	desiredMode := desired.NetworkMode.Effective()
-	if applied.NetworkMode != "" && applied.NetworkMode != string(desiredMode) {
+	if applied.NetworkMode != string(desiredMode) {
 		return []string{fmt.Sprintf("le mode réseau de la sandbox a changé (%s -> %s)", applied.NetworkMode, desiredMode)}
 	}
 	if desiredMode != NetworkModeOpen && hasAddedDestinations(applied.NetworkAllowedDestinations, desired.NetworkAllowedDestinations) {
 		return []string{"une nouvelle destination réseau autorisée a été ajoutée à la sandbox"}
+	}
+	return nil
+}
+
+// reconcileRevocationsBeforeRecreate applies revoked proxy registrations and
+// guest-readable secret file removals before a fail-closed ErrRecreateNeeded
+// gate returns (docs/engineering-playbook.md §4). Proxy metadata refresh runs
+// when CredentialRev changed; guest-readable file reconciliation runs
+// independently whenever the guest is running because
+// resolveProjectSecretBindings excludes guest-readable deliveries from proxy
+// bindings (so their revocation does not change CredentialRev).
+func (m *MicrosandboxRuntime) reconcileRevocationsBeforeRecreate(ctx context.Context, bindings []resolvedBinding, applied *InstanceState, desired DesiredState, statePath string, running bool) error {
+	if applied == nil || applied.CredentialRev != desired.CredentialRev {
+		if err := withHostSecrets(bindings, func() error {
+			return m.applyReconcileOp(ctx, OpRefreshCredentials, bindings)
+		}); err != nil {
+			return err
+		}
+		if applied != nil {
+			updated := *applied
+			updated.CredentialRev = desired.CredentialRev
+			updated.CredentialGen = credentialGenJSON(desired.CredentialGeneration)
+			updated.BoundCredentials = append([]string(nil), desired.BoundCredentials...)
+			if err := WriteInstanceState(DefaultFS, statePath, updated); err != nil {
+				return fmt.Errorf("enregistrement de la révocation des identifiants de %s : %w", m.InstanceName(), err)
+			}
+		}
+	}
+	if running {
+		if err := m.syncProjectSecretDelivery(ctx, bindings); err != nil {
+			return err
+		}
 	}
 	return nil
 }
