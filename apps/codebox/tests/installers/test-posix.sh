@@ -148,25 +148,67 @@ grep -F '✓ Version 9.8.7 téléchargée (Linux x64)' "$success_out" >/dev/null
 grep -F '✓ Intégrité vérifiée' "$success_out" >/dev/null || { printf 'integrity line missing\n' >&2; exit 1; }
 grep -F '✓ Installé dans ~/.local/bin/codebox' "$success_out" >/dev/null || { printf 'installed-path line missing\n' >&2; exit 1; }
 grep -F "Ouvrez un terminal dans le dossier d'un projet puis lancez :" "$success_out" >/dev/null || { printf 'non-interactive next-step guidance missing\n' >&2; exit 1; }
-grep -F '"$HOME/.local/bin/codebox"' "$success_out" >/dev/null || { printf 'non-interactive launch command missing\n' >&2; exit 1; }
+grep -F '~/.local/bin/codebox' "$success_out" >/dev/null || { printf 'non-interactive launch command missing\n' >&2; exit 1; }
 install_line=$(grep -n 'Installé dans ~/.local/bin/codebox' "$success_out" | cut -d: -f1)
 guidance_line=$(grep -n 'Ouvrez un terminal dans le dossier' "$success_out" | cut -d: -f1)
 [ "$install_line" -lt "$guidance_line" ] || { printf 'install result did not appear before next-step guidance\n' >&2; exit 1; }
 
 # Interactive terminal (including curl | sh where stdin is a pipe while stdout
 # and /dev/tty are the controlling terminal): the installer must invoke bare
-# `codebox` (the 6-step first-run flow), never legacy `codebox setup`.
+# `codebox` (the 6-step first-run flow), never legacy `codebox setup`, and must
+# attach the real PTY slave device rather than /dev/tty (on macOS, kqueue
+# rejects /dev/tty with EINVAL / os error 22).
 pipe_tty_home="$temp_root/pipe tty home"
 mkdir -p "$pipe_tty_home/.local/bin"
-python3 - "$pipe_tty_home" "$installer" "$fake_bin" "$asset" "$good_sums" "$release_url" "$fake_binary" "$real_mv" <<'PY' > "$temp_root/pipe-tty.out" 2>&1
+pipe_tty_binary="$temp_root/pipe tty fake codebox"
+cat > "$pipe_tty_binary" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = version ]; then
+	printf 'codebox (Go)\n  version:  9.8.6\n'
+	exit 0
+fi
+if [ "${1:-}" = setup ] && [ "${2:-}" = --check-complete ]; then
+	exit "${FAKE_SETUP_COMPLETE:-1}"
+fi
+[ "$#" -eq 0 ] || exit 7
+python3 -c '
+import os, select, sys
+assert os.isatty(0), "stdin is not a tty"
+stdin_tty = os.ttyname(0)
+stdout_tty = os.ttyname(1)
+assert stdin_tty != "/dev/tty", f"stdin must not be /dev/tty (got {stdin_tty})"
+assert stdin_tty == stdout_tty, f"stdin tty {stdin_tty} != stdout tty {stdout_tty}"
+if hasattr(select, "kqueue"):
+    kq = select.kqueue()
+    try:
+        kq.control([select.kevent(0, select.KQ_FILTER_READ, select.KQ_EV_ADD)], 0, 0)
+    finally:
+        kq.close()
+with open(os.environ["FAKE_TTY_LOG"], "w") as f:
+    f.write(stdin_tty + "\n")
+'
+printf called > "$FAKE_SETUP_LOG"
+exit "${FAKE_SETUP_EXIT:-0}"
+EOF
+chmod +x "$pipe_tty_binary"
+if command -v sha256sum >/dev/null 2>&1; then
+	pipe_tty_expected=$(sha256sum "$pipe_tty_binary" | awk '{print $1}')
+else
+	pipe_tty_expected=$(shasum -a 256 "$pipe_tty_binary" | awk '{print $1}')
+fi
+pipe_tty_sums="$temp_root/pipe-tty SHA256SUMS"
+printf '%s  codebox-darwin-arm64\n%s  codebox-linux-arm64\n%s  %s\n' \
+	"$pipe_tty_expected" "$pipe_tty_expected" "$pipe_tty_expected" "$asset" > "$pipe_tty_sums"
+python3 - "$pipe_tty_home" "$installer" "$fake_bin" "$asset" "$pipe_tty_sums" "$release_url" "$pipe_tty_binary" "$real_mv" <<'PY' > "$temp_root/pipe-tty.out" 2>&1
 import os, pty, sys, time, select
 home, installer, fake_bin, asset, sums, relurl, binary, real_mv = sys.argv[1:9]
 setup_log = os.path.join(home, "launch-called")
+tty_log = os.path.join(home, "stdin-tty")
 env = {
     "HOME": home, "PATH": f"{fake_bin}:{home}/.local/bin:/usr/bin:/bin", "SHELL": "/bin/zsh", "TERM": "xterm",
     "FAKE_OS": "Linux", "FAKE_ARCH": "x86_64", "FAKE_ASSET": asset, "FAKE_BINARY": binary,
     "FAKE_SUMS": sums, "FAKE_URL_LOG": os.path.join(home, "urls"),
-    "FAKE_RELEASE_URL": relurl, "FAKE_SETUP_LOG": setup_log,
+    "FAKE_RELEASE_URL": relurl, "FAKE_SETUP_LOG": setup_log, "FAKE_TTY_LOG": tty_log,
     "FAKE_TARGET": os.path.join(home, ".local/bin/codebox"), "REAL_MV": real_mv,
 }
 pid, fd = pty.fork()
@@ -194,7 +236,6 @@ while time.time() < deadline:
         if not chunk: break
         out += chunk
     if os.path.exists(setup_log):
-        # Drain remaining output briefly
         _, status = os.waitpid(pid, os.WNOHANG)
         if status != 0 or True:
             break
@@ -212,7 +253,9 @@ except ChildProcessError:
     pass
 sys.stdout.write(out.decode("utf-8", "replace"))
 PY
-[ -f "$pipe_tty_home/launch-called" ] || { printf 'curl|sh interactive install did not invoke bare codebox\n' >&2; cat "$temp_root/pipe-tty.out" >&2; exit 1; }
+[ -f "$pipe_tty_home/launch-called" ] || { printf 'curl|sh interactive install did not invoke bare codebox with a real PTY device\n' >&2; cat "$temp_root/pipe-tty.out" >&2; exit 1; }
+[ -s "$pipe_tty_home/stdin-tty" ] || { printf 'curl|sh did not record stdin tty device\n' >&2; cat "$temp_root/pipe-tty.out" >&2; exit 1; }
+[ "$(cat "$pipe_tty_home/stdin-tty")" != '/dev/tty' ] || { printf 'curl|sh passed /dev/tty instead of the real PTY device\n' >&2; exit 1; }
 grep -F 'Lancement de la configuration' "$temp_root/pipe-tty.out" >/dev/null || { printf 'interactive launch banner missing\n' >&2; exit 1; }
 install_line=$(grep -n 'Installé dans ~/.local/bin/codebox' "$temp_root/pipe-tty.out" | cut -d: -f1)
 launch_line=$(grep -n 'Lancement de la configuration' "$temp_root/pipe-tty.out" | cut -d: -f1)
@@ -377,9 +420,82 @@ set -e
 [ "$(cat "$temp_root/setup-failure.exit")" -eq 9 ] || { printf 'setup failure returned unexpected exit code %s\n' "$(cat "$temp_root/setup-failure.exit")" >&2; cat "$temp_root/setup-failure.out" >&2; exit 1; }
 cmp -s "$target" "$fake_binary" || { printf 'setup failure rolled back the new binary unexpectedly\n' >&2; exit 1; }
 [ "$(cat "$home/.local/bin/codebox.previous")" = 'keep me' ] || { printf 'setup failure did not retain the previous binary\n' >&2; exit 1; }
-# Quoted, so the line survives a HOME containing spaces (this test's $home has
-# one); a bare absolute path would split at the space when pasted.
-grep -F 'Pour revenir à la version précédente : mv "$HOME/.local/bin/codebox.previous" "$HOME/.local/bin/codebox"' "$temp_root/setup-failure.out" >/dev/null || { printf 'setup failure omitted a usable rollback command\n' >&2; exit 1; }
+# Tilde expansion does not split on spaces or re-expand shell metacharacters in
+# HOME (this test's $home has a space), so ~/.local/bin/... is both safe and readable.
+grep -F 'Pour revenir à la version précédente : mv ~/.local/bin/codebox.previous ~/.local/bin/codebox' "$temp_root/setup-failure.out" >/dev/null || { printf 'setup failure omitted a usable rollback command\n' >&2; exit 1; }
+
+# Post-setup launch failure: if the 6-step wizard completed setup before the
+# agent launch exited non-zero, the installer must NOT claim that setup is
+# unfinished.
+post_setup_home="$temp_root/post setup home"
+mkdir -p "$post_setup_home/.local/bin"
+post_setup_binary="$temp_root/post setup fake codebox"
+cat > "$post_setup_binary" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = version ]; then
+	printf 'codebox (Go)\n  version:  9.8.6\n'
+	exit 0
+fi
+if [ "${1:-}" = setup ] && [ "${2:-}" = --check-complete ]; then
+	[ -f "$FAKE_SETUP_DONE_MARKER" ]
+	exit $?
+fi
+[ "$#" -eq 0 ] || exit 7
+printf done > "$FAKE_SETUP_DONE_MARKER"
+exit 1
+EOF
+chmod +x "$post_setup_binary"
+if command -v sha256sum >/dev/null 2>&1; then
+	post_setup_expected=$(sha256sum "$post_setup_binary" | awk '{print $1}')
+else
+	post_setup_expected=$(shasum -a 256 "$post_setup_binary" | awk '{print $1}')
+fi
+post_setup_sums="$temp_root/post-setup SHA256SUMS"
+printf '%s  codebox-darwin-arm64\n%s  codebox-linux-arm64\n%s  %s\n' \
+	"$post_setup_expected" "$post_setup_expected" "$post_setup_expected" "$asset" > "$post_setup_sums"
+set +e
+python3 - "$post_setup_home" "$installer" "$fake_bin" "$asset" "$post_setup_sums" "$release_url" "$post_setup_binary" "$real_mv" "$temp_root/post-setup.exit" <<'PY' > "$temp_root/post-setup.out" 2>&1
+import os, pty, sys, time, select
+home, installer, fake_bin, asset, sums, relurl, binary, real_mv, exit_file = sys.argv[1:10]
+env = {
+    "HOME": home, "PATH": f"{fake_bin}:{home}/.local/bin:/usr/bin:/bin", "SHELL": "/bin/zsh", "TERM": "xterm",
+    "FAKE_OS": "Linux", "FAKE_ARCH": "x86_64", "FAKE_ASSET": asset, "FAKE_BINARY": binary,
+    "FAKE_SUMS": sums, "FAKE_URL_LOG": os.path.join(home, "urls"),
+    "FAKE_RELEASE_URL": relurl, "FAKE_SETUP_DONE_MARKER": os.path.join(home, "setup-done"),
+    "FAKE_TARGET": os.path.join(home, ".local/bin/codebox"), "REAL_MV": real_mv,
+}
+pid, fd = pty.fork()
+if pid == 0:
+    os.execve("/bin/sh", ["sh", installer], env)
+out = b""
+deadline = time.time() + 10
+while time.time() < deadline:
+    r, _, _ = select.select([fd], [], [], 0.3)
+    if r:
+        try: chunk = os.read(fd, 4096)
+        except OSError: break
+        if not chunk: break
+        out += chunk
+    else:
+        wpid, status = os.waitpid(pid, os.WNOHANG)
+        if wpid == pid:
+            with open(exit_file, "w") as f:
+                f.write(str(os.waitstatus_to_exitcode(status)))
+            break
+if not os.path.exists(exit_file):
+    _, status = os.waitpid(pid, 0)
+    with open(exit_file, "w") as f:
+        f.write(str(os.waitstatus_to_exitcode(status)))
+sys.stdout.write(out.decode("utf-8", "replace"))
+PY
+set -e
+[ "$(cat "$temp_root/post-setup.exit")" -eq 1 ] || { printf 'post-setup launch failure returned unexpected exit code %s\n' "$(cat "$temp_root/post-setup.exit")" >&2; exit 1; }
+grep -F "codebox est installé et configuré, mais le démarrage a échoué." "$temp_root/post-setup.out" >/dev/null || { printf 'post-setup launch failure did not report completed setup\n' >&2; cat "$temp_root/post-setup.out" >&2; exit 1; }
+grep -F 'Relancez-le quand vous voulez : ~/.local/bin/codebox' "$temp_root/post-setup.out" >/dev/null || { printf 'post-setup launch failure omitted relaunch command\n' >&2; cat "$temp_root/post-setup.out" >&2; exit 1; }
+if grep -F "la configuration n'est pas terminée" "$temp_root/post-setup.out" >/dev/null; then
+	printf 'post-setup launch failure falsely claimed setup was unfinished\n' >&2
+	exit 1
+fi
 
 # No interactive terminal: the installer must NOT edit a shell profile file on
 # its own, must say how to get PATH in the current shell, and must NOT launch
@@ -694,8 +810,8 @@ sys.stdout.write(out.decode("utf-8", "replace"))
 PY
 	grep -F 'assistant demarre' "$temp_root/sig.out" >/dev/null || { printf 'the wizard never started\n' >&2; exit 1; }
 	grep -F 'La configuration a été interrompue.' "$temp_root/sig.out" >/dev/null || { printf 'an interrupted setup must reach the recovery block\n' >&2; exit 1; }
-	grep -F 'Reprenez-la quand vous voulez : "$HOME/.local/bin/codebox"' "$temp_root/sig.out" >/dev/null || { printf 'an interrupted setup must print the resume command\n' >&2; exit 1; }
-	if grep -F '"$HOME/.local/bin/codebox" setup' "$temp_root/sig.out" >/dev/null; then
+	grep -F 'Reprenez-la quand vous voulez : ~/.local/bin/codebox' "$temp_root/sig.out" >/dev/null || { printf 'an interrupted setup must print the resume command\n' >&2; exit 1; }
+	if grep -F 'codebox setup' "$temp_root/sig.out" >/dev/null; then
 		printf 'an interrupted setup must not point back to legacy setup\n' >&2
 		exit 1
 	fi
@@ -925,12 +1041,10 @@ PY
 # above), so a bare `codebox setup` would be a command not found.
 # Quoted, so the line survives a HOME containing spaces (this test's $home has
 # one); a bare absolute path would split at the space when pasted.
-# A literal "$HOME/..." is printed instead of the expanded path, so a HOME
-# containing shell metacharacters cannot break the copied command.
-# The command must name the BINARY, not the containing directory: pasting a
-# directory path fails with "Is a directory".
-grep -F 'Reprenez-la quand vous voulez : "$HOME/.local/bin/codebox"' "$temp_root/setup-failure.out" >/dev/null || { printf 'setup failure omitted a resolvable resume command\n' >&2; exit 1; }
-if grep -F '"$HOME/.local/bin/codebox" setup' "$temp_root/setup-failure.out" >/dev/null; then
+# Tilde expansion (~/.local/bin/codebox) is immune to spaces and shell
+# metacharacters in HOME while staying readable when printed for the user.
+grep -F 'Reprenez-la quand vous voulez : ~/.local/bin/codebox' "$temp_root/setup-failure.out" >/dev/null || { printf 'setup failure omitted a resolvable resume command\n' >&2; exit 1; }
+if grep -F 'codebox setup' "$temp_root/setup-failure.out" >/dev/null; then
 	printf 'setup failure must not point back to legacy setup\n' >&2
 	exit 1
 fi

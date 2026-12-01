@@ -66,8 +66,8 @@ if [ -z "${HOME:-}" ]; then
 	die 'la variable HOME n'"'"'est pas définie ; impossible de choisir un répertoire d'"'"'installation.'
 fi
 install_dir="$HOME/.local/bin"
-# The same path relative to $HOME, for the recovery commands that are printed
-# for the user to copy: a literal "$HOME/..." survives a HOME containing shell
+# The same path relative to $HOME, for the recovery commands printed for the
+# user: tilde expansion (~/...) survives a HOME containing spaces or shell
 # metacharacters, which an interpolated absolute path would not.
 install_dir_rel="${install_dir#"$HOME"/}"
 mkdir -p "$install_dir" || die "création impossible de $install_dir ; choisissez un répertoire accessible en écriture."
@@ -334,8 +334,7 @@ if [ -t 1 ]; then
 fi
 if [ "$can_launch_interactive" -ne 1 ]; then
 	printf 'codebox est installé. Ouvrez un terminal dans le dossier d'"'"'un projet puis lancez :\n'
-	# shellcheck disable=SC2016
-	printf '  "$HOME/%s/codebox"\n' "$install_dir_rel"
+	printf '  ~/%s/codebox\n' "$install_dir_rel"
 	exit 0
 fi
 
@@ -343,28 +342,41 @@ printf 'Lancement de la configuration…\n\n'
 setup_status=0
 if [ ! -t 0 ] && ( : < /dev/tty ) 2>/dev/null; then
 	# Lancé depuis un tube (curl | sh) : l'entrée standard est le tube épuisé,
-	# on réattache le terminal de contrôle pour garder le parcours interactif.
-	"$target" < /dev/tty || setup_status=$?
+	# on réattache le périphérique PTY réel porté par stdout plutôt que /dev/tty
+	# (sur macOS, kqueue refuse /dev/tty avec EINVAL / os error 22).
+	tty_input='/dev/tty'
+	tty_dev=''
+	{ tty_dev=$(tty <&3 2>/dev/null || true); } 3>&1
+	if [ -n "$tty_dev" ] && [ "$tty_dev" != '/dev/tty' ] && [ -c "$tty_dev" ] && ( : < "$tty_dev" ) 2>/dev/null; then
+		tty_input="$tty_dev"
+	fi
+	"$target" < "$tty_input" || setup_status=$?
 else
 	"$target" || setup_status=$?
 fi
 if [ "$setup_status" -ne 0 ]; then
-	printf 'codebox est installé, mais la configuration n'"'"'est pas terminée.\n' >&2
-	if [ "$interrupted" -eq 1 ]; then
-		printf 'La configuration a été interrompue.\n' >&2
+	setup_done_after=0
+	if "$target" setup --check-complete; then
+		setup_done_after=1
 	fi
-	# Le terminal courant n'a pas forcément ~/.local/bin dans son PATH (c'est
-	# le cas que le bloc PATH vient de traiter) : donner le chemin absolu, sinon
-	# la commande de reprise ne serait pas trouvée dans cette session.
-	# Le chemin est écrit littéralement en "$HOME/..." plutôt qu'interpolé : un
-	# HOME contenant des caractères de shell ($, guillemet, espace) casserait la
-	# commande collée. "$HOME" entre guillemets est sûr et se développe à
-	# l'exécution.
-	# shellcheck disable=SC2016  # literal "$HOME" is what the user should copy
-	printf 'Reprenez-la quand vous voulez : "$HOME/%s/codebox"\n' "$install_dir_rel" >&2
+	if [ "$setup_done_after" -eq 1 ]; then
+		if [ "$interrupted" -eq 1 ]; then
+			printf 'codebox est installé et configuré ; la session a été interrompue.\n' >&2
+		else
+			printf 'codebox est installé et configuré, mais le démarrage a échoué.\n' >&2
+		fi
+		# L'expansion de ~ dans un shell POSIX ne découpe pas sur les espaces et
+		# ne réévalue pas les métacaractères de $HOME, tout en restant lisible.
+		printf 'Relancez-le quand vous voulez : ~/%s/codebox\n' "$install_dir_rel" >&2
+	else
+		printf 'codebox est installé, mais la configuration n'"'"'est pas terminée.\n' >&2
+		if [ "$interrupted" -eq 1 ]; then
+			printf 'La configuration a été interrompue.\n' >&2
+		fi
+		printf 'Reprenez-la quand vous voulez : ~/%s/codebox\n' "$install_dir_rel" >&2
+	fi
 	if [ -f "$backup" ]; then
-		# shellcheck disable=SC2016
-		printf 'Pour revenir à la version précédente : mv "$HOME/%s/codebox.previous" "$HOME/%s/codebox"\n' "$install_dir_rel" "$install_dir_rel" >&2
+		printf 'Pour revenir à la version précédente : mv ~/%s/codebox.previous ~/%s/codebox\n' "$install_dir_rel" "$install_dir_rel" >&2
 	fi
 	exit "$setup_status"
 fi

@@ -36,7 +36,7 @@ var allHarnesses = []Harness{HarnessOpenCode, HarnessPi}
 const (
 	// PiPackage is the npm package that provides the `pi` CLI.
 	PiPackage = "@earendil-works/pi-coding-agent"
-	// PiVersion is the reviewed 1.5.2 release, published 2026-11-10.
+	// PiVersion is the reviewed Pi CLI release.
 	PiVersion = "1.5.2"
 	// PiVersionEnv carries the pin into the Microsandbox guest, where the prep
 	// script installs it. The guest never invents a version.

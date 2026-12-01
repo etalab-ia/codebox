@@ -250,3 +250,70 @@ func TestCheckBackendLargeProviderPayload(t *testing.T) {
 		t.Fatalf("provider line missing from check output: %q", out)
 	}
 }
+
+func TestCheckBackendWaitsForColdLocationConfigPlugins(t *testing.T) {
+	var pluginPolls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/info":
+			_, _ = w.Write([]byte(`{"version":"2.4.1","pid":1,"urls":[],"paths":{"tmp":"/tmp/opencode"}}`))
+		case "/api/plugin":
+			pluginPolls++
+			if pluginPolls < 3 {
+				_, _ = w.Write([]byte(`{"location":{"directory":"/workspace"},"data":[]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"location":{"directory":"/workspace"},"data":[` +
+				`{"id":"opencode.config.provider","source":{"type":"builtin"},"features":{"server":true},"state":{"status":"active"}},` +
+				`{"id":"opencode.config.policy","source":{"type":"builtin"},"features":{"server":true},"state":{"status":"active"}}` +
+				`]}`))
+		case "/api/provider":
+			if pluginPolls < 3 {
+				_, _ = w.Write([]byte(`{"location":{"directory":"/workspace"},"data":[]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"location":{"directory":"/workspace"},"data":[{"id":"albert","name":"Albert"}]}`))
+		}
+	}))
+	defer srv.Close()
+
+	out := captureStdout(t, func() {
+		if err := CheckBackend(context.Background(), nil, srv.URL, "opencode", "pw"); err != nil {
+			t.Fatalf("CheckBackend: %v", err)
+		}
+	})
+	if !strings.Contains(out, "fournisseur albert : enregistré") {
+		t.Fatalf("expected CheckBackend to wait for config plugin activation, got: %q (pluginPolls=%d)", out, pluginPolls)
+	}
+}
+
+func TestCheckBackendReportsAbsentImmediatelyOnceConfigPluginsSettle(t *testing.T) {
+	var pluginPolls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/info":
+			_, _ = w.Write([]byte(`{"version":"2.4.1","pid":1,"urls":[],"paths":{"tmp":"/tmp/opencode"}}`))
+		case "/api/plugin":
+			pluginPolls++
+			_, _ = w.Write([]byte(`{"location":{"directory":"/workspace"},"data":[` +
+				`{"id":"opencode.config.provider","source":{"type":"builtin"},"features":{"server":true},"state":{"status":"active"}},` +
+				`{"id":"opencode.config.policy","source":{"type":"builtin"},"features":{"server":true},"state":{"status":"active"}}` +
+				`]}`))
+		case "/api/provider":
+			_, _ = w.Write([]byte(`{"location":{"directory":"/workspace"},"data":[{"id":"openai-compatible","name":"Custom"}]}`))
+		}
+	}))
+	defer srv.Close()
+
+	out := captureStdout(t, func() {
+		if err := CheckBackend(context.Background(), nil, srv.URL, "opencode", "pw"); err != nil {
+			t.Fatalf("CheckBackend: %v", err)
+		}
+	})
+	if !strings.Contains(out, "fournisseur albert : ABSENT") {
+		t.Fatalf("expected absent Albert line once config plugins settle, got: %q", out)
+	}
+	if pluginPolls != 1 {
+		t.Fatalf("expected single /api/plugin check once settled, got %d", pluginPolls)
+	}
+}

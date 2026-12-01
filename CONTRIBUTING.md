@@ -59,7 +59,7 @@ For a PR that changes only documentation, comments, or QA notes:
 
 1. Install the repository hooks, review changed links and command references, and run `git diff --check`.
 2. Redact QA evidence and stage explicit paths. Run `git diff --cached --check` and `pre-commit run gitleaks`.
-3. Local Go builds and tests are not required when no executable, test, or workflow configuration changed. The required PR checks still apply: Gitleaks full history, the OSV PR scan, `check`, `integration-host`, and the applicable native-platform checks. The active `main` ruleset is authoritative.
+3. Local Go builds and tests are not required when no executable, test, or workflow configuration changed. On PRs that modify only documentation or auxiliary workflows/scripts, `platform-scope` runs `actionlint` and the `.github/scripts` suites while the required checks (`check`, `integration-host`, `platform-linux`, and `platform-desktop` on `ubuntu-latest`, plus Gitleaks full history and the OSV PR scan) stay visible and fail closed if `platform-scope` fails. The active `main` ruleset remains authoritative.
 4. Report local validation and CI separately. For changes to agent instructions, include the exact prompt diff in the PR body.
 
 Distinguish in the PR between local checks actually run, CI checks still pending, and native or human acceptance evidence. Never claim an unrun, skipped, stale, or environment-blocked check as passed.

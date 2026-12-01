@@ -14,9 +14,11 @@ permissions:
 jobs:
   platform-scope:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
+      run_check: ${{ steps.classify.outputs.run_check }}
       run_platforms: ${{ steps.classify.outputs.run_platforms }}
+      run_artifacts: ${{ steps.classify.outputs.run_artifacts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,12 +36,29 @@ jobs:
           else
             bash .github/scripts/platform-ci-scope.sh "$EVENT_NAME" </dev/null >> "$GITHUB_OUTPUT"
           fi
+      - name: Lint GitHub Actions workflows
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          bin_dir="$RUNNER_TEMP/actionlint-bin"
+          mkdir -p "$bin_dir"
+          curl --fail --show-error --silent --location \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+            -o "$archive"
+          printf '%s  %s\n' "$ACTIONLINT_SHA256" "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$bin_dir" actionlint
+          "$bin_dir/actionlint" -ignore 'SC2129:'
       - name: Test platform CI classifier
         run: bash .github/scripts/test-platform-ci-scope.sh
       - name: Test msb runtime watch issue script
         run: bash .github/scripts/test-msb-runtime-watch-issue.sh
       - name: Test msb runtime update preparer
         run: python3 .github/scripts/test_msb_runtime_update.py
+      - name: Test agent versions watcher and updater
+        run: python3 .github/scripts/test_agent_versions_watch.py
       - name: Test manual msb hardware watchdog
         run: bash .github/scripts/test-msb-hardware-watchdog.sh
       - name: Test artifact visibility guard
@@ -48,25 +67,47 @@ jobs:
         run: python3 .github/scripts/test_release_please_config.py
       - name: Test server release Latest guard
         run: python3 .github/scripts/test_publish_server_release.py
+      - name: Test UI-only codebox-server deployment reconciliation
+        run: python3 .github/scripts/test_deploy_codebox_server.py
 
   check:
+    needs: platform-scope
+    # Keep required checks observable and fail-closed when platform-scope fails.
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate CI scope classification
+        env:
+          SCOPE_RESULT: ${{ needs.platform-scope.result }}
+          RUN_CHECK: ${{ needs.platform-scope.outputs.run_check }}
+          RUN_PLATFORMS: ${{ needs.platform-scope.outputs.run_platforms }}
+        run: |
+          set -euo pipefail
+          [[ "$SCOPE_RESULT" == "success" ]]
+          [[ "$RUN_CHECK" == "true" || "$RUN_CHECK" == "false" ]]
+          [[ "$RUN_PLATFORMS" == "true" || "$RUN_PLATFORMS" == "false" ]]
+      - name: Report scoped check skip
+        if: needs.platform-scope.outputs.run_check == 'false'
+        run: echo 'Skipping Go/Moon check suite for workflow, documentation, or release-metadata-only PR.'
+      - if: needs.platform-scope.outputs.run_check == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - if: needs.platform-scope.outputs.run_check == 'true'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: apps/codebox/go.mod
           cache: true
           cache-dependency-path: apps/codebox/go.sum
-      - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
+      - if: needs.platform-scope.outputs.run_check == 'true'
+        uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
         with:
           proto-version: "0.63.2"
           moon-version: "2.6.5"
           auto-install: false
       - name: Validate Moon workspace and toolchain pins
+        if: needs.platform-scope.outputs.run_check == 'true'
         run: |
           set -eu
           proto_go="$(sed -n 's/^go = "\(.*\)"$/\1/p' .prototools)"
@@ -87,39 +128,62 @@ jobs:
           test "$(moon query projects | jq -r '.projects | map(.id) | sort | join(",")')" = "codebox,codebox-server,codebox-server-e2e,secrets"
           moon query tasks >/dev/null
       - name: Check formatting and vet via Moon
+        if: needs.platform-scope.outputs.run_check == 'true'
         run: |
           set -eu
           moon run :fmt-check :vet
           git diff --exit-code .protolock go.work apps/codebox/go.mod apps/codebox/go.sum apps/codebox-server/go.mod packages/secrets/go.mod
-      - run: GOWORK=off go -C packages/secrets test -race ./...
-      - run: GOWORK=off go -C apps/codebox-server test -race ./...
-      - run: go -C apps/codebox test -race ./...
+      - if: needs.platform-scope.outputs.run_check == 'true'
+        run: GOWORK=off go -C packages/secrets test -race ./...
+      - if: needs.platform-scope.outputs.run_check == 'true'
+        run: GOWORK=off go -C apps/codebox-server test -race ./...
+      - if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
+        run: go -C apps/codebox test -race ./...
       - name: Test POSIX installer
+        if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
         run: sh apps/codebox/tests/installers/test-posix.sh
       - name: Run codebox-server e2e smoke
+        if: needs.platform-scope.outputs.run_check == 'true'
         run: moon run codebox-server-e2e:smoke
-      - name: Test UI-only codebox-server deployment reconciliation
-        run: python3 .github/scripts/test_deploy_codebox_server.py
 
   integration-host:
+    needs: platform-scope
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - name: Validate CI scope classification
+        env:
+          SCOPE_RESULT: ${{ needs.platform-scope.result }}
+          RUN_PLATFORMS: ${{ needs.platform-scope.outputs.run_platforms }}
+        run: |
+          set -euo pipefail
+          [[ "$SCOPE_RESULT" == "success" ]]
+          [[ "$RUN_PLATFORMS" == "true" || "$RUN_PLATFORMS" == "false" ]]
+      - name: Report scoped host integration skip
+        if: needs.platform-scope.outputs.run_platforms == 'false'
+        run: echo 'Skipping CLI host integration for non-CLI PR.'
+      - if: needs.platform-scope.outputs.run_platforms == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.platform-scope.outputs.run_platforms == 'true'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: apps/codebox/go.mod
           cache: true
           cache-dependency-path: apps/codebox/go.sum
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - if: needs.platform-scope.outputs.run_platforms == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - if: needs.platform-scope.outputs.run_platforms == 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.x"
       - name: Test pinned OpenCode host integration
+        if: needs.platform-scope.outputs.run_platforms == 'true'
         run: apps/codebox/tests/integration/opencode/run.sh
       - name: Test credential lab server lifecycle
+        if: needs.platform-scope.outputs.run_platforms == 'true'
         run: python -m unittest discover -s apps/codebox/tests/integration/credentials/lab -p 'test_*.py' -v
 
   # The project-secret loader suites and the fixture Go modules are separate
@@ -128,6 +192,8 @@ jobs:
   # without this job those PRs land green while the recorded pins and loader
   # contracts drift. See https://github.com/etalab-ia/codebox/issues/246.
   fixture-contracts:
+    needs: platform-scope
+    if: needs.platform-scope.outputs.run_platforms == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -217,9 +283,9 @@ jobs:
           set -euo pipefail
           [[ "$SCOPE_RESULT" == "success" ]]
           [[ "$RUN_PLATFORMS" == "true" || "$RUN_PLATFORMS" == "false" ]]
-      - name: Report release-only platform skip
+      - name: Report scoped platform skip
         if: needs.platform-scope.outputs.run_platforms == 'false'
-        run: echo 'Skipping codebox Linux tests and build for codebox-server release metadata only.'
+        run: echo 'Skipping codebox Linux tests and build for non-CLI PR.'
       - name: Install build tools
         if: needs.platform-scope.outputs.run_platforms == 'true'
         run: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates gcc git
@@ -266,7 +332,10 @@ jobs:
           - runner: windows-11-arm
             os: windows
             arch: arm64
-    runs-on: ${{ matrix.runner }}
+    # When CLI platform builds are skipped, run the fail-closed check on
+    # ubuntu-latest so non-CLI PRs never wait in scarce macOS/Windows queues
+    # while still reporting the exact matrix check names required on main.
+    runs-on: ${{ needs.platform-scope.outputs.run_platforms == 'false' && 'ubuntu-latest' || matrix.runner }}
     timeout-minutes: 45
     steps:
       - name: Validate platform CI classification
@@ -278,10 +347,10 @@ jobs:
           set -euo pipefail
           [[ "$SCOPE_RESULT" == "success" ]]
           [[ "$RUN_PLATFORMS" == "true" || "$RUN_PLATFORMS" == "false" ]]
-      - name: Report release-only platform skip
+      - name: Report scoped platform skip
         if: needs.platform-scope.outputs.run_platforms == 'false'
         shell: bash
-        run: echo 'Skipping codebox desktop tests and build for codebox-server release metadata only.'
+        run: echo 'Skipping codebox desktop tests and build for non-CLI PR.'
       - if: needs.platform-scope.outputs.run_platforms == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Test POSIX installer on macOS
@@ -346,6 +415,8 @@ jobs:
   # match the digest the server reported, which v4 only warned about; that
   # enforcement is checked here rather than discovered during a release.
   artifact-handoff:
+    needs: platform-scope
+    if: needs.platform-scope.outputs.run_artifacts == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Upload and download need the Actions artifact API, which the workflow's
