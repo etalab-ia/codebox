@@ -17,6 +17,7 @@ on:
       - 'apps/codebox/internal/codebox/msb_hardware_*'
       - 'apps/codebox/internal/codebox/msb_runtime_*'
       - 'apps/codebox/internal/codebox/microsandbox*'
+      - 'apps/codebox/internal/codebox/transfer.go'
       - 'apps/codebox/internal/codebox/workspace_sealed.go'
       - 'apps/codebox/go.mod'
       - 'apps/codebox/go.sum'

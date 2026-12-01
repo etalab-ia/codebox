@@ -160,7 +160,7 @@ func TestMSBHardwareQualification(t *testing.T) {
 	}
 	stdout, stderr, code, err = client.ExecCapture(ctx, name,
 		"cat /workspace/qualification-marker && cat /workspace/README.md && test ! -e /workspace/.env")
-	if err != nil || code != 0 || !strings.Contains(stdout, marker) {
+	if err != nil || code != 0 || !strings.Contains(stdout, "qualification-"+marker) || strings.Count(stdout, marker) < 2 {
 		t.Fatalf("workspace did not survive restart cleanly: code=%d stdout=%q stderr=%q err=%v", code, stdout, stderr, err)
 	}
 	t.Log("real VM boot, sealed workspace + .env exclusion, PTY attach roundtrip, restart persistence and version checks passed")
