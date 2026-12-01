@@ -476,18 +476,248 @@ class IssueAndUpdateTest(unittest.TestCase):
             self.assertIn("v2.4.3", body_path.read_text())
 
 
+class LifecycleAndSupersedeTest(unittest.TestCase):
+    def make_bot_pr(
+        self,
+        number: int,
+        head: str,
+        *,
+        is_draft: bool = True,
+        pr_author: str = "github-actions",
+        commit_authors: tuple[str, ...] = ("github-actions[bot]",),
+        committer_email: str = WATCH.GITHUB_WEBFLOW_EMAIL,
+        signer_login: str | None = "web-flow",
+        timeline_events: tuple[dict, ...] = (),
+        comments: tuple[str, ...] = (),
+    ) -> dict:
+        commit_nodes = []
+        for login in commit_authors:
+            email = WATCH.GITHUB_ACTIONS_BOT_EMAIL if login == "github-actions[bot]" else f"{login}@example.com"
+            sig = (
+                {"isValid": True, "state": "VALID", "signer": {"login": signer_login}}
+                if signer_login is not None
+                else None
+            )
+            commit_nodes.append(
+                {
+                    "commit": {
+                        "oid": "00" * 20,
+                        "author": {"name": login, "email": email, "user": {"login": login}},
+                        "committer": {"name": "GitHub", "email": committer_email},
+                        "signature": sig,
+                    }
+                }
+            )
+        return {
+            "number": number,
+            "headRefName": head,
+            "isDraft": is_draft,
+            "author": {"login": pr_author},
+            "commits": {"totalCount": len(commit_nodes), "nodes": commit_nodes},
+            "comments": {"nodes": [{"body": body} for body in comments]},
+            "timelineItems": {"nodes": list(timeline_events)},
+        }
+
+    def test_select_github_release_enforces_cooldown_and_skips_draft_prerelease(self):
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+        latest = {"tag_name": "v0.8.4", "draft": False, "prerelease": False, "published_at": "2026-11-30T14:17:52Z"}
+        releases = [
+            latest,
+            {"tag_name": "v0.8.5-rc.1", "draft": False, "prerelease": True, "published_at": "2026-11-01T00:00:00Z"},
+            {"tag_name": "v0.8.9", "draft": True, "prerelease": False, "published_at": "2026-11-01T00:00:00Z"},
+            {"tag_name": "v0.9.0", "draft": False, "prerelease": False, "published_at": "2026-11-01T00:00:00Z"},
+            {"tag_name": "v0.8.3", "draft": False, "prerelease": False, "published_at": "2026-11-26T07:45:42Z"},
+            {"tag_name": "v0.8.2", "draft": False, "prerelease": False, "published_at": "2026-11-24T11:44:54Z"},
+            {"tag_name": "v0.8.1", "draft": False, "prerelease": False, "published_at": "2026-11-23T07:41:41Z"},
+        ]
+        cooled = WATCH.select_github_release(releases, latest, pinned_version="0.8.1", min_age_days=7, now=now)
+        self.assertTrue(cooled["update_available"])
+        self.assertEqual(cooled["candidate_version"], "0.8.2")
+        self.assertEqual(cooled["latest_version"], "0.8.4")
+
+        none_ready = WATCH.select_github_release(releases, latest, pinned_version="0.8.2", min_age_days=7, now=now)
+        self.assertFalse(none_ready["update_available"])
+        self.assertEqual(none_ready["candidate_version"], "")
+
+        urgent = WATCH.select_github_release(releases, latest, pinned_version="0.8.1", min_age_days=0, now=now)
+        self.assertTrue(urgent["update_available"])
+        self.assertEqual(urgent["candidate_version"], "0.8.4")
+
+    def test_classify_open_prs_skips_when_newer_pr_already_open(self):
+        spec = WATCH.TARGET_LIFECYCLE_SPECS["microsandbox"]
+        prs = [
+            {"number": 582, "headRefName": "automation/msb-runtime-v0.8.4"},
+            {"number": 550, "headRefName": "ci/550-pin-actions-and-images"},
+        ]
+        classified = WATCH.classify_open_prs(spec, "0.8.2", prs)
+        self.assertEqual(
+            classified,
+            {"newer_pr_open": "true", "newer_pr_number": "582", "newer_pr_version": "0.8.4", "pr_number": ""},
+        )
+
+        exact = WATCH.classify_open_prs(spec, "0.8.4", prs)
+        self.assertEqual(
+            exact,
+            {"newer_pr_open": "false", "newer_pr_number": "", "newer_pr_version": "", "pr_number": "582"},
+        )
+
+        with self.assertRaisesRegex(WATCH.WatchError, "duplicate open"):
+            WATCH.classify_open_prs(spec, "0.8.4", prs + [{"number": 589, "headRefName": "automation/msb-runtime-v0.8.4"}])
+
+    def test_is_untouched_bot_draft_rejects_human_amend_force_push_and_review_toggle(self):
+        # Genuine web-flow signed bot draft -> True.
+        self.assertTrue(self.make_bot_pr(582, "automation/pi-v1.6.0") and WATCH.is_untouched_bot_draft(self.make_bot_pr(582, "automation/pi-v1.6.0")))
+        # `git commit --amend` without `--reset-author` keeps bot author, but replaces committer & signer -> False!
+        amended_ssh = self.make_bot_pr(
+            582,
+            "automation/pi-v1.6.0",
+            commit_authors=("github-actions[bot]",),
+            committer_email="maintainer@example.com",
+            signer_login="kaaloo",
+        )
+        self.assertFalse(WATCH.is_untouched_bot_draft(amended_ssh))
+        # Unsigned amended commit keeping bot author -> False!
+        amended_unsigned = self.make_bot_pr(
+            582,
+            "automation/pi-v1.6.0",
+            commit_authors=("github-actions[bot]",),
+            signer_login=None,
+        )
+        self.assertFalse(WATCH.is_untouched_bot_draft(amended_unsigned))
+        # Human force-push event on timeline -> False!
+        force_pushed = self.make_bot_pr(
+            582,
+            "automation/pi-v1.6.0",
+            timeline_events=({"__typename": "HeadRefForcePushedEvent", "actor": {"login": "kaaloo"}},),
+        )
+        self.assertFalse(WATCH.is_untouched_bot_draft(force_pushed))
+        # Marked ready for review and converted back to draft -> False!
+        toggled_ready = self.make_bot_pr(
+            582,
+            "automation/pi-v1.6.0",
+            timeline_events=({"__typename": "ReadyForReviewEvent", "actor": {"login": "kaaloo"}},),
+        )
+        self.assertFalse(WATCH.is_untouched_bot_draft(toggled_ready))
+
+    def test_supersede_closes_bot_drafts_and_legacy_issues_while_preserving_active_prs(self):
+        msb = WATCH.TARGET_LIFECYCLE_SPECS["microsandbox"]
+        open_prs = [
+            # New candidate PR that must exist before anything is superseded.
+            self.make_bot_pr(610, "automation/msb-runtime-v0.8.5"),
+            # Untouched older bot draft -> close + delete branch + close issue.
+            self.make_bot_pr(582, "automation/msb-runtime-v0.8.2", is_draft=True),
+            # Ready-for-review older PR -> leave open, post note once, preserve its issue.
+            self.make_bot_pr(595, "automation/msb-runtime-v0.8.3", is_draft=False),
+            # Draft PR amended by a human (`git commit --amend` keeping bot author) -> leave open, preserve its issue!
+            self.make_bot_pr(
+                601,
+                "automation/msb-runtime-v0.8.4",
+                is_draft=True,
+                commit_authors=("github-actions[bot]",),
+                committer_email="maintainer@example.com",
+                signer_login="kaaloo",
+                comments=("Note: a newer cooled Microsandbox release (`v0.8.5`) is available in #610.",),
+            ),
+        ]
+        open_issues = [
+            # Legacy French Microsandbox issue for 0.8.1 (orphan) -> close.
+            {"number": 570, "title": "Mise à jour du runtime Microsandbox : v0.8.1 disponible", "author": {"login": "app/github-actions"}},
+            # English Microsandbox issue for 0.8.2 (superseded draft #582) -> close.
+            {"number": 581, "title": "Microsandbox runtime update: v0.8.2 available", "author": {"login": "app/github-actions"}},
+            # Issue for 0.8.3 (active ready PR #595) -> preserve!
+            {"number": 594, "title": "Microsandbox runtime update: v0.8.3 available", "author": {"login": "app/github-actions"}},
+            # Issue for 0.8.4 (human-amended PR #601) -> preserve!
+            {"number": 600, "title": "Microsandbox runtime update: v0.8.4 available", "author": {"login": "app/github-actions"}},
+            # Human-authored issue with matching title -> never auto-close!
+            {"number": 569, "title": "Microsandbox runtime update: v0.8.0 available", "author": {"login": "kaaloo"}},
+            # New candidate issue -> never close!
+            {"number": 609, "title": "Microsandbox runtime update: v0.8.5 available", "author": {"login": "app/github-actions"}},
+        ]
+
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, check, capture_output, text):
+            calls.append(cmd)
+            if cmd[:3] == ["gh", "api", "graphql"]:
+                payload = {"data": {"repository": {"pullRequests": {"nodes": open_prs}}}}
+                return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
+            if cmd[:3] == ["gh", "issue", "list"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(open_issues), stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        with mock.patch.object(WATCH.subprocess, "run", side_effect=fake_run):
+            WATCH.supersede_older_updates(
+                msb,
+                "0.8.5",
+                new_pr_number=610,
+                new_issue_number=609,
+                repository="etalab-ia/codebox",
+            )
+
+        mutation_calls = calls[2:]
+        self.assertEqual(
+            mutation_calls,
+            [
+                ["gh", "pr", "close", "582", "--delete-branch", "--comment", "Superseded by #610 (`v0.8.5`)."],
+                [
+                    "gh",
+                    "pr",
+                    "comment",
+                    "595",
+                    "--body",
+                    "Note: a newer cooled Microsandbox release (`v0.8.5`) is available in #610.",
+                ],
+                [
+                    "gh",
+                    "issue",
+                    "close",
+                    "570",
+                    "--reason",
+                    "not planned",
+                    "--comment",
+                    "Superseded by #609 (#610, `v0.8.5`).",
+                ],
+                [
+                    "gh",
+                    "issue",
+                    "close",
+                    "581",
+                    "--reason",
+                    "not planned",
+                    "--comment",
+                    "Superseded by #609 (#610, `v0.8.5`).",
+                ],
+            ],
+        )
+
+        # Fail closed without closing anything if the new candidate PR is not actually open.
+        with self.assertRaisesRegex(WATCH.WatchError, "cannot supersede"):
+            WATCH.plan_supersede_actions(
+                msb,
+                "0.8.6",
+                new_pr_number=999,
+                new_issue_number=620,
+                open_prs=open_prs,
+                open_issues=open_issues,
+            )
+
+
 class WorkflowGuardrailsTest(unittest.TestCase):
-    def test_agent_versions_watch_workflow_preserves_security_and_draft_boundaries(self):
-        workflow = (REPO_ROOT / ".github/workflows/agent-versions-watch.yml").read_text()
+    def test_upstream_versions_watch_workflow_preserves_security_and_draft_boundaries(self):
+        self.assertFalse((REPO_ROOT / ".github/workflows/msb-runtime-watch.yml").exists())
+        self.assertFalse((REPO_ROOT / ".github/workflows/agent-versions-watch.yml").exists())
+        workflow = (REPO_ROOT / ".github/workflows/upstream-versions-watch.yml").read_text()
         for required in (
-            "name: Watch OpenCode and Pi versions",
+            "name: Watch upstream versions",
             "sign-commits: true",
             "draft: always-true",
             "steps.versions.outputs.update_available == 'true'",
+            "steps.existing-pr.outputs.newer_pr_open != 'true'",
             "steps.existing-pr.outputs.pr_number == ''",
-            '["opencode", "pi"]',
+            '["microsandbox", "opencode", "pi"]',
             'cron: "0 9 * * 1"',
             "apps/codebox/tests/integration/opencode/run.sh",
+            "python3 .github/scripts/agent_versions_watch.py supersede",
         ):
             self.assertIn(required, workflow)
         # Job-level `if:` (4-space indent, evaluated before strategy.matrix)
