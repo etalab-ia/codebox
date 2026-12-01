@@ -483,17 +483,39 @@ class LifecycleAndSupersedeTest(unittest.TestCase):
         head: str,
         *,
         is_draft: bool = True,
-        pr_author: str = "app/github-actions",
+        pr_author: str = "github-actions",
         commit_authors: tuple[str, ...] = ("github-actions[bot]",),
+        committer_email: str = WATCH.GITHUB_WEBFLOW_EMAIL,
+        signer_login: str | None = "web-flow",
+        timeline_events: tuple[dict, ...] = (),
         comments: tuple[str, ...] = (),
     ) -> dict:
+        commit_nodes = []
+        for login in commit_authors:
+            email = WATCH.GITHUB_ACTIONS_BOT_EMAIL if login == "github-actions[bot]" else f"{login}@example.com"
+            sig = (
+                {"isValid": True, "state": "VALID", "signer": {"login": signer_login}}
+                if signer_login is not None
+                else None
+            )
+            commit_nodes.append(
+                {
+                    "commit": {
+                        "oid": "00" * 20,
+                        "author": {"name": login, "email": email, "user": {"login": login}},
+                        "committer": {"name": "GitHub", "email": committer_email},
+                        "signature": sig,
+                    }
+                }
+            )
         return {
             "number": number,
             "headRefName": head,
             "isDraft": is_draft,
-            "author": {"login": pr_author, "is_bot": True},
-            "commits": [{"authors": [{"login": login, "name": login} for login in commit_authors]}],
-            "comments": [{"body": body} for body in comments],
+            "author": {"login": pr_author},
+            "commits": {"totalCount": len(commit_nodes), "nodes": commit_nodes},
+            "comments": {"nodes": [{"body": body} for body in comments]},
+            "timelineItems": {"nodes": list(timeline_events)},
         }
 
     def test_select_github_release_enforces_cooldown_and_skips_draft_prerelease(self):
@@ -542,6 +564,41 @@ class LifecycleAndSupersedeTest(unittest.TestCase):
         with self.assertRaisesRegex(WATCH.WatchError, "duplicate open"):
             WATCH.classify_open_prs(spec, "0.8.4", prs + [{"number": 589, "headRefName": "automation/msb-runtime-v0.8.4"}])
 
+    def test_is_untouched_bot_draft_rejects_human_amend_force_push_and_review_toggle(self):
+        # Genuine web-flow signed bot draft -> True.
+        self.assertTrue(self.make_bot_pr(582, "automation/pi-v1.6.0") and WATCH.is_untouched_bot_draft(self.make_bot_pr(582, "automation/pi-v1.6.0")))
+        # `git commit --amend` without `--reset-author` keeps bot author, but replaces committer & signer -> False!
+        amended_ssh = self.make_bot_pr(
+            582,
+            "automation/pi-v1.6.0",
+            commit_authors=("github-actions[bot]",),
+            committer_email="maintainer@example.com",
+            signer_login="kaaloo",
+        )
+        self.assertFalse(WATCH.is_untouched_bot_draft(amended_ssh))
+        # Unsigned amended commit keeping bot author -> False!
+        amended_unsigned = self.make_bot_pr(
+            582,
+            "automation/pi-v1.6.0",
+            commit_authors=("github-actions[bot]",),
+            signer_login=None,
+        )
+        self.assertFalse(WATCH.is_untouched_bot_draft(amended_unsigned))
+        # Human force-push event on timeline -> False!
+        force_pushed = self.make_bot_pr(
+            582,
+            "automation/pi-v1.6.0",
+            timeline_events=({"__typename": "HeadRefForcePushedEvent", "actor": {"login": "kaaloo"}},),
+        )
+        self.assertFalse(WATCH.is_untouched_bot_draft(force_pushed))
+        # Marked ready for review and converted back to draft -> False!
+        toggled_ready = self.make_bot_pr(
+            582,
+            "automation/pi-v1.6.0",
+            timeline_events=({"__typename": "ReadyForReviewEvent", "actor": {"login": "kaaloo"}},),
+        )
+        self.assertFalse(WATCH.is_untouched_bot_draft(toggled_ready))
+
     def test_supersede_closes_bot_drafts_and_legacy_issues_while_preserving_active_prs(self):
         msb = WATCH.TARGET_LIFECYCLE_SPECS["microsandbox"]
         open_prs = [
@@ -551,12 +608,14 @@ class LifecycleAndSupersedeTest(unittest.TestCase):
             self.make_bot_pr(582, "automation/msb-runtime-v0.8.2", is_draft=True),
             # Ready-for-review older PR -> leave open, post note once, preserve its issue.
             self.make_bot_pr(595, "automation/msb-runtime-v0.8.3", is_draft=False),
-            # Draft PR carrying a human commit -> leave open, skip duplicate note when already noted, preserve its issue.
+            # Draft PR amended by a human (`git commit --amend` keeping bot author) -> leave open, preserve its issue!
             self.make_bot_pr(
                 601,
                 "automation/msb-runtime-v0.8.4",
                 is_draft=True,
-                commit_authors=("github-actions[bot]", "kaaloo"),
+                commit_authors=("github-actions[bot]",),
+                committer_email="maintainer@example.com",
+                signer_login="kaaloo",
                 comments=("Note: a newer cooled Microsandbox release (`v0.8.5`) is available in #610.",),
             ),
         ]
@@ -567,7 +626,7 @@ class LifecycleAndSupersedeTest(unittest.TestCase):
             {"number": 581, "title": "Microsandbox runtime update: v0.8.2 available", "author": {"login": "app/github-actions"}},
             # Issue for 0.8.3 (active ready PR #595) -> preserve!
             {"number": 594, "title": "Microsandbox runtime update: v0.8.3 available", "author": {"login": "app/github-actions"}},
-            # Issue for 0.8.4 (human-modified PR #601) -> preserve!
+            # Issue for 0.8.4 (human-amended PR #601) -> preserve!
             {"number": 600, "title": "Microsandbox runtime update: v0.8.4 available", "author": {"login": "app/github-actions"}},
             # Human-authored issue with matching title -> never auto-close!
             {"number": 569, "title": "Microsandbox runtime update: v0.8.0 available", "author": {"login": "kaaloo"}},
@@ -579,14 +638,21 @@ class LifecycleAndSupersedeTest(unittest.TestCase):
 
         def fake_run(cmd, check, capture_output, text):
             calls.append(cmd)
-            if cmd[:3] == ["gh", "pr", "list"]:
-                return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(open_prs), stderr="")
+            if cmd[:3] == ["gh", "api", "graphql"]:
+                payload = {"data": {"repository": {"pullRequests": {"nodes": open_prs}}}}
+                return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
             if cmd[:3] == ["gh", "issue", "list"]:
                 return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(open_issues), stderr="")
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
         with mock.patch.object(WATCH.subprocess, "run", side_effect=fake_run):
-            WATCH.supersede_older_updates(msb, "0.8.5", new_pr_number=610, new_issue_number=609)
+            WATCH.supersede_older_updates(
+                msb,
+                "0.8.5",
+                new_pr_number=610,
+                new_issue_number=609,
+                repository="etalab-ia/codebox",
+            )
 
         mutation_calls = calls[2:]
         self.assertEqual(

@@ -981,25 +981,110 @@ def parse_issue_version(spec: TargetLifecycleSpec, title: object) -> str | None:
     return None
 
 
+GITHUB_ACTIONS_BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
+GITHUB_WEBFLOW_EMAIL = "noreply@github.com"
+SUPERSEDE_PRS_QUERY = """
+query($owner: String!, $repo: String!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequests(states: OPEN, first: 100) {
+      nodes {
+        number
+        headRefName
+        isDraft
+        author { login }
+        commits(first: 20) {
+          totalCount
+          nodes {
+            commit {
+              oid
+              author { name email user { login } }
+              committer { name email }
+              signature { isValid state signer { login } }
+            }
+          }
+        }
+        comments(last: 50) {
+          nodes { body }
+        }
+        timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT, READY_FOR_REVIEW_EVENT], first: 20) {
+          nodes {
+            __typename
+            ... on HeadRefForcePushedEvent { actor { login } }
+            ... on ReadyForReviewEvent { actor { login } }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+
 def is_bot_actor(actor: object) -> bool:
     if not isinstance(actor, dict):
         return False
     return actor.get("login") in GITHUB_ACTIONS_LOGINS or actor.get("name") in GITHUB_ACTIONS_LOGINS
 
 
+def is_unamended_bot_commit(commit: object) -> bool:
+    """Return True only for commits created on GitHub by github-actions[bot] and signed by web-flow.
+
+    A local `git commit --amend` without `--reset-author` keeps `author` as github-actions[bot]
+    but replaces `committer` and cannot produce a valid `web-flow` signature; a human edit via
+    GitHub's web UI or GraphQL API is signed by `web-flow` but stamps the human as `author`.
+    """
+    if not isinstance(commit, dict):
+        return False
+    author = commit.get("author")
+    if not isinstance(author, dict):
+        return False
+    bot_authored = is_bot_actor(author.get("user")) or (
+        author.get("name") == "github-actions[bot]" and author.get("email") == GITHUB_ACTIONS_BOT_EMAIL
+    )
+    if not bot_authored:
+        return False
+    committer = commit.get("committer")
+    if not isinstance(committer, dict) or committer.get("email") != GITHUB_WEBFLOW_EMAIL:
+        return False
+    signature = commit.get("signature")
+    if not isinstance(signature, dict) or signature.get("isValid") is not True or signature.get("state") != "VALID":
+        return False
+    signer = signature.get("signer")
+    return isinstance(signer, dict) and signer.get("login") == "web-flow"
+
+
 def is_untouched_bot_draft(pr: dict) -> bool:
     if pr.get("isDraft") is not True or not is_bot_actor(pr.get("author")):
         return False
-    commits = pr.get("commits")
-    if not isinstance(commits, list) or not commits:
+    timeline = pr.get("timelineItems")
+    timeline_nodes = timeline.get("nodes") if isinstance(timeline, dict) else None
+    if not isinstance(timeline_nodes, list):
         return False
-    for commit in commits:
-        if not isinstance(commit, dict):
+    for event in timeline_nodes:
+        if not isinstance(event, dict):
             return False
-        authors = commit.get("authors")
-        if not isinstance(authors, list) or not authors or not all(is_bot_actor(a) for a in authors):
+        kind = event.get("__typename")
+        if kind == "ReadyForReviewEvent":
             return False
-    return True
+        if kind == "HeadRefForcePushedEvent" and not is_bot_actor(event.get("actor")):
+            return False
+    commits_conn = pr.get("commits")
+    if not isinstance(commits_conn, dict):
+        return False
+    nodes = commits_conn.get("nodes")
+    total = commits_conn.get("totalCount")
+    if not isinstance(nodes, list) or not isinstance(total, int) or total < 1 or total != len(nodes):
+        return False
+    return all(isinstance(node, dict) and is_unamended_bot_commit(node.get("commit")) for node in nodes)
+
+
+def pr_comment_bodies(pr: dict) -> list[str]:
+    raw_comments = pr.get("comments")
+    if isinstance(raw_comments, dict):
+        raw_comments = raw_comments.get("nodes")
+    if not isinstance(raw_comments, list):
+        return []
+    return [str(item.get("body") or "") for item in raw_comments if isinstance(item, dict)]
 
 
 def classify_open_prs(spec: TargetLifecycleSpec, candidate_version: str, open_prs: list[dict]) -> dict[str, str]:
@@ -1088,10 +1173,7 @@ def plan_supersede_actions(
             pr_closures.append((pr_num, version))
         else:
             preserved_versions.add(version)
-            comments = pr.get("comments") if isinstance(pr.get("comments"), list) else []
-            already_noted = any(
-                isinstance(comment, dict) and ref_marker in str(comment.get("body") or "") for comment in comments
-            )
+            already_noted = any(ref_marker in body for body in pr_comment_bodies(pr))
             if not already_noted:
                 pr_notes.append((pr_num, version))
 
@@ -1114,24 +1196,46 @@ def plan_supersede_actions(
     return resolved_pr, pr_closures, pr_notes, issue_closures
 
 
+def resolve_owner_repo(explicit_repo: str = "") -> tuple[str, str]:
+    repo = explicit_repo or os.environ.get("GH_REPO", "") or os.environ.get("GITHUB_REPOSITORY", "")
+    if not repo:
+        try:
+            res = subprocess.run(
+                ["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            repo = res.stdout.strip()
+        except (OSError, subprocess.CalledProcessError) as error:
+            stderr = getattr(error, "stderr", "")
+            raise WatchError(f"resolve GitHub repository: {error} {stderr}".strip()) from error
+    parts = repo.split("/")
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        raise WatchError(f"expected OWNER/REPO repository name, got {repo!r}")
+    return parts[0], parts[1]
+
+
 def supersede_older_updates(
     spec: TargetLifecycleSpec,
     candidate_version: str,
     new_pr_number: int,
     new_issue_number: int,
+    repository: str = "",
 ) -> None:
+    owner, repo = resolve_owner_repo(repository)
     try:
         pr_res = subprocess.run(
             [
                 "gh",
-                "pr",
-                "list",
-                "--state",
-                "open",
-                "--limit",
-                "100",
-                "--json",
-                "number,headRefName,isDraft,author,commits,comments",
+                "api",
+                "graphql",
+                "-f",
+                f"query={SUPERSEDE_PRS_QUERY}",
+                "-f",
+                f"owner={owner}",
+                "-f",
+                f"repo={repo}",
             ],
             check=True,
             capture_output=True,
@@ -1155,11 +1259,14 @@ def supersede_older_updates(
             capture_output=True,
             text=True,
         )
-        open_prs = json.loads(pr_res.stdout)
+        pr_doc = json.loads(pr_res.stdout)
+        open_prs = pr_doc["data"]["repository"]["pullRequests"]["nodes"]
         open_issues = json.loads(issue_res.stdout)
-    except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
+    except (OSError, subprocess.CalledProcessError, KeyError, TypeError, json.JSONDecodeError) as error:
         stderr = getattr(error, "stderr", "")
         raise WatchError(f"list open PRs/issues for superseding: {error} {stderr}".strip()) from error
+    if not isinstance(open_prs, list) or not isinstance(open_issues, list):
+        raise WatchError("unexpected open PRs/issues payload shape")
 
     resolved_pr, pr_closures, pr_notes, issue_closures = plan_supersede_actions(
         spec,
