@@ -80,7 +80,7 @@ Huit workflows GitHub Actions accompagnent le CLI :
 
 Le tag de release est la source de vérité de la version : il est injecté dans le binaire via `-ldflags "-X main.version=<tag>"` (sans le préfixe `codebox-`), donc `codebox version` affiche exactement la version publiée.
 
-Pour publier : fusionner la PR de release-please. C'est tout. Le pipeline d'artefacts peut aussi être exercé sans couper une release : `workflow_dispatch` avec un tag existant reconstruit et réattache les assets.
+Pour publier : fusionner la PR de release-please. C'est tout. Avant de fusionner une PR de release CLI (`codebox`), exécuter la fumée pré-release isolée sur un Mac Apple Silicon (`bash apps/codebox/tests/integration/qualification/macos-prerelease-smoke.sh --report /tmp/macos-smoke.md`, voir [qualification-beta.md](qualification-beta.md#fumée-pré-release-macos-apple-silicon)) puisque les runners hébergés `macos-15` n'exposent pas `Hypervisor.framework`. Le pipeline d'artefacts peut aussi être exercé sans couper une release : `workflow_dispatch` avec un tag existant reconstruit et réattache les assets.
 
 ### Mise à jour du runtime Microsandbox
 

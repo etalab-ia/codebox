@@ -142,6 +142,9 @@ jobs:
       - name: Test POSIX installer
         if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
         run: sh apps/codebox/tests/installers/test-posix.sh
+      - name: Test macOS pre-release smoke runner
+        if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
+        run: bash apps/codebox/tests/integration/qualification/test-macos-prerelease-smoke.sh
       - name: Run codebox-server e2e smoke
         if: needs.platform-scope.outputs.run_check == 'true'
         run: moon run codebox-server-e2e:smoke
@@ -425,6 +428,9 @@ jobs:
           if [ "${{ matrix.os }}" = "windows" ] && [ "${{ matrix.arch }}" = "arm64" ]; then
             go env CC | grep -q aarch64-w64-mingw32-clang
           fi
+      - name: Test macOS pre-release smoke runner (macOS)
+        if: needs.platform-scope.outputs.run_platforms == 'true' && matrix.os == 'darwin'
+        run: bash apps/codebox/tests/integration/qualification/test-macos-prerelease-smoke.sh
       - if: needs.platform-scope.outputs.run_platforms == 'true'
         run: go -C apps/codebox test ./...
       - name: Test real-binary PTY user journeys (macOS)
