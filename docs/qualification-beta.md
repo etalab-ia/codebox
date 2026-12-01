@@ -74,10 +74,9 @@ ou Windows WHP.
     d'un échec d'assertion. Le laboratoire documenté dépend des interfaces et
     commandes macOS : ne pas présenter ce résultat comme preuve de transport
     sur Linux ou Windows.
-11. Pour les runtimes explicitement revendiqués, exécuter leurs diagnostics et
-    un cycle start/stop/reprise séparément : Tart sur macOS arm64 ; agent-vm sur
-    macOS/Linux avec Lima. Aucun résultat de ces runtimes ne qualifie
-    Microsandbox.
+11. Pour le runtime optionnel explicitement revendiqué, exécuter ses diagnostics
+    et un cycle start/stop/reprise séparément : agent-vm sur macOS/Linux avec
+    Lima. Aucun résultat de ce runtime ne qualifie Microsandbox.
 
 ## Parcours combiné du premier lancement (#461)
 
@@ -122,14 +121,11 @@ Prérequis : Apple Silicon, Hypervisor.framework, OpenCode, codebox.
 1. Microsandbox : installer par `codebox start --microsandbox`, vérifier
    `codebox doctor --microsandbox`, lancer le parcours en isolation `full`,
    puis `codebox stop`.
-2. Tart : installer Tart explicitement, vérifier `codebox doctor --tart`,
-   lancer `codebox start --tart --isolation backend`, vérifier la connexion
-   du TUI hôte et l'accès au endpoint local, puis `codebox stop --tart`.
-3. agent-vm : installer Lima, vérifier `codebox doctor --agent-vm`, lancer
+2. agent-vm : installer Lima, vérifier `codebox doctor --agent-vm`, lancer
    `codebox start --agent-vm --isolation backend`, vérifier que le template
    est construit une seule fois et que le redémarrage conserve l'état, puis
    `codebox stop --agent-vm`.
-4. Noter si l'hôte est une machine de l'utilisateur, une machine CI dédiée,
+3. Noter si l'hôte est une machine de l'utilisateur, une machine CI dédiée,
    ou un Mac distant géré, car la confiance n'est pas équivalente.
 
 ### Linux amd64
@@ -178,7 +174,7 @@ Prérequis : Windows 10 ou 11 arm64, WHP, OpenCode, codebox.
 3. Microsandbox : installer par `codebox start --microsandbox`, vérifier
    `codebox doctor --microsandbox`, lancer le parcours en isolation `full`,
    puis `codebox stop`.
-4. Les runtimes Tart et agent-vm ne sont pas qualifiés sur Windows arm64 ;
+4. Le runtime agent-vm n'est pas qualifié sur Windows arm64 ;
    ne pas marquer cette combinaison comme supportée.
 
 ## Matrice de preuve
@@ -189,7 +185,6 @@ Compléter une ligne par combinaison réellement testée. « Non testé » et
 | OS / architecture | Hôte / contexte | Runtime / backend natif | Version CLI / runtime | `setup doctor` | Doctor runtime | Parcours | Résultat / lien vers preuve |
 |---|---|---|---|---|---|---|---|
 | macOS arm64 | | Microsandbox / Apple Virtualization | | | | | |
-| macOS arm64 | | Tart / Apple Virtualization | | | | | |
 | macOS arm64 | | agent-vm / Lima | | | | | |
 | Linux amd64 | | Microsandbox / KVM | | | | | |
 | Linux arm64 | | Microsandbox / KVM | | | | | |

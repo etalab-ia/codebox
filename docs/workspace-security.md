@@ -41,9 +41,9 @@ Une instance créée avant ce modèle porte un **montage lié** du poste : sa sa
 
 Le scan de démarrage n'est plus une frontière de sécurité : il reste un **conseil d'hygiène** qui signale les fichiers ressemblant à des secrets dans le checkout. Sa détection est réutilisée à la frontière de transfert, où le refus est effectif.
 
-**Tart et agent-vm montent toujours le workspace** : l'isolation par transfert filtré ne s'y applique pas, et le scan y garde son rôle bloquant. Pour un projet qui doit exposer le checkout à la sandbox, l'un de ces runtimes reste le choix explicite.
+**agent-vm monte toujours le workspace** : l'isolation par transfert filtré ne s'y applique pas, et le scan y garde son rôle bloquant. Pour un projet qui doit exposer le checkout à la sandbox, ce runtime reste le choix explicite.
 
-Sur Microsandbox, aucun port de preview n'est publié par défaut : ajoutez les ports voulus à la demande avec `codebox ports add <port>` pour joindre les serveurs de dev depuis le navigateur du poste (`http://localhost:3000`, etc.). Avec Tart, la VM macOS est une machine à part entière sur le réseau NAT : les previews et le TUI OpenCode utilisent l'adresse de la VM, par exemple `open "http://$(tart ip opencode-tahoe-base-latest):3000"`.
+Sur Microsandbox, aucun port de preview n'est publié par défaut : ajoutez les ports voulus à la demande avec `codebox ports add <port>` pour joindre les serveurs de dev depuis le navigateur du poste (`http://localhost:3000`, etc.).
 
 ## Filtrage réseau sortant (Microsandbox)
 

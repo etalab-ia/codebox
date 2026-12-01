@@ -205,9 +205,9 @@ Un `.env.example` reste dans le repo comme **gabarit documentaire** : il liste l
 | Variable | Requise | Valeur par défaut | Rôle |
 | --- | --- | --- | --- |
 | `ALBERT_API_KEY` | oui | aucune | Clé utilisée par le provider Albert API. Ne la commite jamais. |
-| `RUNTIME` | non | `microsandbox` | Runtime préféré : `microsandbox`, `tart` ou `agent-vm`. Un flag explicite reste prioritaire. Microsandbox est le défaut sur toutes les plateformes, parce que c'est le runtime à workspace isolé. |
+| `RUNTIME` | non | `microsandbox` | Runtime préféré : `microsandbox` ou `agent-vm`. Un flag explicite reste prioritaire. Microsandbox est le défaut sur toutes les plateformes, parce que c'est le runtime à workspace isolé. |
 | `ISOLATION` | non | `full` | Frontière d'exécution de l'agent : `full` (tout l'agent, TUI et identifiants compris, tourne dans la sandbox) ou `backend` (le serveur tourne dans la sandbox et le TUI s'y attache depuis le poste). Le défaut est `full` : le parcours à zéro option est celui où l'agent reste dans la sandbox. Un flag explicite reste prioritaire. |
-| `WORKSPACE_DIR` | non | racine du projet | Répertoire de travail du projet. En Microsandbox c'est la **source** du contenu transféré, filtré, vers la sandbox (voir [Sécurité du workspace](workspace-security.md)) ; pour Tart et agent-vm c'est le répertoire **monté** sur `/workspace`. Un chemin relatif est résolu depuis le répertoire de lancement. Un `WORKSPACE_DIR` explicite est toujours honoré tel quel. |
+| `WORKSPACE_DIR` | non | racine du projet | Répertoire de travail du projet. En Microsandbox c'est la **source** du contenu transféré, filtré, vers la sandbox (voir [Sécurité du workspace](workspace-security.md)) ; pour agent-vm c'est le répertoire **monté** sur `/workspace`. Un chemin relatif est résolu depuis le répertoire de lancement. Un `WORKSPACE_DIR` explicite est toujours honoré tel quel. |
 | `PROJECT_DIR` | non | — | Ancien nom de `WORKSPACE_DIR`, encore accepté avec un avertissement. Ne pas utiliser dans une nouvelle configuration. |
 | `OPENCODE_SERVER_USERNAME` | non | `opencode` | Identité fixe d'OpenCode v2 : seule la valeur `opencode` est acceptée au démarrage en mode backend. |
 | `OPENCODE_SERVER_PASSWORD` | non | `albert-dev-pass` | Mot de passe HTTP du backend. OpenCode v2 exige une valeur non vide en mode backend ; la valeur est transmise aux processus par `OPENCODE_PASSWORD`, jamais par les arguments. Une variable `OPENCODE_PASSWORD` héritée ne remplace pas ce réglage codebox. |
@@ -218,8 +218,6 @@ Un `.env.example` reste dans le repo comme **gabarit documentaire** : il liste l
 | `MSB_HOME` | non | `~/.microsandbox` | Racine du runtime et de l'état Microsandbox gérés. |
 | `MSB_PATH` | non | runtime géré | Chemin direct vers un binaire `msb` fourni manuellement. À définir avec `MSB_LIBKRUNFW_PATH`. |
 | `MSB_LIBKRUNFW_PATH` | non | runtime géré | Chemin direct vers la bibliothèque `libkrunfw` fournie manuellement. À définir avec `MSB_PATH`. |
-| `TART_IMAGE` | non | `ghcr.io/cirruslabs/macos-tahoe-base:latest` | Image utilisée pour créer la VM Tart. Sans effet sur Microsandbox. |
-| `TART_MTU` | non | `1280` | MTU de la sandbox Tart : entier de `1280` à `1500`, ou `auto` pour ne pas la modifier. Sans effet sur Microsandbox. |
 | `AGENT_VM_TEMPLATE` | non | `agent-vm-base` | Template Lima servant de base à la VM agent-vm. Sous ce nom par défaut, codebox le construit s'il est absent ; tout autre nom désigne un template que vous maintenez, qui n'est jamais construit ni remplacé. Sans effet sur les autres runtimes. |
 | `AGENT_VM_VM` | non | `opencode-agent-vm` | Nom de la VM Lima gérée par codebox. Sans effet sur les autres runtimes. |
 | `AGENT_VM_IMAGE` | non | `template://debian-12` | Image Lima utilisée pour créer le template de base. La valeur par défaut est pinnée sur une version précise, car l'alias `template://debian` suit le Debian courant et changerait la sandbox lors d'une mise à jour de Lima. Pour désigner un template intégré à Lima, la forme dépend de la version de Lima : jusqu'à la 1.x, seules les deux barres obliques fonctionnent (`template:debian-12` échoue avec « identifier must not be empty ») ; depuis la 2.0, les deux écritures sont acceptées. Les autres emplacements acceptés par `limactl create` fonctionnent tels quels : URL `https://`, `file://` ou chemin local. L'image est vérifiée avant la reconstruction du template de base, donc avant que l'ancien template ne soit supprimé ; `agent-vm doctor` la vérifie aussi. La vérification est ignorée si votre `limactl` est antérieur à 1.1.0, qui ne sait pas valider un emplacement. Sans effet sur les autres runtimes. |
@@ -230,17 +228,15 @@ Un `.env.example` reste dans le repo comme **gabarit documentaire** : il liste l
 ## Priorité et prise d'effet
 
 - **Le `.env` n'est plus lu.** Le lancement dépendait d'un fichier non versionné du répertoire courant — exactement le genre de fichier qui porte des secrets et que le workspace isolé existe pour tenir hors de la sandbox — et deux invocations du même binaire pouvaient se comporter différemment. Les variables **exportées** sont lues ; pour inspecter un ancien `.env` et voir où chaque valeur va, lancez `codebox config import-env <chemin>`.
-- `--microsandbox`, `--tart` ou `--agent-vm` prime sur `RUNTIME`.
+- `--microsandbox` ou `--agent-vm` prime sur `RUNTIME`.
 - `--isolation backend|full` prime sur `ISOLATION` ; un flag explicite reste utilisable même si `ISOLATION` contient une valeur invalide.
-- Sans `WORKSPACE_DIR`, le **répertoire de travail est la racine du projet**. Pour Tart et agent-vm, cela change ce qui est monté : le montage devient le projet lui-même au lieu de `./workspace`, et donc la porte de sécurité de ces runtimes (qui refusent un workspace contenant un `.env`, puisqu'ils le montent) porte désormais sur le projet. En Microsandbox il n'y a pas de montage : changer la source prend effet au `workspace sync` suivant, sans recréation.
+- Sans `WORKSPACE_DIR`, le **répertoire de travail est la racine du projet**. Pour agent-vm, cela change ce qui est monté : le montage devient le projet lui-même au lieu de `./workspace`, et donc la porte de sécurité de ce runtime (qui refuse un workspace contenant un `.env`, puisqu'il le monte) porte désormais sur le projet. En Microsandbox il n'y a pas de montage : changer la source prend effet au `workspace sync` suivant, sans recréation.
 - Le **dimensionnement de la sandbox** (`CODEBOX_CPUS`, `CODEBOX_MEMORY_MB`) est figé à la création de la sandbox : le runtime ne redimensionne pas une sandbox en cours. Une valeur enregistrée dans le manifeste du projet qui change est donc signalée comme nécessitant une recréation, jamais ignorée en silence.
 - Le dimensionnement CPU et mémoire est plafonné à **100 % de la capacité du poste détectée** pendant l'initialisation et avant chaque lancement, y compris pour les valeurs provenant d'un manifeste ou de variables d'environnement. La revue avertit si la sandbox utilise tous les processeurs logiques ou au moins 80 % de la mémoire du poste ; Apply confirme ces choix. Un parcours non interactif à risque exige `--yes`. Si un seul CPU entier est disponible, il est choisi automatiquement et le TUI l'indique.
 - Le niveau d'isolation est figé à la création de la sandbox Microsandbox : ses scripts de démarrage sont persistés et ne peuvent pas être réécrits. Basculer `ISOLATION` sur une sandbox existante est refusé avec un message ; `codebox recreate --microsandbox` la recrée dans le mode demandé.
 - Une modification des identifiants HTTP nécessite `codebox stop`, puis un nouveau lancement pour redémarrer le backend avec les nouvelles valeurs.
-- Une modification de `TART_MTU` nécessite `codebox stop`, puis `codebox --tart`. Elle ne nécessite pas de recréer la VM.
-- Changer `TART_IMAGE` cible une autre VM Tart ; les VM créées depuis des images différentes peuvent coexister.
 
-Les réglages propres à Tart sont détaillés dans [Runtime Tart](runtime-tart.md). Les montages de workspace et leur recréation sont expliqués dans [Utilisation](usage.md).
+Les montages de workspace et leur recréation sont expliqués dans [Utilisation](usage.md).
 
 ## Skills de projet
 
@@ -630,7 +626,7 @@ Ports détectés par défaut : `11434` (Ollama), `1234` (LM Studio), `8080`
 (`llama-server` / llama.cpp). Dans la microVM Microsandbox, `localhost` est
 réécrit vers `http://host.microsandbox.internal:<port>/v1` et la politique
 réseau n'ouvre que cet hôte et ce port TCP précis (jamais l'ensemble du groupe
-`host`). Tart et agent-vm ne sont pas pris en charge.
+`host`). agent-vm n'est pas pris en charge.
 
 Configuration et retrait :
 

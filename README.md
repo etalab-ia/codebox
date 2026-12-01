@@ -19,7 +19,7 @@
 
 **Un environnement OpenCode isolé dans une microVM Microsandbox, piloté par le TUI dans la sandbox par défaut ou par le TUI du poste en mode backend explicite.**
 
-Par défaut, l'agent et son TUI tournent dans la microVM Microsandbox avec les modèles souverains d'[Albert API](https://albert.api.etalab.gouv.fr). Le mode backend, Tart et agent-vm restent des choix explicites.
+Par défaut, l'agent et son TUI tournent dans la microVM Microsandbox avec les modèles souverains d'[Albert API](https://albert.api.etalab.gouv.fr). Le mode backend et agent-vm restent des choix explicites.
 
 ```text
 full (défaut) : terminal du poste ──> TUI OpenCode dans la sandbox
@@ -83,7 +83,7 @@ Choisis Albert API (recommandé), Mistral AI, une plateforme compatible OpenAI o
 
 ### Sandbox
 
-**Microsandbox** (recommandé) travaille sur une copie filtrée du projet (`.env`, fichiers ignorés et secrets exclus par défaut). **Tart** (macOS, expérimental) et **agent-vm** (macOS/Linux, expérimental) partagent directement le dossier du projet avec la VM. Détails : [docs/plateformes.md](docs/plateformes.md).
+**Microsandbox** (recommandé) travaille sur une copie filtrée du projet (`.env`, fichiers ignorés et secrets exclus par défaut). **agent-vm** (macOS/Linux, expérimental) partage directement le dossier du projet avec la VM. Détails : [docs/plateformes.md](docs/plateformes.md).
 
 ### Skills
 
@@ -109,7 +109,6 @@ Pour aller plus loin (prompts d'exemple, variables d'environnement, configuratio
 | [VS Code et ACP](docs/vscode.md) | Configuration du client VS Code, sécurité, export des changements et qualification native |
 | [Runtime Microsandbox](docs/runtime-microsandbox.md) | Téléchargement vérifié, mode manuel (`MSB_PATH`), prérequis plateforme |
 | [Plateformes](docs/plateformes.md) | Plateformes prises en charge, trousseaux natifs, et ce qui est réellement qualifié |
-| [Runtime Tart](docs/runtime-tart.md) | Réseau et MTU, images et nommage des VM |
 | [Runtime agent-vm](docs/runtime-agent-vm.md) | VM Lima persistante, template de base |
 | [Dépannage](docs/troubleshooting.md) | Backend jamais healthy, conteneur Docker hérité |
 | [Choix de conception](docs/design.md) | Décisions structurantes et documents de décision |
