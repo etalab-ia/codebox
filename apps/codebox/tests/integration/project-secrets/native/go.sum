@@ -1,4 +1,4 @@
-github.com/superradcompany/microsandbox/sdk/go v0.8.1 h1:ofKqZ6z+LNm33RJcEqqr6s080/Qb0akzmm/j5vzBXio=
-github.com/superradcompany/microsandbox/sdk/go v0.8.1/go.mod h1:i2DiKgzihbJ+uqL/rfKxQo8RRWxBbTCDzBKgbwDu1EY=
-github.com/superradcompany/microsandbox/sdk/go/core v0.8.1 h1:85bB5dXbt296iqV2Ltj/RRqoZRWe6PfQnAAqBo2QnTQ=
-github.com/superradcompany/microsandbox/sdk/go/core v0.8.1/go.mod h1:UqeGW1GYxxMR/M2b+R+C54jkloA5/JiV6A8PPMUcuE4=
+github.com/superradcompany/microsandbox/sdk/go v0.8.4 h1:QIHVxyLWH2KJdK/5Y2mXSxjzaMvIqOnruDnLSm9d5Eo=
+github.com/superradcompany/microsandbox/sdk/go v0.8.4/go.mod h1:KUIzwHFySj5kj5GK4KBAedLtOfGM+07pe6r6ZflfZEg=
+github.com/superradcompany/microsandbox/sdk/go/core v0.8.4 h1:M7ca9lRyKKKYu7qt+YOV7QEVPgUqf7edyarv43dJ18E=
+github.com/superradcompany/microsandbox/sdk/go/core v0.8.4/go.mod h1:UqeGW1GYxxMR/M2b+R+C54jkloA5/JiV6A8PPMUcuE4=

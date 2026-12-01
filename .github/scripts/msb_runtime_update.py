@@ -49,7 +49,7 @@ class UpdateError(RuntimeError):
 def expected_assets_from_workflow(workflow: str) -> list[str]:
     match = re.search(r"EXPECTED_ASSETS:\s*>-\n((?:\s+microsandbox-[^\n]+\n)+)", workflow)
     if not match:
-        raise UpdateError("cannot locate EXPECTED_ASSETS in msb-runtime-watch.yml")
+        raise UpdateError("cannot locate EXPECTED_ASSETS in upstream-versions-watch.yml")
     return re.findall(r"microsandbox-[A-Za-z0-9._-]+\.tar\.gz", match.group(1))
 
 
@@ -184,7 +184,17 @@ def write_pr_body(
     digests: dict[str, str],
     native_version: str,
     upstream_repo: str,
+    latest_version: str = "",
+    latest_published_at: str = "",
+    min_age_days: int = 7,
 ) -> None:
+    cooldown_line = ""
+    if latest_version and latest_version != version:
+        cooldown_line = (
+            f"\nNote: `v{latest_version}` is already published upstream "
+            f"(`{latest_published_at or 'unknown'}`) but remains within the "
+            f"{min_age_days}-day release cooldown.\n"
+        )
     digest_lines = "\n".join(f"| `{asset}` | `{digest}` |" for asset, digest in digests.items())
     path.write_text(
         f"Prepare the coordinated Microsandbox SDK/runtime update from v{sdk_version} to v{version}. "
@@ -192,7 +202,9 @@ def write_pr_body(
         "This is a draft so review and hardware qualification decisions remain explicit. "
         "Marking it ready for review starts the required hosted CI checks. "
         f"Review the [upstream release](https://github.com/{upstream_repo}/releases/tag/v{version}) and "
-        f"[changes since v{sdk_version}](https://github.com/{upstream_repo}/compare/v{sdk_version}...v{version}).\n\n"
+        f"[changes since v{sdk_version}](https://github.com/{upstream_repo}/compare/v{sdk_version}...v{version}).\n"
+        f"{cooldown_line}\n"
+        f"Closes #{issue_number}\n\n"
         "<details><summary>Update details</summary>\n\n"
         "- Main and native-kit Go module pins, including `go.sum`\n"
         "- Runtime version, release URL, five embedded digests, and digest test table\n"
@@ -203,9 +215,7 @@ def write_pr_body(
         "## Qualification boundary\n\n"
         f"Historical macOS secret-transport evidence remains pinned to v{native_version}; no new native pass is claimed. "
         "Its transcripts are unchanged. Scaleway hardware qualification, when selected during review, is manually dispatched; "
-        "this automatic update neither provisions infrastructure nor runs paid hardware tests.\n\n"
-        f"Closes #{issue_number}\n\n"
-        "👾 Generated with [Letta Code](https://letta.com)\n"
+        "this automatic update neither provisions infrastructure nor runs paid hardware tests.\n"
     )
 
 
@@ -218,6 +228,9 @@ def update(
     issue_number: int,
     expected_assets: list[str],
     upstream_repo: str = DEFAULT_UPSTREAM_REPO,
+    latest_version: str = "",
+    latest_published_at: str = "",
+    min_age_days: int = 7,
 ) -> None:
     if not VERSION_RE.fullmatch(version) or not VERSION_RE.fullmatch(sdk_version):
         raise UpdateError("versions must be semantic versions without a leading v")
@@ -284,7 +297,18 @@ def update(
         run_go(module_dir, "get", f"{SDK_MODULE}@v{version}")
         run_go(module_dir, "mod", "tidy")
 
-    write_pr_body(body_path, version, sdk_version, issue_number, digests, evidence_version(repo_root), upstream_repo)
+    write_pr_body(
+        body_path,
+        version,
+        sdk_version,
+        issue_number,
+        digests,
+        evidence_version(repo_root),
+        upstream_repo,
+        latest_version=latest_version,
+        latest_published_at=latest_published_at,
+        min_age_days=min_age_days,
+    )
     print(f"Prepared Microsandbox v{sdk_version} -> v{version}; PR body: {body_path}")
 
 
@@ -297,6 +321,9 @@ def main() -> None:
     parser.add_argument("--sdk-version", required=True)
     parser.add_argument("--issue-number", type=int, required=True)
     parser.add_argument("--upstream-repo", default=DEFAULT_UPSTREAM_REPO)
+    parser.add_argument("--latest-version", default="")
+    parser.add_argument("--latest-published-at", default="")
+    parser.add_argument("--min-age-days", type=int, default=7)
     args = parser.parse_args()
     expected_assets = os.environ.get("EXPECTED_ASSETS", "").split()
     update(
@@ -308,6 +335,9 @@ def main() -> None:
         issue_number=args.issue_number,
         expected_assets=expected_assets,
         upstream_repo=args.upstream_repo,
+        latest_version=args.latest_version,
+        latest_published_at=args.latest_published_at,
+        min_age_days=args.min_age_days,
     )
 
 

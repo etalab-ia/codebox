@@ -36,8 +36,8 @@ check 'server changelog prefix falls through to server check' pull_request $'app
 check 'root markdown prefix falls through to full suite' pull_request $'README.md.backup\n' true true true
 
 # Auxiliary workflows, automation scripts, and documentation
-check 'agent-versions-watch workflow and test' pull_request $'.github/workflows/agent-versions-watch.yml\n.github/scripts/test_agent_versions_watch.py\n' false false false
-check 'msb-runtime-watch workflow and scripts' pull_request $'.github/workflows/msb-runtime-watch.yml\n.github/scripts/msb_runtime_update.py\n.github/scripts/test_msb_runtime_update.py\n' false false false
+check 'upstream-versions-watch workflow and agent tests' pull_request $'.github/workflows/upstream-versions-watch.yml\n.github/scripts/agent_versions_watch.py\n.github/scripts/test_agent_versions_watch.py\n' false false false
+check 'upstream-versions-watch workflow and msb scripts' pull_request $'.github/workflows/upstream-versions-watch.yml\n.github/scripts/msb_runtime_update.py\n.github/scripts/test_msb_runtime_update.py\n' false false false
 check 'deploy workflow and script' pull_request $'.github/workflows/deploy-codebox-server.yml\n.github/scripts/deploy-codebox-server.sh\n' false false false
 check 'gitleaks and osv workflows' pull_request $'.github/workflows/gitleaks.yml\n.github/workflows/osv-scanner.yml\n.github/actionlint.yaml\n.github/dependabot.yml\n' false false false
 check 'docs and markdown only' pull_request $'README.md\nCONTRIBUTING.md\nAGENTS.md\nCLAUDE.md\ndocs/installation.md\ndocs/development.md\n' false false false

@@ -100,7 +100,7 @@ class UpdateTest(unittest.TestCase):
             self.assertEqual(command[1:], ["mod", "tidy"])
         return subprocess.CompletedProcess(command, 0)
 
-    def run_update(self):
+    def run_update(self, latest_version: str = "0.8.9"):
         return UPDATER.update(
             repo_root=self.root,
             attestation_path=self.attestation,
@@ -109,6 +109,9 @@ class UpdateTest(unittest.TestCase):
             sdk_version=self.sdk_version,
             issue_number=419,
             expected_assets=list(UPDATER.ASSET_MEMBERS),
+            latest_version=latest_version,
+            latest_published_at="2026-11-30T14:17:52Z",
+            min_age_days=7,
         )
 
     def snapshot(self):
@@ -145,10 +148,11 @@ class UpdateTest(unittest.TestCase):
             self.assertEqual((self.root / f"{UPDATER.NATIVE_DIR}/evidence/{name}").read_bytes(), before)
         body = self.body.read_text()
         self.assertIn("Closes #419", body)
+        self.assertLess(body.index("Closes #419"), body.index("<details>"))
+        self.assertIn("7-day release cooldown", body)
         self.assertIn("manually dispatched", body)
         self.assertIn(f"compare/v{self.sdk_version}...v{self.version}", body)
         self.assertIn(f"v{UPDATER.evidence_version(self.root)}", body)
-        self.assertIn("👾 Generated with", body)
 
     def test_missing_attested_asset_fails_before_download_or_edits(self):
         document = json.loads(self.attestation.read_text())
@@ -191,7 +195,7 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
 
     def test_workflow_asset_list_matches_updater(self):
-        workflow = (REPO_ROOT / ".github/workflows/msb-runtime-watch.yml").read_text()
+        workflow = (REPO_ROOT / ".github/workflows/upstream-versions-watch.yml").read_text()
         self.assertEqual(set(UPDATER.ASSET_MEMBERS), set(UPDATER.expected_assets_from_workflow(workflow)))
 
 
