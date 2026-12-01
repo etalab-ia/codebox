@@ -1,6 +1,6 @@
 # Runtime Tart
 
-Le bootstrap installe **OpenCode v2.2.5** via `@opencode/cli` ou l'installateur v2 épinglé. Une ancienne installation est mise à jour en place avant de lancer le serveur ou le TUI, sans recréer la VM. Le répertoire privé `~/.opencode/bin` est prioritaire sur le binaire v1 éventuellement fourni par l'image. En mode full, le TUI utilise `--standalone` pour ne pas laisser un service autonome après sa fermeture.
+Le bootstrap installe **OpenCode v2.4.1** via `@opencode/cli` ou l'installateur v2 épinglé. Une ancienne installation est mise à jour en place avant de lancer le serveur ou le TUI, sans recréer la VM. Le répertoire privé `~/.opencode/bin` est prioritaire sur le binaire v1 éventuellement fourni par l'image. En mode full, le TUI utilise `--standalone` pour ne pas laisser un service autonome après sa fermeture.
 
 ## Réseau Tart et VPN
 

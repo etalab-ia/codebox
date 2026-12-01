@@ -185,6 +185,9 @@ jobs:
       - name: Test credential lab server lifecycle
         if: needs.platform-scope.outputs.run_platforms == 'true'
         run: python -m unittest discover -s apps/codebox/tests/integration/credentials/lab -p 'test_*.py' -v
+      - name: Test real-binary PTY user journeys
+        if: needs.platform-scope.outputs.run_platforms == 'true'
+        run: go -C apps/codebox test -v -count=1 ./tests/e2e
 
   # The project-secret loader suites and the fixture Go modules are separate
   # modules excluded from go.work, so `go test ./...` inside apps/codebox never
@@ -250,6 +253,28 @@ jobs:
             (cd "$dir" && GOWORK=off go test ./...)
             echo "::endgroup::"
           done
+
+  # Executes the real embedded guest provisioning scripts (guest-prep.sh,
+  # pi-guest-prep.sh, browser-guest-nss-trust.sh) and managed Pi config
+  # contracts inside Docker containers using the pinned OCI guest images.
+  # Does not require KVM or boot a libkrun microVM.
+  integration-guest-prep:
+    needs: platform-scope
+    if: needs.platform-scope.outputs.run_platforms == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: apps/codebox/go.mod
+          cache: true
+          cache-dependency-path: apps/codebox/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Test containerized guest-prep scripts and Pi contracts
+        run: sh apps/codebox/tests/integration/guest-prep/run.sh
 
   # Linux builds inside Ubuntu 20.04 so the binary remains compatible with the
   # SDK's glibc baseline instead of inheriting the runner host's newer glibc.
@@ -402,6 +427,9 @@ jobs:
           fi
       - if: needs.platform-scope.outputs.run_platforms == 'true'
         run: go -C apps/codebox test ./...
+      - name: Test real-binary PTY user journeys (macOS)
+        if: needs.platform-scope.outputs.run_platforms == 'true' && matrix.os == 'darwin'
+        run: go -C apps/codebox test -v -count=1 ./tests/e2e
       - if: needs.platform-scope.outputs.run_platforms == 'true'
         run: go -C apps/codebox build ./cmd/codebox
 
