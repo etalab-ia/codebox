@@ -71,5 +71,5 @@ jobs:
           set -euo pipefail
           {
             printf '### Prebaked %s guest image\n\n' "$VARIANT"
-            printf -- '- Digest reference: `%s@%s`\n' "$IMAGE_NAME" "$IMAGE_DIGEST"
+            printf -- "- Digest reference: \`%s@%s\`\n" "$IMAGE_NAME" "$IMAGE_DIGEST"
           } >> "$GITHUB_STEP_SUMMARY"
