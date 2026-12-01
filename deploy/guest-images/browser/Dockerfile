@@ -20,8 +20,11 @@ ARG GH_VERSION=2.100.0
 ARG GH_AMD64_SHA256="e4d4bb4498e8d007abe545b6568926793ace1b6447da598294a610018cb164be"
 ARG GH_ARM64_SHA256="ea4e7a581a32ccad6cc7923cb1576ac5859ba4b9a16ab22eb8f8a96e78e2e961"
 
-# 1. Snapshot-pinned Chromium and base packages.
+# 1. Bootstrap ca-certificates from the base image's GPG-signed HTTP repositories
+#    before switching APT to the HTTPS snapshot.debian.org archive.
 RUN set -eu; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates; \
     rm -f /etc/apt/sources.list.d/debian.sources; \
     printf '%s\n' \
       "deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/${APT_SNAPSHOT} bookworm main" \
@@ -34,7 +37,7 @@ RUN set -eu; \
       *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
     esac; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates curl git libnss3-tools openssl xz-utils \
+      curl git libnss3-tools openssl xz-utils \
       "chromium=${chromium_pkg}" \
       "fonts-liberation=${FONTS_LIBERATION_VERSION}"; \
     rm -rf /var/lib/apt/lists/*; \

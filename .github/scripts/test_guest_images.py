@@ -72,6 +72,11 @@ class PrebakedGuestImagesTest(unittest.TestCase):
         chrome_mcp_ver = mcp_ver.group(1)
 
         self.assertIn(f"FROM {browser_image}", dockerfile)
+        self.assertLess(
+            dockerfile.index("install -y --no-install-recommends ca-certificates"),
+            dockerfile.index("https://snapshot.debian.org"),
+            "ca-certificates must be bootstrapped before switching APT to HTTPS snapshot sources",
+        )
         self.assertIn(f"ARG APT_SNAPSHOT={apt_snap}", dockerfile)
         self.assertIn(f'ARG NODE_VERSION="{node_ver}"', dockerfile)
         self.assertIn(node_amd64, dockerfile)
