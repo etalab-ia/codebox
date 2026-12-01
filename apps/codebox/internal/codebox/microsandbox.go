@@ -444,6 +444,11 @@ type msbSandboxSpec struct {
 	// DNSNameservers carries explicit opt-in DNS resolvers from
 	// CODEBOX_DNS_NAMESERVERS (#508).
 	DNSNameservers []string
+	// NetworkMode and AllowedDestinations configure the Microsandbox egress
+	// policy (#552): strict allowlist by default, with temporary registries/open
+	// DX overrides.
+	NetworkMode         NetworkMode
+	AllowedDestinations []msbAllowedDestination
 	// SealedWorkspace selects the P22 sealed model: /workspace is an owned
 	// volume inside the sandbox and the host checkout is NOT mounted. The
 	// zero value is refused rather than falling back to a bind mount.
@@ -479,6 +484,9 @@ func (m *MicrosandboxRuntime) validateConfig() error {
 	}
 	if m.cfg.GuestImageErr != nil {
 		return m.cfg.GuestImageErr
+	}
+	if m.cfg.NetworkModeErr != nil {
+		return m.cfg.NetworkModeErr
 	}
 	return nil
 }
@@ -1261,20 +1269,23 @@ func (m *MicrosandboxRuntime) msbApplicableMCPs() []string {
 func (m *MicrosandboxRuntime) sandboxSpec(bindings []resolvedBinding) msbSandboxSpec {
 	mcpIDs := m.msbApplicableMCPs()
 	harness := m.cfg.EffectiveHarness()
+	bindingMeta := bindingsMetadata(bindings)
 	return msbSandboxSpec{
-		Name:            m.InstanceName(),
-		Image:           msbImageForConfig(m.cfg, mcpIDs),
-		Isolation:       m.cfg.Isolation,
-		Env:             m.sandboxEnv(),
-		SealedWorkspace: true,
-		CPUs:            m.cfg.CPUs,
-		MemoryMB:        m.cfg.MemoryMB,
-		Ports:           append([]PortMapping(nil), m.cfg.Ports...),
-		PortsConfigured: m.cfg.PortsConfigured,
-		LocalModelPort:  localModelPortFor(m.cfg.Providers),
-		DNSNameservers:  append([]string(nil), m.cfg.DNSNameservers...),
-		Bindings:        bindingsMetadata(bindings),
-		StartScript:     msbStartScriptFor(m.cfg.Isolation, mcpIDs, harness),
+		Name:                m.InstanceName(),
+		Image:               msbImageForConfig(m.cfg, mcpIDs),
+		Isolation:           m.cfg.Isolation,
+		Env:                 m.sandboxEnv(),
+		SealedWorkspace:     true,
+		CPUs:                m.cfg.CPUs,
+		MemoryMB:            m.cfg.MemoryMB,
+		Ports:               append([]PortMapping(nil), m.cfg.Ports...),
+		PortsConfigured:     m.cfg.PortsConfigured,
+		LocalModelPort:      localModelPortFor(m.cfg.Providers),
+		DNSNameservers:      append([]string(nil), m.cfg.DNSNameservers...),
+		NetworkMode:         m.cfg.NetworkMode.Effective(),
+		AllowedDestinations: msbStrictAllowedDestinations(m.cfg.Providers, bindingMeta, mcpIDs),
+		Bindings:            bindingMeta,
+		StartScript:         msbStartScriptFor(m.cfg.Isolation, mcpIDs, harness),
 	}
 }
 
@@ -1294,8 +1305,14 @@ func localModelPortFor(providers []InferenceProvider) int {
 // ModifyNextStart merges, so only the fields that change need refreshing
 // here: the server credentials, and the composed OpenCode config (a managed
 // model selection is effective at the next boot).
+func (m *MicrosandboxRuntime) effectiveOpenCodeOverlay() ManagedOverlay {
+	o := m.OpenCodeOverlay
+	o.AllowWebTools = m.cfg.NetworkMode.Effective().AllowsWebTools()
+	return o
+}
+
 func (m *MicrosandboxRuntime) nextStartEnv() map[string]string {
-	content, err := ComposeConfigContent(m.OpenCodeOverlay)
+	content, err := ComposeConfigContent(m.effectiveOpenCodeOverlay())
 	if err != nil {
 		content = opencodeConfigContent
 	}
@@ -1323,7 +1340,7 @@ func (m *MicrosandboxRuntime) nextStartEnv() map[string]string {
 // nextStartEnv, the Albert key is provided by the secret proxy rather than
 // the environment.
 func (m *MicrosandboxRuntime) sandboxEnv() map[string]string {
-	content, err := ComposeConfigContent(m.OpenCodeOverlay)
+	content, err := ComposeConfigContent(m.effectiveOpenCodeOverlay())
 	if err != nil {
 		// The embedded asset parses at init (mustAsset panics otherwise);
 		// a failure here means the overlay itself was malformed, which the

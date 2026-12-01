@@ -44,3 +44,13 @@ Le scan de démarrage n'est plus une frontière de sécurité : il reste un **co
 **Tart et agent-vm montent toujours le workspace** : l'isolation par transfert filtré ne s'y applique pas, et le scan y garde son rôle bloquant. Pour un projet qui doit exposer le checkout à la sandbox, l'un de ces runtimes reste le choix explicite.
 
 Sur Microsandbox, aucun port de preview n'est publié par défaut : ajoutez les ports voulus à la demande avec `codebox ports add <port>` pour joindre les serveurs de dev depuis le navigateur du poste (`http://localhost:3000`, etc.). Avec Tart, la VM macOS est une machine à part entière sur le réseau NAT : les previews et le TUI OpenCode utilisent l'adresse de la VM, par exemple `open "http://$(tart ip opencode-tahoe-base-latest):3000"`.
+
+## Filtrage réseau sortant (Microsandbox)
+
+Conformément aux recommandations ANSSI (`ANSSI-PA-119 R35` et `ANSSI-PA-114 §3.9.10`), la sandbox Microsandbox applique par défaut une politique de **refus par défaut en sortie (`--network strict`)** :
+
+- **`strict` (défaut)** : seuls le DNS de la passerelle, les endpoints des plateformes d'inférence configurées (Albert API, Mistral AI, ou serveur local sur son port dédié), les hôtes des liaisons explicitement approuvées (`github`, secrets de projet) et les MCP distants activés sont autorisés. Les outils OpenCode `webfetch` et `websearch` sont désactivés par défaut.
+- **`registries` (temporaire)** : `codebox --network registries` élargit temporairement la liste blanche aux principaux registres de paquets (`Go`, `npm`, `PyPI`, `Crates`, `Alpine`, `Debian`, `Node.js`, `GitHub releases`) pour installer des dépendances tout en laissant Internet général et `webfetch`/`websearch` bloqués.
+- **`open` (temporaire)** : `codebox --network open` autorise temporairement l'accès Internet public et active `webfetch`/`websearch` (par exemple pour une recherche web approfondie), tout en maintenant le blocage des réseaux privés (`RFC 1918`), loopback, link-local et métadonnées cloud (`169.254.169.254`).
+
+Le flag `--network` (ou `CODEBOX_NETWORK_MODE`) n'est pas enregistré dans `.codebox/project.json` : un lancement standard revient toujours en mode `strict`. La politique réseau étant figée à la création de la sandbox Microsandbox, un changement de mode ou de destinations autorisées signale la nécessité d'un `codebox recreate`. Pour les sandboxes créées avant ce changement, lancez `codebox recreate` une fois afin d'appliquer le filtrage `strict` par défaut.

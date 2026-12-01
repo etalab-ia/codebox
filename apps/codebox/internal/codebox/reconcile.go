@@ -172,6 +172,10 @@ type InstanceState struct {
 	PortsConfigured bool          `json:"portsConfigured,omitempty"`
 	Ports           []PortMapping `json:"ports,omitempty"`
 	LocalModelPort  int           `json:"localModelPort,omitempty"`
+	// NetworkMode and NetworkPolicyDigest record the creation-fixed Microsandbox
+	// outbound egress policy (#552). Empty in legacy state files predating #552.
+	NetworkMode         string `json:"networkMode,omitempty"`
+	NetworkPolicyDigest string `json:"networkPolicyDigest,omitempty"`
 	// ConfigRevision is the hash of the non-secret desired config that was
 	// applied. Identical revision + healthy guest = no-op.
 	ConfigRevision string `json:"configRevision"`
@@ -223,6 +227,10 @@ type DesiredState struct {
 	PortsConfigured bool
 	Ports           []PortMapping
 	LocalModelPort  int
+	// NetworkMode and NetworkPolicyDigest are creation-fixed Microsandbox
+	// egress attributes (#552): changing them requires recreating the sandbox.
+	NetworkMode         NetworkMode
+	NetworkPolicyDigest string
 	// CredentialRev is the hash of the desired binding-set descriptor (P09).
 	CredentialRev string
 	// CredentialGeneration is the non-secret rotation marker of the stored
@@ -692,18 +700,25 @@ func (m *MicrosandboxRuntime) desiredState(resolved bool, bindings []resolvedBin
 	// remote servers but not the OpenCode-only browser profile, so the image and
 	// guest profile must be derived from that same selection.
 	applicableMCPs := m.msbApplicableMCPs()
+	netMode := m.cfg.NetworkMode.Effective()
+	netPolicyDigest := msbNetworkPolicyDigest(netMode, msbStrictAllowedDestinations(m.cfg.Providers, bindingsMetadata(bindings), applicableMCPs))
+	if !resolved && applied != nil && applied.NetworkMode == string(netMode) && applied.NetworkPolicyDigest != "" {
+		netPolicyDigest = applied.NetworkPolicyDigest
+	}
 	d := DesiredState{
-		Instance:        m.InstanceName(),
-		Isolation:       m.cfg.Isolation,
-		Harness:         m.cfg.EffectiveHarness(),
-		Image:           msbImageForConfig(m.cfg, applicableMCPs),
-		Username:        m.cfg.Username,
-		CPUs:            m.cfg.CPUs,
-		MemoryMB:        m.cfg.MemoryMB,
-		Ports:           append([]PortMapping(nil), m.cfg.Ports...),
-		PortsConfigured: m.cfg.PortsConfigured,
-		LocalModelPort:  localModelPortFor(m.cfg.Providers),
-		MCPConnectors:   append([]string(nil), m.OpenCodeOverlay.MCPConnectors...),
+		Instance:            m.InstanceName(),
+		Isolation:           m.cfg.Isolation,
+		Harness:             m.cfg.EffectiveHarness(),
+		Image:               msbImageForConfig(m.cfg, applicableMCPs),
+		Username:            m.cfg.Username,
+		CPUs:                m.cfg.CPUs,
+		MemoryMB:            m.cfg.MemoryMB,
+		Ports:               append([]PortMapping(nil), m.cfg.Ports...),
+		PortsConfigured:     m.cfg.PortsConfigured,
+		LocalModelPort:      localModelPortFor(m.cfg.Providers),
+		NetworkMode:         netMode,
+		NetworkPolicyDigest: netPolicyDigest,
+		MCPConnectors:       append([]string(nil), m.OpenCodeOverlay.MCPConnectors...),
 	}
 	if m.cfg.Isolation == IsolationFull {
 		d.StatusBarDigest = statusBarDigest(m.cfg.EffectiveHarness(), m.cfg)
@@ -748,23 +763,25 @@ func (m *MicrosandboxRuntime) desiredState(resolved bool, bindings []resolvedBin
 
 func (d DesiredState) toState() InstanceState {
 	return InstanceState{
-		SchemaVersion:    instanceStateSchemaVersion,
-		Instance:         d.Instance,
-		Isolation:        string(d.Isolation),
-		Image:            d.Image,
-		GuestProfile:     d.GuestProfile,
-		Harness:          string(d.Harness),
-		CPUs:             d.CPUs,
-		MemoryMB:         d.MemoryMB,
-		PortsConfigured:  d.PortsConfigured,
-		Ports:            append([]PortMapping(nil), d.Ports...),
-		LocalModelPort:   d.LocalModelPort,
-		ConfigRevision:   d.ConfigRevision(),
-		GitHubOrigin:     d.GitHubOrigin,
-		CredentialRev:    d.CredentialRev,
-		CredentialGen:    credentialGenJSON(d.CredentialGeneration),
-		BoundCredentials: append([]string(nil), d.BoundCredentials...),
-		StatusBarDigest:  d.StatusBarDigest,
+		SchemaVersion:       instanceStateSchemaVersion,
+		Instance:            d.Instance,
+		Isolation:           string(d.Isolation),
+		Image:               d.Image,
+		GuestProfile:        d.GuestProfile,
+		Harness:             string(d.Harness),
+		CPUs:                d.CPUs,
+		MemoryMB:            d.MemoryMB,
+		PortsConfigured:     d.PortsConfigured,
+		Ports:               append([]PortMapping(nil), d.Ports...),
+		LocalModelPort:      d.LocalModelPort,
+		NetworkMode:         string(d.NetworkMode.Effective()),
+		NetworkPolicyDigest: d.NetworkPolicyDigest,
+		ConfigRevision:      d.ConfigRevision(),
+		GitHubOrigin:        d.GitHubOrigin,
+		CredentialRev:       d.CredentialRev,
+		CredentialGen:       credentialGenJSON(d.CredentialGeneration),
+		BoundCredentials:    append([]string(nil), d.BoundCredentials...),
+		StatusBarDigest:     d.StatusBarDigest,
 	}
 }
 
@@ -822,6 +839,11 @@ func creationFixedReasons(applied *InstanceState, desired DesiredState) []string
 	}
 	if portMappingsChanged(applied.PortsConfigured, applied.Ports, desired.Ports, desired.PortsConfigured) {
 		reasons = append(reasons, "les ports publiés Microsandbox ont changé")
+	}
+	if applied.NetworkMode != "" && applied.NetworkMode != string(desired.NetworkMode.Effective()) {
+		reasons = append(reasons, fmt.Sprintf("le mode réseau de la sandbox a changé (%s -> %s)", applied.NetworkMode, desired.NetworkMode.Effective()))
+	} else if applied.NetworkPolicyDigest != "" && desired.NetworkPolicyDigest != "" && applied.NetworkPolicyDigest != desired.NetworkPolicyDigest {
+		reasons = append(reasons, "la liste des destinations réseau autorisées de la sandbox a changé")
 	}
 	return reasons
 }

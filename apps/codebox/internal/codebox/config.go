@@ -61,7 +61,12 @@ type Config struct {
 	GuestImage    string
 	BrowserImage  string
 	GuestImageErr error
-	Username      string
+	// NetworkMode selects Microsandbox outbound egress policy (#552):
+	// strict (default allowlist), registries (temporary package-install
+	// allowlist), or open (temporary public internet + webfetch/websearch).
+	NetworkMode    NetworkMode
+	NetworkModeErr error
+	Username       string
 	// Password is the HTTP basic-auth password. It is empty when
 	// OPENCODE_SERVER_PASSWORD was explicitly set to an empty value, which
 	// means "no auth". PasswordSet records whether the variable was present,
@@ -403,6 +408,14 @@ func LoadConfig(lookup EnvLookup) Config {
 			continue
 		}
 		*img.dst = trimmed
+	}
+	cfg.NetworkMode = NetworkModeStrict
+	if v, ok := lookup("CODEBOX_NETWORK_MODE"); ok && strings.TrimSpace(v) != "" {
+		if mode, err := ParseNetworkMode(v); err != nil {
+			cfg.NetworkModeErr = fmt.Errorf("CODEBOX_NETWORK_MODE : %w", err)
+		} else {
+			cfg.NetworkMode = mode
+		}
 	}
 	if iso, err := ResolveIsolation("", envDefault(lookup, "ISOLATION", string(IsolationFull))); err != nil {
 		// Keep a usable default so commands that never read Isolation

@@ -77,6 +77,34 @@ func TestParseArgsLogsFollow(t *testing.T) {
 	}
 }
 
+func TestParseArgsNetworkFlag(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"start", "--network", "strict"}, "strict"},
+		{[]string{"--network=registries", "start"}, "registries"},
+		{[]string{"acp", "--network", "open"}, "open"},
+	} {
+		parsed, err := parseArgs(tc.args)
+		if err != nil {
+			t.Fatalf("parseArgs(%v): %v", tc.args, err)
+		}
+		if parsed.networkMode != tc.want {
+			t.Fatalf("parseArgs(%v).networkMode = %q, want %q", tc.args, parsed.networkMode, tc.want)
+		}
+	}
+	for _, bad := range [][]string{
+		{"start", "--network"},
+		{"start", "--network="},
+		{"start", "--network", "strict", "--network", "open"},
+	} {
+		if _, err := parseArgs(bad); err == nil {
+			t.Fatalf("parseArgs(%v) should fail", bad)
+		}
+	}
+}
+
 func TestResolveEnabledAlbertModelsKeepsActiveModelAvailable(t *testing.T) {
 	setupTestEnv(t)
 	path, err := codebox.UserSettingsPath()

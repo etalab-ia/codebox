@@ -144,6 +144,14 @@ func run(args []string) (int, error) {
 
 	cfg := codebox.LoadConfigEnvQuiet()
 	cfg.GuestCredentialsAcknowledged = parsed.ackGuestCreds
+	if parsed.networkMode != "" {
+		mode, err := codebox.ParseNetworkMode(parsed.networkMode)
+		if err != nil {
+			return 2, err
+		}
+		cfg.NetworkMode = mode
+		cfg.NetworkModeErr = nil
+	}
 	if parsed.version {
 		printBuildInfo()
 		return 0, nil
@@ -313,6 +321,15 @@ func run(args []string) (int, error) {
 		Providers:     resolveProviderOverlaysForProject(projectRoot, cfg.Providers, modelSelection),
 		AlbertEnabled: providersContain(cfg.Providers, codebox.ProviderAlbert) && len(albertModels) > 0,
 		MCPConnectors: mcpSelection,
+		AllowWebTools: cfg.NetworkMode.Effective().AllowsWebTools(),
+	}
+	if isLaunchAction(parsed.action) && runtimeUsesMicrosandbox(parsed.runtime, manifestRuntime) {
+		switch cfg.NetworkMode.Effective() {
+		case codebox.NetworkModeRegistries:
+			fmt.Fprintln(os.Stderr, "Mode réseau temporaire : registries (registres de paquets autorisés en plus du mode strict ; webfetch/websearch désactivés). Un lancement standard revient en mode strict.")
+		case codebox.NetworkModeOpen:
+			fmt.Fprintln(os.Stderr, "Attention : mode réseau temporaire open (accès Internet public et webfetch/websearch autorisés pour cette session ; LAN privé bloqué). Un lancement standard revient en mode strict.")
+		}
 	}
 	conflictMsg, err := opencodeConfigReview(projectRoot, overlay)
 	startPath := isLaunchAction(parsed.action)
@@ -666,6 +683,8 @@ type parsedArgs struct {
 	runtime string
 	// isolation is the raw --isolation value (backend or full), or "".
 	isolation string
+	// networkMode is the raw --network value (strict, registries, open), or "".
+	networkMode string
 	// stopAll records the explicit --all flag: `stop --all` stops every
 	// managed instance, not just the current project's (P06).
 	stopAll bool
@@ -759,6 +778,24 @@ func parseArgs(args []string) (parsedArgs, error) {
 				return p, fmt.Errorf("Sélectionnez exactement un niveau d'isolation.")
 			}
 			p.isolation = value
+		case a == "--network" || strings.HasPrefix(a, "--network="):
+			value := ""
+			if a == "--network" {
+				if i+1 >= len(args) {
+					return p, fmt.Errorf("--network exige une valeur : strict, registries ou open")
+				}
+				i++
+				value = args[i]
+			} else {
+				value = strings.TrimPrefix(a, "--network=")
+			}
+			if value == "" {
+				return p, fmt.Errorf("--network exige une valeur : strict, registries ou open")
+			}
+			if p.networkMode != "" && p.networkMode != value {
+				return p, fmt.Errorf("Sélectionnez exactement un mode réseau.")
+			}
+			p.networkMode = value
 		case a == "-h" || a == "--help":
 			p.action = "help"
 			actionSet = true
@@ -1782,7 +1819,7 @@ func usage() {
 	fmt.Println(`codebox — gérer la sandbox OpenCode
 
 Usage :
-  codebox [commande] [--microsandbox | --tart | --agent-vm] [--isolation backend | full]
+  codebox [commande] [--microsandbox | --tart | --agent-vm] [--isolation backend | full] [--network strict | registries | open]
 
 Lancez codebox sans commande pour démarrer le runtime sélectionné. Sur un
 poste non configuré, la valeur par défaut est Microsandbox/full : l'agent et
