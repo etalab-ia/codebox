@@ -154,7 +154,7 @@ func browserDevToolsStartScript() string {
 		"    attempt=0\n" +
 		"    until curl -fsS http://127.0.0.1:9222/json/version >/dev/null 2>&1; do\n" +
 		"      attempt=$((attempt + 1))\n" +
-		"      if [ \"$attempt\" -ge 30 ]; then echo \"le point de terminaison DevTools de Chromium dans la sandbox n'est pas devenu disponible\" >&2; exit 1; fi\n" +
+		"      if [ \"$attempt\" -ge 30 ]; then echo \"l'endpoint DevTools de Chromium dans la sandbox n'est pas devenu disponible\" >&2; exit 1; fi\n" +
 		"      sleep 1\n" +
 		"    done\n" +
 		"    ;;\n" +
@@ -691,10 +691,10 @@ func (sdkMSBClient) ExecCaptureStdin(ctx context.Context, name, command string, 
 	}
 	if _, err := sink.Write(stdin); err != nil {
 		_ = sink.Close()
-		return "", "", 0, fmt.Errorf("écriture sur l'entrée standard de la commande invitée : %w", err)
+		return "", "", 0, fmt.Errorf("écriture sur l'entrée standard de la commande dans la sandbox : %w", err)
 	}
 	if err := sink.Close(); err != nil {
-		return "", "", 0, fmt.Errorf("fermeture de l'entrée standard de la commande invitée : %w", err)
+		return "", "", 0, fmt.Errorf("fermeture de l'entrée standard de la commande dans la sandbox : %w", err)
 	}
 	out, err := h.Collect(ctx)
 	if err != nil {

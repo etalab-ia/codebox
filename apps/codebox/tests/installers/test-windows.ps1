@@ -67,10 +67,21 @@ function Test-CodeboxSetupComplete {
 	$global:InstallerSetupComplete
 }
 
+function Get-CodeboxInstalledVersion {
+	param([string]$Path)
+	''
+}
+
 function Set-InstallerTestChecksum {
 	param([string]$Hash)
 	$global:InstallerTestSums = "$Hash  codebox-windows-x64.exe`n"
 }
+
+$sameVersionMessage = Get-CodeboxUpgradeMessage -PreviousVersion 'v9.8.7' -Tag 'codebox-v9.8.7'
+Assert-InstallerTest ($sameVersionMessage -match 'Installation existante remplac.+ par codebox 9\.8\.7') "same-version reinstall message unexpected: $sameVersionMessage"
+Assert-InstallerTest ($sameVersionMessage -notmatch 'Mise') "same-version reinstall falsely reported an upgrade: $sameVersionMessage"
+$upgradeMessage = Get-CodeboxUpgradeMessage -PreviousVersion 'v0.22.0' -Tag 'codebox-v0.23.0'
+Assert-InstallerTest ($upgradeMessage -match 'Mise .+ niveau de codebox 0\.22\.0 vers 0\.23\.0') "upgrade message unexpected: $upgradeMessage"
 
 $releaseMetadata = Get-CodeboxReleaseMetadataFromUri -Uri 'https://github.com/etalab-ia/codebox/releases/tag/codebox-v1.2.3'
 Assert-InstallerTest ($releaseMetadata.tag_name -eq 'codebox-v1.2.3') 'latest-release URL parser returned the wrong tag'

@@ -98,10 +98,10 @@ func workspaceCmd(args []string, cfg codebox.Config, instance string) (int, erro
 			return 1, err
 		}
 		if path == "" {
-			fmt.Println("L'espace de travail de la sandbox n'a aucune modification à livrer.")
+			fmt.Println("Le workspace de la sandbox n'a aucune modification à livrer.")
 			return 0, nil
 		}
-		fmt.Printf("Modifications de la sandbox écrites pour relecture : %s\nAppliquez-les avec 'git apply' après relecture, ou poussez-les via le workflow GitHub (P13).\n", path)
+		fmt.Printf("Modifications de la sandbox écrites pour relecture : %s\nAppliquez-les avec 'git apply' après relecture, ou pushez-les via le workflow GitHub (P13).\n", path)
 		return 0, nil
 	case "apply":
 		applyAll := false
@@ -141,7 +141,7 @@ func workspaceStatusCmd(sourceDir, instance string, records map[string]codebox.T
 	if err != nil {
 		return 1, err
 	}
-	fmt.Printf("Espace de travail scellé de la sandbox pour %s\n\n", instance)
+	fmt.Printf("Workspace de la sandbox pour %s\n\n", instance)
 	fmt.Print(man.Summary())
 	// The plan requires the user to SEE the filtered set, not just its size:
 	// a review screen that only counts files cannot be reviewed.

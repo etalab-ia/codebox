@@ -436,27 +436,27 @@ func TestGuestBranchLine(t *testing.T) {
 		{
 			"pushed with a draft PR",
 			codebox.GuestBranchStatus{Branch: "my-fix", Pushed: true, PRKnown: true, PRURL: "https://github.com/o/r/pull/12", PRDraft: true},
-			"Branche poussée : my-fix, pull request en brouillon : https://github.com/o/r/pull/12",
+			"Branche pushée : my-fix, pull request en draft : https://github.com/o/r/pull/12",
 		},
 		{
 			"pushed with a ready PR is not called a draft",
 			codebox.GuestBranchStatus{Branch: "my-fix", Pushed: true, PRKnown: true, PRURL: "https://github.com/o/r/pull/12", PRDraft: false},
-			"Branche poussée : my-fix, pull request : https://github.com/o/r/pull/12",
+			"Branche pushée : my-fix, pull request : https://github.com/o/r/pull/12",
 		},
 		{
 			"pushed with an unverifiable PR state",
 			codebox.GuestBranchStatus{Branch: "my-fix", Pushed: true, PRKnown: false},
-			"Branche poussée : my-fix (pull request non vérifiée : gh ou réseau indisponible)",
+			"Branche pushée : my-fix (pull request non vérifiée : gh ou réseau indisponible)",
 		},
 		{
 			"pushed without a PR",
 			codebox.GuestBranchStatus{Branch: "my-fix", Pushed: true, PRKnown: true},
-			"Branche poussée : my-fix",
+			"Branche pushée : my-fix",
 		},
 		{
 			"created but never pushed",
 			codebox.GuestBranchStatus{Branch: "my-fix"},
-			"Branche créée dans la sandbox mais non poussée : my-fix",
+			"Branche créée dans la sandbox mais non pushée : my-fix",
 		},
 	}
 	for _, tc := range cases {

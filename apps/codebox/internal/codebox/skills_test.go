@@ -38,7 +38,7 @@ func TestProjectSkillsRequireMicrosandboxRegardlessOfHostSupport(t *testing.T) {
 		t.Fatalf("Microsandbox skill selection: %v", err)
 	}
 	for _, runtime := range []Runtime{RuntimeTart, RuntimeAgentVM} {
-		if err := validateProjectSkillRuntime(runtime, []string{"official/rgaa"}); err == nil || !strings.Contains(err.Error(), "microsandbox scellé") {
+		if err := validateProjectSkillRuntime(runtime, []string{"official/rgaa"}); err == nil || !strings.Contains(err.Error(), "Microsandbox isolé") {
 			t.Errorf("runtime %q validation error = %v", runtime, err)
 		}
 	}

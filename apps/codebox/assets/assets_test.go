@@ -61,12 +61,12 @@ func TestGuestPrepMessagesAreFrench(t *testing.T) {
 			`codebox : installation d'OpenCode…`,
 			`codebox : OpenCode n'a pas été installé dans \$HOME/.opencode/bin/opencode`,
 			`codebox : opencode est introuvable dans le PATH système après l'installation`,
-			`codebox : provisionnement du template de base terminé.`,
+			`codebox : provisioning du template de base terminé.`,
 		},
 		"pi-guest-prep.sh": {
-			`pi-guest-prep : la variable HOME n'est pas définie dans l'invité`,
-			`pi-guest-prep : la configuration Pi gérée est absente de l'environnement de l'invité`,
-			`pi-guest-prep : l'empreinte de la configuration Pi gérée est absente de l'environnement de l'invité`,
+			`pi-guest-prep : la variable HOME n'est pas définie dans la sandbox`,
+			`pi-guest-prep : la configuration Pi gérée est absente de l'environnement de la sandbox`,
+			`pi-guest-prep : le hash de la configuration Pi gérée est absent de l'environnement de la sandbox`,
 		},
 		"browser-guest-prep.sh": {
 			`Chromium n'est pas qualifié pour $(uname -m)`,

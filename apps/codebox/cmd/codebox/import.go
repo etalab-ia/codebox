@@ -60,7 +60,7 @@ func parseAlbertCodeImportArgs(args []string) (albertCodeImportOptions, error) {
 		}
 	}
 	if opts.importAlbertKey && !opts.apply {
-		return opts, fmt.Errorf("--import-albert-key exige --apply ; l'aperçu n'enregistre aucun identifiant")
+		return opts, fmt.Errorf("--import-albert-key exige --apply ; la preview n'enregistre aucun identifiant")
 	}
 	return opts, nil
 }
@@ -68,7 +68,7 @@ func parseAlbertCodeImportArgs(args []string) (albertCodeImportOptions, error) {
 func albertCodeImportCmd(args []string) (int, error) {
 	if (len(args) == 1 && args[0] == "--help") || (len(args) == 2 && args[0] == "albert-code" && args[1] == "--help") {
 		fmt.Println("Usage : codebox import albert-code [--root PATH] [--apply] [--import-albert-key]")
-		fmt.Println("L'aperçu est en lecture seule. --apply écrit la configuration du projet ; --import-albert-key importe séparément une clé littérale prise en charge depuis .env.")
+		fmt.Println("La preview est en lecture seule. --apply écrit la configuration du projet ; --import-albert-key importe séparément une clé littérale prise en charge depuis .env.")
 		return 0, nil
 	}
 	opts, err := parseAlbertCodeImportArgs(args)
@@ -83,7 +83,7 @@ func albertCodeImportCmd(args []string) (int, error) {
 		catalogue, err := projectSkillCatalogueFn(context.Background())
 		if err != nil {
 			if opts.apply {
-				return 1, fmt.Errorf("résoudre les skills héritées par rapport au catalogue officiel épinglé : %w", err)
+				return 1, fmt.Errorf("résoudre les skills héritées par rapport au catalogue officiel pinné : %w", err)
 			}
 			plan.SkillCatalogueUnavailable = true
 			plan.ReviewItems = append(plan.ReviewItems, "catalogue officiel de skills indisponible ; les skills héritées ne peuvent pas être résolues")
@@ -108,7 +108,7 @@ func albertCodeImportCmd(args []string) (int, error) {
 	}
 	fmt.Print(plan.Format())
 	if !opts.apply {
-		fmt.Println("Aperçu seulement. Indiquez --apply pour écrire le manifeste et le fichier de verrouillage du projet codebox.")
+		fmt.Println("Preview seulement. Indiquez --apply pour écrire le manifeste et le fichier de verrouillage du projet codebox.")
 		fmt.Println("Aucun changement effectué.")
 		warnUnapprovedImportInputs(plan.Root)
 		return 0, nil
@@ -226,7 +226,7 @@ func mergeImportedProviders(plan codebox.AlbertCodeImport) error {
 		for _, existing := range us.Providers {
 			if existing.Kind == platform.Kind {
 				if existing.BaseURL != platform.BaseURL {
-					return fmt.Errorf("une plateforme compatible OpenAI est déjà configurée pour %s ; importer %s attacherait ses modèles au mauvais point d'accès. Supprimez ou alignez d'abord la plateforme existante", existing.BaseURL, platform.BaseURL)
+					return fmt.Errorf("une plateforme compatible OpenAI est déjà configurée pour %s ; importer %s attacherait ses modèles au mauvais endpoint. Supprimez ou alignez d'abord la plateforme existante", existing.BaseURL, platform.BaseURL)
 				}
 				configured = true
 				break
@@ -286,7 +286,7 @@ func validateImportedPlatforms(plan codebox.AlbertCodeImport) error {
 		for _, current := range existing {
 			if current.Kind == platform.Kind {
 				if current.BaseURL != platform.BaseURL {
-					return fmt.Errorf("une plateforme compatible OpenAI est déjà configurée pour %s ; importer %s attacherait ses modèles au mauvais point d'accès. Supprimez ou alignez d'abord la plateforme existante", current.BaseURL, platform.BaseURL)
+					return fmt.Errorf("une plateforme compatible OpenAI est déjà configurée pour %s ; importer %s attacherait ses modèles au mauvais endpoint. Supprimez ou alignez d'abord la plateforme existante", current.BaseURL, platform.BaseURL)
 				}
 				matched = true
 			}
@@ -367,7 +367,7 @@ func applyAlbertCodeImport(plan codebox.AlbertCodeImport, wizard codebox.InitWiz
 			}
 			return fmt.Errorf("réparer les instructions de skills gérées : %w", err)
 		}
-		fmt.Printf("Import existant et instructions de skills gérées réconciliés dans %s.\n", setupPlan.ManifestPath)
+		fmt.Printf("Import existant et instructions de skills gérées synchronisés dans %s.\n", setupPlan.ManifestPath)
 		return nil
 	}
 	if err := applyImportedProjectFn(wizard, setupPlan); err != nil {
@@ -451,7 +451,7 @@ func importMatchesManifest(expected codebox.InitAnswers, existing codebox.Projec
 	if existing.Runtime != string(expected.Runtime) || existing.Isolation != string(expected.Isolation) {
 		return false
 	}
-	if existing.Model != expected.Model || existing.SmallModel != expected.SmallModel || existing.CPUs != expected.CPUs || existing.MemoryMB != expected.MemoryMB {
+	if existing.Model != expected.Model || existing.CPUs != expected.CPUs || existing.MemoryMB != expected.MemoryMB {
 		return false
 	}
 	// The harness is compared through its resolver: a manifest that says

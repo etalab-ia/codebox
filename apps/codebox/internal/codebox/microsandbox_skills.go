@@ -61,7 +61,7 @@ func (m *MicrosandboxRuntime) installProjectSkills(ctx context.Context) error {
 			return fmt.Errorf("copie du skill %s dans la sandbox : %w", skill.ID, err)
 		}
 		if err := m.installOneProjectSkill(ctx, skill, archivePath); err != nil {
-			return fmt.Errorf("installation du skill épinglé %s dans la sandbox : %w", skill.ID, err)
+			return fmt.Errorf("installation du skill pinné %s dans la sandbox : %w", skill.ID, err)
 		}
 	}
 	return m.verifyProjectSkills(ctx)
@@ -116,7 +116,7 @@ func (m *MicrosandboxRuntime) preflightLocalOnlySkillInstructions(ctx context.Co
 	// The standing guidance alone is not a pin: only leftover pinned skills
 	// mean versioned instructions survived the switch to host-local skills.
 	if managedZoneHasSkillPins(zone) {
-		return fmt.Errorf("l'espace de travail de la sandbox contient encore des instructions de skills gérés versionnées, mais ce projet conserve désormais les skills localement sur le poste ; " +
+		return fmt.Errorf("le workspace de la sandbox contient encore des instructions de skills gérés versionnées, mais ce projet conserve désormais les skills localement sur le poste ; " +
 			"exportez d'abord les modifications locales de la sandbox avec 'codebox workspace export', puis lancez 'codebox workspace sync' pendant que la sandbox tourne. " +
 			"Si l'AGENTS.md du poste est absent ou exclu de la synchronisation, recréez avec 'codebox recreate'")
 	}
@@ -323,7 +323,7 @@ func (m *MicrosandboxRuntime) preflightGuestSkills(ctx context.Context, old gues
 			first = false
 			b.WriteString(shellQuote(marker))
 		}
-		b.WriteString(") ;; *) echo 'l’épinglage du skill géré diffère de la sélection approuvée' >&2; exit 1 ;; esac\n")
+		b.WriteString(") ;; *) echo 'la version pinnée du skill géré diffère de la sélection approuvée' >&2; exit 1 ;; esac\n")
 		b.WriteString(guestSkillDirectoryIntegrityScript("$dest"))
 		b.WriteString("fi\n")
 	}
@@ -387,7 +387,7 @@ func guestSkillDirectoryIntegrityScript(dest string) string {
 		"  if find \"" + dest + "\" ! -type f ! -type d | grep -q .; then echo 'un skill géré contient des entrées de système de fichiers non prises en charge' >&2; exit 1; fi\n" +
 		"  expected=$(($(wc -l < \"" + dest + "/.codebox-checksums\") + 2))\n" +
 		"  actual=$(find \"" + dest + "\" ! -type d | wc -l | tr -d '[:space:]')\n" +
-		"  if [ \"$actual\" != \"$expected\" ] || ! (cd \"" + dest + "\" && sha256sum -c .codebox-checksums >/dev/null 2>&1); then echo 'le contenu d’un skill géré a été modifié ; il est préservé et la réconciliation est refusée' >&2; exit 1; fi\n"
+		"  if [ \"$actual\" != \"$expected\" ] || ! (cd \"" + dest + "\" && sha256sum -c .codebox-checksums >/dev/null 2>&1); then echo 'le contenu d’un skill géré a été modifié ; il est préservé et la mise à jour est refusée' >&2; exit 1; fi\n"
 }
 
 func (m *MicrosandboxRuntime) installOneProjectSkill(ctx context.Context, skill SkillPackage, archivePath string) error {
@@ -400,7 +400,7 @@ func (m *MicrosandboxRuntime) installOneProjectSkill(ctx context.Context, skill 
 	b.WriteString("if [ -L \"$dest\" ]; then echo 'lien symbolique refusé au chemin de skill géré' >&2; exit 1; fi\n")
 	b.WriteString("if [ -e \"$dest\" ]; then\n")
 	b.WriteString("  if [ ! -d \"$dest\" ] || [ ! -f \"$dest/.codebox-source\" ]; then echo 'le chemin de skill géré entre en conflit avec des données utilisateur ; refus de l’écraser' >&2; exit 1; fi\n")
-	b.WriteString("  if [ \"$(cat -- \"$dest/.codebox-source\")\" != \"$marker\" ]; then echo 'l’épinglage du skill géré a changé ; recréez la sandbox après avoir exporté les modifications de la sandbox' >&2; exit 1; fi\n")
+	b.WriteString("  if [ \"$(cat -- \"$dest/.codebox-source\")\" != \"$marker\" ]; then echo 'la version pinnée du skill géré a changé ; recréez la sandbox après avoir exporté les modifications de la sandbox' >&2; exit 1; fi\n")
 	b.WriteString(guestSkillDirectoryIntegrityScript("$dest"))
 	b.WriteString("  rm -f -- \"$archive\"; exit 0\nfi\n")
 	b.WriteString("if ! (cd \"$(dirname \"$archive\")\" && printf '%s  %s\\n' ")
@@ -483,12 +483,12 @@ func (m *MicrosandboxRuntime) verifyProjectSkills(ctx context.Context) (err erro
 		// A skill reported more than once is a real response anomaly, not a
 		// cold-start race; surface it immediately rather than retrying.
 		if dup := firstDuplicate(expected, returned); dup != "" {
-			return fmt.Errorf("vérification de la découverte des skills dans la sandbox : OpenCode signale le skill épinglé %q plus d'une fois", dup)
+			return fmt.Errorf("vérification de la découverte des skills dans la sandbox : OpenCode signale le skill pinné %q plus d'une fois", dup)
 		}
 		if len(missing) == 0 {
 			return nil
 		}
-		problem = fmt.Errorf("vérification de la découverte des skills dans la sandbox : OpenCode n'a pas découvert le skill épinglé %q", missing[0])
+		problem = fmt.Errorf("vérification de la découverte des skills dans la sandbox : OpenCode n'a pas découvert le skill pinné %q", missing[0])
 		if attempt == msbLaunchAttempts {
 			break
 		}
@@ -593,7 +593,7 @@ func (m *MicrosandboxRuntime) verifyPiProjectSkills(ctx context.Context) error {
 		b.WriteString(guestSkillDirectoryIntegrityScript("$dest"))
 	}
 	if err := m.guestShell(ctx, b.String()); err != nil {
-		return fmt.Errorf("vérification des skills épinglés dans la sandbox : %w", err)
+		return fmt.Errorf("vérification des skills pinnés dans la sandbox : %w", err)
 	}
 	return nil
 }

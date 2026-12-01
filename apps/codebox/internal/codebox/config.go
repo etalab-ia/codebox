@@ -211,8 +211,8 @@ func WarnIgnoredDotenv(w io.Writer) {
 		}
 		fmt.Fprintf(w, "Attention : %s n'a pas été lu : codebox ne charge plus .env automatiquement.\n"+
 			"      Les variables exportées restent prises en compte. Pour voir son contenu et où va\n"+
-			"      chaque valeur : 'codebox config import-env %s' (aperçu seulement ; la clé Albert\n"+
-			"      se range dans le magasin d'identifiants : 'codebox auth add albert').\n", shown, shown)
+			"      chaque valeur : 'codebox config import-env %s' (preview seulement ; la clé Albert\n"+
+			"      se range dans le trousseau : 'codebox auth add albert').\n", shown, shown)
 		break
 	}
 }

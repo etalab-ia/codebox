@@ -112,13 +112,13 @@ func BuildBaseTemplate(ctx context.Context, r Runner, spec BaseTemplateSpec, mar
 		return fmt.Errorf("échec de limactl start pour %s : %w", spec.Name, err)
 	}
 
-	fmt.Fprintf(out, "Provisionnement de %s...\n", spec.Name)
+	fmt.Fprintf(out, "Provisioning de %s...\n", spec.Name)
 	// The script is piped on stdin and runs as the guest user, using sudo
 	// internally. A regular user matters: OpenCode installs under $HOME, which
 	// would be root's home if the script ran as root.
 	if err := runStdinOK(r, ctx, strings.NewReader(script), "limactl", "shell", spec.Name, "sh", "-s"); err != nil {
 		_ = DeleteBaseTemplate(ctx, r, spec.Name)
-		return fmt.Errorf("échec du provisionnement de %s : %w", spec.Name, err)
+		return fmt.Errorf("échec du provisioning de %s : %w", spec.Name, err)
 	}
 
 	fmt.Fprintf(out, "Arrêt de %s...\n", spec.Name)

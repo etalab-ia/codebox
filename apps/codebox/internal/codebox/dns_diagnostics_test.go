@@ -395,11 +395,11 @@ func TestDiagnosticsReportsLinkLocalIPv6HostDNS(t *testing.T) {
 	}.Collect(context.Background())
 	var found bool
 	for _, sec := range report.Sections {
-		if sec.Title != "Capacité de l'hôte" {
+		if sec.Title != "Capacité du poste" {
 			continue
 		}
 		for _, item := range sec.Items {
-			if item.Name == "DNS de l'hôte" {
+			if item.Name == "DNS du poste" {
 				found = true
 				if item.Status != DiagnosticWarn {
 					t.Fatalf("host DNS status = %v, want warn", item.Status)
@@ -411,6 +411,6 @@ func TestDiagnosticsReportsLinkLocalIPv6HostDNS(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatal("missing DNS de l'hôte item in diagnostics report")
+		t.Fatal("missing DNS du poste item in diagnostics report")
 	}
 }

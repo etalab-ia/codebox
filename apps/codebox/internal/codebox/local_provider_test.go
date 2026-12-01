@@ -54,12 +54,16 @@ func TestResolveLocalProviderValidation(t *testing.T) {
 	}
 }
 
-func TestResolveProvidersRequiresRemoteAlongsideLocal(t *testing.T) {
-	// Local alone is refused: main agent model must stay on a remote provider.
-	if _, err := ResolveProviders([]ProviderSettings{
-		{Kind: ProviderLocal, BaseURL: "http://localhost:11434/v1"},
-	}); err == nil {
-		t.Fatal("local provider alone must be rejected")
+func TestResolveProvidersAllowsLocalAloneAndAlongsideRemote(t *testing.T) {
+	// Local alone is accepted as a first-class provider (#564).
+	localOnly, err := ResolveProviders([]ProviderSettings{
+		{Kind: ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
+	})
+	if err != nil {
+		t.Fatalf("ResolveProviders local-only: %v", err)
+	}
+	if len(localOnly) != 1 || localModelPortFor(localOnly) != 11434 {
+		t.Fatalf("local-only resolved = %+v, port = %d", localOnly, localModelPortFor(localOnly))
 	}
 
 	// Local with a credentialRef is refused.
@@ -154,12 +158,9 @@ func TestMSBNetworkConfigAllowsOnlyLocalModelHostAndPort(t *testing.T) {
 	}
 }
 
-func TestComposeConfigContentLocalSmallModelOnly(t *testing.T) {
-	// Valid: main model on Albert, small_model on local.
+func TestComposeConfigContentLocalAsFirstClassProvider(t *testing.T) {
 	content, err := ComposeConfigContent(ManagedOverlay{
-		AlbertEnabled: true,
-		Model:         "albert/deepseek-v4-flash",
-		SmallModel:    "local/qwen2.5:3b",
+		Model: "local/qwen2.5:3b",
 		Providers: []ProviderOverlay{{
 			Kind:    string(ProviderLocal),
 			Name:    "Ollama",
@@ -168,16 +169,22 @@ func TestComposeConfigContentLocalSmallModelOnly(t *testing.T) {
 		}},
 	})
 	if err != nil {
-		t.Fatalf("ComposeConfigContent with local small_model: %v", err)
+		t.Fatalf("ComposeConfigContent with local main model: %v", err)
 	}
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(content), &parsed); err != nil {
 		t.Fatal(err)
 	}
-	if parsed["small_model"] != "local/qwen2.5:3b" {
-		t.Fatalf("small_model = %v", parsed["small_model"])
+	if parsed["model"] != "local/qwen2.5:3b" {
+		t.Fatalf("model = %v", parsed["model"])
+	}
+	if _, hasSmall := parsed["small_model"]; hasSmall {
+		t.Fatalf("small_model should not be emitted: %v", parsed["small_model"])
 	}
 	providers, _ := parsed["providers"].(map[string]any)
+	if _, hasAlbert := providers["albert"]; hasAlbert {
+		t.Fatalf("local-only OpenCode config leaked Albert provider: %v", providers)
+	}
 	localProv, _ := providers["local"].(map[string]any)
 	settings, _ := localProv["settings"].(map[string]any)
 	if settings["baseURL"] != "http://host.microsandbox.internal:11434/v1" {
@@ -185,14 +192,6 @@ func TestComposeConfigContentLocalSmallModelOnly(t *testing.T) {
 	}
 	if _, hasKey := settings["apiKey"]; hasKey {
 		t.Fatalf("keyless local provider must omit apiKey, got %v", settings["apiKey"])
-	}
-
-	// Refused: local model as main agent model.
-	if _, err := ComposeConfigContent(ManagedOverlay{
-		AlbertEnabled: true,
-		Model:         "local/qwen2.5:3b",
-	}); err == nil || !strings.Contains(err.Error(), "small_model") {
-		t.Fatalf("local main model = %v, want small_model-only error", err)
 	}
 }
 
@@ -265,25 +264,14 @@ func TestResolveProviderWithHonorsKeylessLocalProvider(t *testing.T) {
 	}
 }
 
-func TestComposeConfigContentSkipsLocalForDefaultMainModel(t *testing.T) {
-	// Even when local appears before a remote provider and Model is empty,
-	// EffectiveOverlay must never select a local model as the main agent model.
+func TestComposeConfigContentDefaultsToLocalModelWhenLocalOnly(t *testing.T) {
 	content, err := ComposeConfigContent(ManagedOverlay{
-		Providers: []ProviderOverlay{
-			{
-				Kind:    string(ProviderLocal),
-				Name:    "Ollama",
-				BaseURL: LocalGuestBaseURL(11434),
-				Models:  []ProviderModelConfig{{ID: "qwen2.5:3b", Name: "qwen2.5:3b"}},
-			},
-			{
-				Kind:      string(ProviderMistral),
-				Name:      "Mistral AI",
-				BaseURL:   "https://api.mistral.ai/v1",
-				APIKeyEnv: MistralAPIKeyEnv,
-				Models:    []ProviderModelConfig{{ID: "mistral-large-latest", Name: "mistral-large-latest"}},
-			},
-		},
+		Providers: []ProviderOverlay{{
+			Kind:    string(ProviderLocal),
+			Name:    "Ollama",
+			BaseURL: LocalGuestBaseURL(11434),
+			Models:  []ProviderModelConfig{{ID: "qwen2.5:3b", Name: "qwen2.5:3b"}},
+		}},
 	})
 	if err != nil {
 		t.Fatalf("ComposeConfigContent: %v", err)
@@ -292,8 +280,8 @@ func TestComposeConfigContentSkipsLocalForDefaultMainModel(t *testing.T) {
 	if err := json.Unmarshal([]byte(content), &parsed); err != nil {
 		t.Fatal(err)
 	}
-	if parsed["model"] != "mistral/mistral-large-latest" {
-		t.Fatalf("default main model = %v, want mistral/mistral-large-latest (must skip local)", parsed["model"])
+	if parsed["model"] != "local/qwen2.5:3b" {
+		t.Fatalf("default main model = %v, want local/qwen2.5:3b", parsed["model"])
 	}
 }
 
@@ -301,11 +289,11 @@ func TestInitReviewsShowLocalModelServerAndPort(t *testing.T) {
 	localPS := ProviderSettings{Kind: ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"}
 	plan := InitPlan{
 		Answers: InitAnswers{
-			Root:       "/tmp/project",
-			Runtime:    RuntimeMicrosandbox,
-			Isolation:  IsolationFull,
-			SmallModel: "local/qwen2.5:3b",
-			Providers:  []ProviderSettings{{Kind: ProviderAlbert}, localPS},
+			Root:      "/tmp/project",
+			Runtime:   RuntimeMicrosandbox,
+			Isolation: IsolationFull,
+			Model:     "local/qwen2.5:3b",
+			Providers: []ProviderSettings{{Kind: ProviderAlbert}, localPS},
 		},
 		GuestCPUs:     2,
 		GuestMemoryMB: 4096,
@@ -317,13 +305,13 @@ func TestInitReviewsShowLocalModelServerAndPort(t *testing.T) {
 		},
 	}
 	interactive := FormatInteractiveInitReview(plan)
-	for _, want := range []string{"Serveur local", "Ollama", "http://localhost:11434/v1", "port hôte 11434"} {
+	for _, want := range []string{"Serveur local", "Ollama", "http://localhost:11434/v1", "port du poste 11434"} {
 		if !strings.Contains(interactive, want) {
 			t.Fatalf("interactive review missing %q:\n%s", want, interactive)
 		}
 	}
 	plain := FormatInitReview(plan)
-	for _, want := range []string{"serveur local", "Ollama", "http://localhost:11434/v1", "port hôte 11434"} {
+	for _, want := range []string{"serveur local", "Ollama", "http://localhost:11434/v1", "port du poste 11434"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("plain review missing %q:\n%s", want, plain)
 		}
@@ -340,7 +328,7 @@ func TestDiagnosticsReportsLocalModelServerReachability(t *testing.T) {
 	if err := WriteProjectManifest(DefaultFS, ProjectManifestPath(root), ProjectManifest{
 		SchemaVersion: 8,
 		Runtime:       string(RuntimeMicrosandbox),
-		SmallModel:    "local/qwen2.5:3b",
+		Model:         "local/qwen2.5:3b",
 		Providers: []ProviderSettings{
 			{Kind: ProviderAlbert},
 			{Kind: ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
@@ -429,5 +417,65 @@ func TestDetectLocalModelServersProbesConcurrently(t *testing.T) {
 	found := DetectLocalModelServers(ctx, client)
 	if len(found) != 1 || found[0].Port != 8080 || found[0].Name != "llama.cpp" || len(found[0].Models) != 1 || found[0].Models[0] != "qwen2.5:3b" {
 		t.Fatalf("DetectLocalModelServers with stalled earlier ports = %+v, want llama.cpp on 8080", found)
+	}
+}
+
+func TestMicrosandboxLocalOnlyCreatesWithoutSecretRotationAndOpensOnlyLocalPort(t *testing.T) {
+	localProviders, err := ResolveProviders([]ProviderSettings{
+		{Kind: ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
+	})
+	if err != nil {
+		t.Fatalf("ResolveProviders local-only: %v", err)
+	}
+	client := &fakeMSBClient{
+		execDefault: &fakeMSBExecResult{code: msbPrepareReady},
+	}
+	rt := NewMicrosandboxRuntime(Config{
+		WorkspaceDir: t.TempDir(),
+		Harness:      HarnessPi,
+		Isolation:    IsolationFull,
+		Providers:    localProviders,
+		StartTimeout: time.Second,
+	})
+	rt.OpenCodeOverlay = ManagedOverlay{
+		Model: "local/qwen2.5:3b",
+		Providers: []ProviderOverlay{{
+			Kind:    string(ProviderLocal),
+			Name:    "Ollama",
+			BaseURL: LocalGuestBaseURL(11434),
+			Models:  []ProviderModelConfig{{ID: "qwen2.5:3b", Name: "qwen2.5:3b"}},
+		}},
+	}
+	rt.Client = client
+	rt.StateDir = t.TempDir()
+	if err := rt.startInstanceWithBackendPreflight(context.Background(), nil, func() error { return nil }); err != nil {
+		t.Fatalf("startInstanceWithBackendPreflight local-only: %v", err)
+	}
+	if client.created == nil {
+		t.Fatal("expected Create to be called")
+	}
+	if client.created.LocalModelPort != 11434 {
+		t.Fatalf("created.LocalModelPort = %d, want 11434", client.created.LocalModelPort)
+	}
+	if len(client.created.Bindings) != 0 {
+		t.Fatalf("local-only created.Bindings = %+v, want empty", client.created.Bindings)
+	}
+	for _, call := range client.calls {
+		if strings.HasPrefix(call, "rotate ") {
+			t.Fatalf("local-only Microsandbox with zero bindings must not call RotateSecretsLive; calls = %v", client.calls)
+		}
+	}
+	rawPi := client.created.Env["CODEBOX_PI_MODELS_JSON"]
+	if rawPi == "" {
+		t.Fatalf("local-only Pi sandbox missing CODEBOX_PI_MODELS_JSON in env: %+v", client.created.Env)
+	}
+	var piDoc map[string]any
+	if err := json.Unmarshal([]byte(rawPi), &piDoc); err != nil {
+		t.Fatalf("invalid CODEBOX_PI_MODELS_JSON: %v", err)
+	}
+	providers, _ := piDoc["providers"].(map[string]any)
+	localEntry, _ := providers["local"].(map[string]any)
+	if localEntry["baseUrl"] != LocalGuestBaseURL(11434) || localEntry["apiKey"] != "local" {
+		t.Fatalf("Pi local provider entry = %+v", localEntry)
 	}
 }

@@ -184,7 +184,12 @@ func (u *LaunchUX) LaunchLine() string {
 	if u.IsFirstStart() {
 		return "  Premier démarrage : installation des outils, " + LaunchDurationPhrase(u.TimingStore, u.TimingKey, LaunchCold) + "."
 	}
-	return "  Démarrage : " + LaunchDurationPhrase(u.TimingStore, u.TimingKey, LaunchWarm) + "."
+	if u.TimingStore != nil {
+		if _, _, ok := u.TimingStore.Observation(u.TimingKey, LaunchWarm); ok {
+			return "  Démarrage : " + LaunchDurationPhrase(u.TimingStore, u.TimingKey, LaunchWarm) + "."
+		}
+	}
+	return "  Démarrage de la sandbox…"
 }
 
 // Observe records the complete successful runtime start, including reconciliation.
@@ -274,15 +279,20 @@ func (u *LaunchUX) agentLine() string {
 func (u *LaunchUX) transferLine() string {
 	var excluded []string
 	if u.dotenvExcluded > 0 {
-		excluded = append(excluded, fmt.Sprintf("%d fichiers .env", u.dotenvExcluded))
+		excluded = append(excluded, pluralFrench(u.dotenvExcluded, "fichier .env", "fichiers .env"))
 	}
 	if u.secretExcluded > 0 {
-		excluded = append(excluded, fmt.Sprintf("%d fichiers sensibles", u.secretExcluded))
+		excluded = append(excluded, pluralFrench(u.secretExcluded, "fichier sensible", "fichiers sensibles"))
 	}
+	copied := pluralFrench(u.copiedFiles, "fichier", "fichiers")
 	if len(excluded) == 0 {
-		return fmt.Sprintf("Copie du projet (%d fichiers)", u.copiedFiles)
+		return fmt.Sprintf("Copie du projet (%s)", copied)
 	}
-	return fmt.Sprintf("Copie du projet (%d fichiers ; %s exclus)", u.copiedFiles, strings.Join(excluded, " et "))
+	excludedWord := "exclus"
+	if u.dotenvExcluded+u.secretExcluded == 1 {
+		excludedWord = "exclu"
+	}
+	return fmt.Sprintf("Copie du projet (%s ; %s %s)", copied, strings.Join(excluded, " et "), excludedWord)
 }
 
 // SecretsUnscanned reports whether the secret detector failed to run during the

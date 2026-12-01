@@ -76,7 +76,7 @@ func TestVerifySHA256(t *testing.T) {
 	if err := verifySHA256(bytes.NewReader(data), digest); err != nil {
 		t.Fatalf("verifySHA256(valid): %v", err)
 	}
-	if err := verifySHA256(strings.NewReader("corrupted runtime"), digest); err == nil || !strings.Contains(err.Error(), "SHA-256 non concordante") {
+	if err := verifySHA256(strings.NewReader("corrupted runtime"), digest); err == nil || !strings.Contains(err.Error(), "hash SHA-256 non concordant") {
 		t.Fatalf("verifySHA256(corrupt) = %v, want mismatch", err)
 	}
 }
@@ -107,7 +107,7 @@ func TestCorruptedMSBRuntimeIsRejectedBeforeExtraction(t *testing.T) {
 	})}
 
 	err := downloadAndInstallMSBRuntime(context.Background(), client, home, artifact)
-	if err == nil || !strings.Contains(err.Error(), "SHA-256 non concordante") {
+	if err == nil || !strings.Contains(err.Error(), "hash SHA-256 non concordant") {
 		t.Fatalf("downloadAndInstallMSBRuntime = %v, want checksum mismatch", err)
 	}
 	if _, err := os.Stat(filepath.Join(home, "bin", artifact.msbName)); !os.IsNotExist(err) {

@@ -25,7 +25,7 @@ func portsCommand(args []string) (int, error) {
 			return 1, fmt.Errorf("configuration des ports du projet invalide : %w", err)
 		}
 		if len(pm.Ports) == 0 {
-			fmt.Println("Aucun port d'aperçu publié par défaut. Ajoutez-en un à la demande avec 'codebox ports add <port>'.")
+			fmt.Println("Aucun port de preview publié par défaut. Ajoutez-en un à la demande avec 'codebox ports add <port>'.")
 			return 0, nil
 		}
 		for _, p := range pm.Ports {
@@ -68,7 +68,7 @@ func portsCommand(args []string) (int, error) {
 		}
 		for _, p := range ports {
 			if p.Host == host {
-				return 2, fmt.Errorf("le port hôte %d est déjà configuré ; supprimez-le avant de le remapper", host)
+				return 2, fmt.Errorf("le port du poste %d est déjà configuré ; supprimez-le avant de le remapper", host)
 			}
 		}
 		ports = append(ports, codebox.PortMapping{Host: host, Guest: guest})
@@ -87,7 +87,7 @@ func portsCommand(args []string) (int, error) {
 			filtered = append(filtered, p)
 		}
 		if !found {
-			return 1, fmt.Errorf("le port hôte %d n'est pas configuré", host)
+			return 1, fmt.Errorf("le port du poste %d n'est pas configuré", host)
 		}
 		ports = filtered
 	}
@@ -97,8 +97,8 @@ func portsCommand(args []string) (int, error) {
 	if err := codebox.WriteProjectPorts(codebox.DefaultFS, path, ports); err != nil {
 		return 1, err
 	}
-	fmt.Printf("Enregistré %d correspondance(s) de port d'aperçu dans %s.\n", len(ports), path)
-	fmt.Println("Les changements ne s'appliquent qu'à la création de la machine Microsandbox ; un redémarrage ordinaire ne les appliquera pas.")
+	fmt.Printf("Enregistré %d correspondance(s) de port de preview dans %s.\n", len(ports), path)
+	fmt.Println("Les changements ne s'appliquent qu'à la création de la sandbox Microsandbox ; un redémarrage ordinaire ne les appliquera pas.")
 	fmt.Println("Pour les appliquer, lancez 'codebox recreate --microsandbox' après avoir confirmé que les fichiers et sessions propres à la sandbox peuvent être perdus.")
 	return 0, nil
 }

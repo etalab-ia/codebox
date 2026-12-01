@@ -36,7 +36,7 @@ func GitHubOriginForProject(ctx context.Context, root string) (GitHubRemote, err
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	out, err := cmd.Output()
 	if err != nil {
-		return GitHubRemote{}, fmt.Errorf("le projet n'a pas de dépôt distant d'origine lisible ; configurez une origine GitHub.com pour activer le flux de travail GitHub de la sandbox")
+		return GitHubRemote{}, fmt.Errorf("le projet n'a pas de repo distant d'origine lisible ; configurez une origine GitHub.com pour activer le flux de travail GitHub de la sandbox")
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if len(lines) != 1 || strings.TrimSpace(lines[0]) == "" {
@@ -55,13 +55,13 @@ func ParseGitHubRemote(raw string) (GitHubRemote, error) {
 	case strings.HasPrefix(raw, "ssh://"):
 		u, err := url.Parse(raw)
 		if err != nil || !strings.EqualFold(u.Hostname(), "github.com") || (u.Port() != "" && u.Port() != "22") || u.RawQuery != "" || u.Fragment != "" {
-			return GitHubRemote{}, fmt.Errorf("l'origine n'est pas un dépôt distant GitHub.com pris en charge")
+			return GitHubRemote{}, fmt.Errorf("l'origine n'est pas un repo distant GitHub.com pris en charge")
 		}
 		path = u.EscapedPath()
 	case strings.HasPrefix(raw, "https://"):
 		u, err := url.Parse(raw)
 		if err != nil || !strings.EqualFold(u.Hostname(), "github.com") || (u.Port() != "" && u.Port() != "443") || u.RawQuery != "" || u.Fragment != "" {
-			return GitHubRemote{}, fmt.Errorf("l'origine n'est pas un dépôt distant GitHub.com pris en charge")
+			return GitHubRemote{}, fmt.Errorf("l'origine n'est pas un repo distant GitHub.com pris en charge")
 		}
 		path = u.EscapedPath()
 	default:
@@ -72,7 +72,7 @@ func ParseGitHubRemote(raw string) (GitHubRemote, error) {
 	path = strings.Trim(path, "/")
 	parts := strings.Split(path, "/")
 	if len(parts) != 2 {
-		return GitHubRemote{}, fmt.Errorf("l'origine GitHub doit désigner exactement un propriétaire et un dépôt")
+		return GitHubRemote{}, fmt.Errorf("l'origine GitHub doit désigner exactement un propriétaire et un repo")
 	}
 	owner, err := url.PathUnescape(parts[0])
 	if err != nil || !validGitHubOwner(owner) {
@@ -80,7 +80,7 @@ func ParseGitHubRemote(raw string) (GitHubRemote, error) {
 	}
 	repo, err := url.PathUnescape(parts[1])
 	if err != nil || !validGitHubRepo(repo) {
-		return GitHubRemote{}, fmt.Errorf("l'origine GitHub contient un nom de dépôt invalide")
+		return GitHubRemote{}, fmt.Errorf("l'origine GitHub contient un nom de repo invalide")
 	}
 	slug := owner + "/" + repo
 	return GitHubRemote{URL: "https://github.com/" + slug + ".git", Repo: slug}, nil
@@ -425,8 +425,8 @@ func githubSnapshotBranchScript(workspace string, remote GitHubRemote, baseBranc
 		"; if [ \"$tree\" != \"$base_tree\" ]; then " +
 		"printf '%s\\n' 'GitHub : la copie locale contient des fichiers nouveaux ou modifiés par rapport à la branche distante par défaut. Leur publication n’a pas été approuvée :' >&2; " +
 		"git -c core.quotePath=true diff-tree --no-commit-id --name-status -r \"$base_tree\" \"$tree\" >&2; " +
-		"printf '%s\\n' 'Aucune branche publiable ni aucun commit automatique n’a été créé. Relisez ces changements sur votre poste : commitez et poussez les fichiers souhaités, puis relancez « codebox ».' " +
-		"'Pour travailler sans publication GitHub : codebox bindings revoke github. La commande codebox workspace apply récupère les modifications non commitées, pas les commits de l’invité. Sauvegardez aussi ces commits avant toute recréation.' >&2; exit 1; fi" +
+		"printf '%s\\n' 'Aucune branche publiable ni aucun commit automatique n’a été créé. Relisez ces changements sur votre poste : commitez et pushez les fichiers souhaités, puis relancez « codebox ».' " +
+		"'Pour travailler sans publication GitHub : codebox bindings revoke github. La commande codebox workspace apply récupère les modifications non commitées, pas les commits de la sandbox. Sauvegardez aussi ces commits avant toute recréation.' >&2; exit 1; fi" +
 		"; config=$(git rev-parse --git-path config); temp_config=$(mktemp \"$config.codebox.XXXXXX\"); cp \"$config\" \"$temp_config\"" +
 		"; git config --file \"$temp_config\" remote.origin.url " + shellQuote(remote.URL) +
 		"; git config --file \"$temp_config\" remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'" +

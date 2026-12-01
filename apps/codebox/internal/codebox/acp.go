@@ -33,7 +33,7 @@ type msbACPStreamClient interface {
 // the policy layer mediates client capabilities and session paths.
 func (m *MicrosandboxRuntime) RunACP(ctx context.Context, stdin io.ReadCloser, stdout, stderr io.Writer) error {
 	if m.cfg.EffectiveHarness() != HarnessOpenCode {
-		return fmt.Errorf("ACP nécessite OpenCode ; le harnais %s n'a pas de point d'entrée ACP pris en charge", m.cfg.EffectiveHarness())
+		return fmt.Errorf("ACP nécessite OpenCode ; l'agent %s n'a pas de point d'entrée ACP pris en charge", m.cfg.EffectiveHarness())
 	}
 	if m.cfg.Isolation != IsolationFull {
 		return fmt.Errorf("ACP nécessite l'isolation full")
@@ -62,7 +62,7 @@ func relayACP(ctx context.Context, stream msbACPStream, stdin io.ReadCloser, std
 
 	sink := stream.TakeStdin()
 	if sink == nil {
-		return fmt.Errorf("le flux ACP invité n'a pas de stdin")
+		return fmt.Errorf("le flux ACP de la sandbox n'a pas de stdin")
 	}
 	relayCtx, cancelRelay := context.WithCancelCause(ctx)
 	defer cancelRelay(nil)
@@ -109,10 +109,10 @@ func relayACP(ctx context.Context, stream msbACPStream, stdin io.ReadCloser, std
 				if cause := context.Cause(relayCtx); cause != nil {
 					return terminateACP(stream, fmt.Errorf("annulation du flux ACP : %w", cause))
 				}
-				return terminateACP(stream, fmt.Errorf("réception du flux ACP invité : %w", result.err))
+				return terminateACP(stream, fmt.Errorf("réception du flux ACP de la sandbox : %w", result.err))
 			}
 			if result.event == nil {
-				return terminateACP(stream, fmt.Errorf("réception d'un événement ACP invité vide"))
+				return terminateACP(stream, fmt.Errorf("réception d'un événement ACP de la sandbox vide"))
 			}
 			event := result.event
 			switch event.Kind {
@@ -127,22 +127,22 @@ func relayACP(ctx context.Context, stream msbACPStream, stdin io.ReadCloser, std
 					return terminateACP(stream, fmt.Errorf("écriture des diagnostics ACP : %w", err))
 				}
 			case msb.ExecEventFailed:
-				return fmt.Errorf("démarrage du processus ACP invité : %s", acpFailureMessage(event.Failure))
+				return fmt.Errorf("démarrage du processus ACP de la sandbox : %s", acpFailureMessage(event.Failure))
 			case msb.ExecEventStdinError:
-				return terminateACP(stream, fmt.Errorf("entrée du processus ACP invité : %s", acpFailureMessage(event.Failure)))
+				return terminateACP(stream, fmt.Errorf("entrée du processus ACP de la sandbox : %s", acpFailureMessage(event.Failure)))
 			case msb.ExecEventExited:
 				exited = true
 				exitCode = event.ExitCode
 			case msb.ExecEventDone:
 				if !exited {
-					return fmt.Errorf("le flux ACP invité s'est terminé sans statut de sortie")
+					return fmt.Errorf("le flux ACP de la sandbox s'est terminé sans statut de sortie")
 				}
 				if exitCode != 0 {
 					return fmt.Errorf("le processus ACP OpenCode s'est terminé avec le code %d", exitCode)
 				}
 				return nil
 			default:
-				return terminateACP(stream, fmt.Errorf("événement ACP invité inconnu : %v", event.Kind))
+				return terminateACP(stream, fmt.Errorf("événement ACP de la sandbox inconnu : %v", event.Kind))
 			}
 			startRecv()
 		}
@@ -182,7 +182,7 @@ func terminateACP(stream msbACPStream, cause error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), acpCleanupTimeout)
 	defer cancel()
 	if err := stream.Kill(ctx); err != nil {
-		return errors.Join(cause, fmt.Errorf("arrêt du processus ACP invité : %w", err))
+		return errors.Join(cause, fmt.Errorf("arrêt du processus ACP de la sandbox : %w", err))
 	}
 	return cause
 }

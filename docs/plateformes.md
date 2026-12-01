@@ -6,7 +6,7 @@ Ce document distingue deux choses qu'il est tentant de confondre :
   télécharger et le vérifier, et la compilation comme les tests passent en
   intégration continue ;
 - **qualifié** : une microVM a réellement démarré sur cette plateforme, avec une
-  preuve exécutée et conservée dans le dépôt.
+  preuve exécutée et conservée dans le repo.
 
 Une plateforme peut être prise en charge sans être qualifiée. C'est le cas de
 toutes sauf macOS arm64, Linux amd64 et Linux arm64 aujourd'hui. Aucun résultat de compilation ne remplace
@@ -26,38 +26,38 @@ tâches.
 | macOS Intel (`darwin/amd64`) | **non** | — | — |
 
 macOS Intel n'est pas une plateforme prise en charge, et ne doit pas être
-annoncée comme telle : la version épinglée du runtime ne publie aucun artefact
+annoncée comme telle : la version pinnée du runtime ne publie aucun artefact
 `darwin-x86_64`, ni binaire `msb`, ni bibliothèque FFI `darwin-amd64`. codebox
 refuse donc explicitement cette combinaison plutôt que d'échouer plus tard, et
 un test le vérifie (`msbRuntimeArtifactFor`).
 
-Les cinq combinaisons prises en charge ont une empreinte SHA256 épinglée dans
+Les cinq combinaisons prises en charge ont un hash SHA256 pinné dans
 `apps/codebox/internal/codebox/msb_runtime_install.go` : le runtime téléchargé est vérifié
 avant d'être extrait, et une version publiée différente n'est pas adoptée
 silencieusement.
 
 Le 2026-10-28, un spike sur un hôte dédié Scaleway Elastic Metal sous Windows
 Server 2025 amd64 a démarré une microVM Alpine réelle via WHP avec le runtime
-0.7.11 vérifié. Le parcours codebox a aussi créé le workspace invité scellé,
+0.7.11 vérifié. Le parcours codebox a aussi créé le workspace isolé de la sandbox,
 exclu le fichier dotenv factice et conservé les fichiers après arrêt/redémarrage.
 Ce spike n'est **pas** une qualification complète de #77 : l'édition testée
 diffère des cibles Windows 10/11 du protocole actuel, et le lancement OpenCode
 est bloqué par #292. Voir `apps/codebox/tests/integration/qualification/windows-amd64/`.
 Windows arm64 reste non testé (#291).
 
-## Magasins d'identifiants natifs
+## Trousseaux natifs
 
-Le magasin est une question distincte du runtime : il vit sur l'hôte et ne
+Le trousseau est une question distincte du runtime : il vit sur le poste et ne
 dépend pas de la virtualisation. C'est pourquoi sa matrice se qualifie
 séparément.
 
-| Plateforme | Adaptateur | Contrat de l'adaptateur testé | Magasin réel exercé |
+| Plateforme | Adaptateur | Contrat de l'adaptateur testé | Trousseau réel exercé |
 | --- | --- | --- | --- |
 | macOS | Trousseau (`security`) | oui | **oui** |
 | Linux | Secret Service (`secret-tool`) | oui | **oui** |
 | Windows | Credential Manager (PowerShell, P/Invoke `advapi32`) | oui | non (résultats mixtes) |
 
-Le vrai magasin Windows a été exercé le 2026-10-28 dans une session PowerShell
+Le vrai trousseau Windows a été exercé le 2026-10-28 dans une session PowerShell
 interactive sur Windows Server 2025. Une exécution a réussi `put` / `get` /
 `remove`, la rotation et l'absence, mais une autre a échoué à la lecture
 immédiate après écriture ; les sessions SSH ont ignoré le test après refus de
@@ -71,7 +71,7 @@ trousseau `login` n'est pas déverrouillable) : les transcripts
 `darwin-arm64-run-1.txt` et `darwin-arm64-run-2.txt` sous
 `apps/codebox/tests/integration/credentials/evidence/` montrent `put` / `get` / `remove`,
 rotation et retrait d'élément absent, exécutés deux fois de suite contre la
-révision qualifiée. Le magasin Linux est qualifié depuis le même jour, sur
+révision qualifiée. Le trousseau Linux est qualifié depuis le même jour, sur
 amd64 comme sur arm64 : transcripts `--- PASS` conservés
 (`linux-amd64-run-1.txt`, `linux-amd64-run-2.txt`,
 `linux-arm64-run-1.txt`, `linux-arm64-run-2.txt`), obtenus dans une session
@@ -79,10 +79,10 @@ D-Bus avec `gnome-keyring-daemon` déverrouillé. Hors session, le test
 `TestRealStorePutGetRemoveRoundTrip` ne s'ignore pas : il **échoue** sur un
 hôte Linux sans tête où la collection est verrouillée
 (`linux-amd64-nosession.txt`, `linux-arm64-nosession.txt`), parce que la
-sonde de disponibilité est en lecture seule et déclare le magasin
+sonde de disponibilité est en lecture seule et déclare le trousseau
 « accessible » alors que les écritures échouent. Un transcript qui échoue
 ainsi n'est pas une régression du produit mais il n'est pas une preuve non
-plus : seule une exécution passante sur un magasin réellement utilisable
+plus : seule une exécution passante sur un trousseau réellement utilisable
 qualifie la ligne. Sur un poste avec une session ouverte, la commande de
 preuve reste `go -C apps/codebox test ./internal/codebox/ -run TestRealStore -v` ; un test
 ignoré n'est pas une preuve.
@@ -98,16 +98,16 @@ Le contrat testé partout est celui qui compte pour la confidentialité : la
 valeur ne passe jamais par argv — elle est écrite sur l'entrée standard de
 `secret-tool` sous Linux, et sur celle de PowerShell sous Windows, où le script
 est transmis encodé pour qu'une liste de processus ne montre rien du secret —
-et les échecs du magasin sont traduits en états explicites plutôt qu'en silence.
+et les échecs du trousseau sont traduits en états explicites plutôt qu'en silence.
 Sous Windows, `cmdkey` n'est pas utilisé : il ne sait pas relire une valeur
 générique. Les
-tests du magasin réel sont conditionnés à sa disponibilité : ils s'exécutent sur
-une machine où le service répond, et sont ignorés ailleurs. Un conteneur
+tests du trousseau réel sont conditionnés à sa disponibilité : ils s'exécutent sur
+un poste où le service répond, et sont ignorés ailleurs. Un conteneur
 d'intégration continue a bien `secret-tool`, mais aucune session D-Bus ne
-répond ; c'est pourquoi la colonne « magasin réel exercé » n'est pas la même que
+répond ; c'est pourquoi la colonne « trousseau réel exercé » n'est pas la même que
 la colonne « testé ».
 
-Le magasin de repli, en clair et lisible par le seul propriétaire, n'est jamais
+Le fichier de repli, en clair et lisible par le seul propriétaire, n'est jamais
 sélectionné implicitement : il exige un consentement explicite (`--fallback`),
 et son état est rappelé à chaque affichage.
 
@@ -121,7 +121,7 @@ et son état est rappelé à chaque affichage.
 | Spike Windows amd64 sur Windows Server dédié (microVM, workspace, limites) | `apps/codebox/tests/integration/qualification/windows-amd64/` |
 | Qualification native du transport proxy et des marqueurs (phase 0) | `apps/codebox/tests/integration/project-secrets/native/evidence/` |
 | Qualification native de bout en bout des fichiers dotenv gérés (phase 3) | `apps/codebox/tests/integration/project-secrets/native-phase3/evidence/` |
-| Magasin d'identifiants natif exercé (macOS, Linux, Windows) | `apps/codebox/tests/integration/credentials/evidence/` |
+| Trousseau natif exercé (macOS, Linux, Windows) | `apps/codebox/tests/integration/credentials/evidence/` |
 | Matrice des chargeurs dotenv (Node, Python) | `apps/codebox/tests/integration/project-secrets/` |
 | Protocole de qualification manuelle par hôte | `docs/qualification-beta.md` |
 

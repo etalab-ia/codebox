@@ -18,8 +18,8 @@ func TestComposeConfigContentOverridesModelOnly(t *testing.T) {
 	if parsed["model"] != "albert/gpt-oss-120b" {
 		t.Fatalf("model = %v", parsed["model"])
 	}
-	if parsed["small_model"] != "albert/gpt-oss-120b" {
-		t.Fatalf("small_model must follow model: %v", parsed["small_model"])
+	if _, hasSmall := parsed["small_model"]; hasSmall {
+		t.Fatalf("small_model should not be emitted: %v", parsed["small_model"])
 	}
 	// The base asset's provider block and permissions survive the compose.
 	provider, ok := parsed["providers"].(map[string]any)
@@ -200,9 +200,8 @@ func TestComposeConfigContentNeverEmitsPartialModelLimits(t *testing.T) {
 	for _, choice := range CuratedAlbertModels() {
 		t.Run(choice.OpenCodeID, func(t *testing.T) {
 			content, err := ComposeConfigContent(ManagedOverlay{
-				Model:      choice.Ref(),
-				SmallModel: choice.Ref(),
-				Models:     []AlbertModelConfig{choice.AlbertModelConfig()},
+				Model:  choice.Ref(),
+				Models: []AlbertModelConfig{choice.AlbertModelConfig()},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -211,8 +210,8 @@ func TestComposeConfigContentNeverEmitsPartialModelLimits(t *testing.T) {
 			if err := json.Unmarshal([]byte(content), &config); err != nil {
 				t.Fatal(err)
 			}
-			if config["model"] != choice.Ref() || config["small_model"] != choice.Ref() {
-				t.Fatalf("model selection = %v / %v, want %s", config["model"], config["small_model"], choice.Ref())
+			if config["model"] != choice.Ref() {
+				t.Fatalf("model selection = %v, want %s", config["model"], choice.Ref())
 			}
 			models := config["providers"].(map[string]any)["albert"].(map[string]any)["models"].(map[string]any)
 			if len(models) != 1 || models[choice.OpenCodeID] == nil {
@@ -225,8 +224,7 @@ func TestComposeConfigContentNeverEmitsPartialModelLimits(t *testing.T) {
 
 func TestComposeConfigContentHandlesPartialProviderLimits(t *testing.T) {
 	content, err := ComposeConfigContent(ManagedOverlay{
-		Model:      "openai-compatible/complete",
-		SmallModel: "openai-compatible/context-only",
+		Model: "openai-compatible/complete",
 		Providers: []ProviderOverlay{{
 			Kind: "openai-compatible", Name: "Test", BaseURL: "https://api.example.com/v1", APIKeyEnv: OpenAICompatibleAPIKeyEnv,
 			Models: []ProviderModelConfig{

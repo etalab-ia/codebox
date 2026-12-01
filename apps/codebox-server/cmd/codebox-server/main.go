@@ -33,7 +33,7 @@ func main() {
 
 func run(args []string) error {
 	fs := flag.NewFlagSet("codebox-server", flag.ContinueOnError)
-	printSeed := fs.Bool("print-token-seed", false, "affiche une nouvelle graine de signature de jetons puis quitte")
+	printSeed := fs.Bool("print-token-seed", false, "affiche une nouvelle graine de signature de tokens puis quitte")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

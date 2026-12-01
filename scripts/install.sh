@@ -98,6 +98,7 @@ previous_version=''
 if [ -f "$target" ]; then
 	had_target=1
 	previous_version=$("$target" version 2>/dev/null | awk '$1 == "version:" { print $2; exit }') || previous_version=''
+	previous_version=${previous_version#v}
 fi
 
 command -v curl >/dev/null 2>&1 || die 'curl est nécessaire pour télécharger les fichiers de la release.'

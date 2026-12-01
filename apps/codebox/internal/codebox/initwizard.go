@@ -39,9 +39,6 @@ type InitAnswers struct {
 	// distinguishes an explicit selection from an untouched default.
 	Models    []string
 	ModelsSet bool
-	// SmallModel is the lightweight model used for titles. Empty follows the
-	// effective main model instead of pinning a duplicate selection.
-	SmallModel string
 	// CPUs and MemoryMB size the guest. Zero means the built-in default.
 	CPUs     int
 	MemoryMB int
@@ -55,8 +52,6 @@ type InitAnswers struct {
 	// optional GitHub binding on this host. It is not written to the manifest:
 	// binding approval is a local trust decision (P09).
 	GitHubWorkflow bool
-	// BrowserResourceGuidance is host-specific review text, never persisted.
-	BrowserResourceGuidance string
 	// GitHubRemote is the sanitized origin shown in the review. It is derived
 	// from the host Git config and is not persisted by InitWizard.
 	GitHubRemote GitHubRemote
@@ -112,9 +107,6 @@ type InitWizard struct {
 	// skips validation; a rejection is an error (the answer must change), an
 	// unreachable catalogue is a warning (the model is still recorded).
 	ValidateModel func(model string) (warning string, err error)
-	// ValidateSmallModel additionally checks that an explicit small model has
-	// a connected provider. Nil uses ValidateModel.
-	ValidateSmallModel func(model string) (warning string, err error)
 	// Print receives the review screen. Nil means stdout.
 	Print func(string)
 	// ResolveSkills pins and caches selected catalogue entries. Nil selects
@@ -379,6 +371,9 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 		return plan, err
 	}
 	plan.Answers.Runtime = rt
+	if rt != RuntimeMicrosandbox && localProviderBaseURL(answers.Providers) != "" {
+		return plan, fmt.Errorf("un serveur de modèles local n'est pris en charge qu'avec Microsandbox")
+	}
 	if answers.GitHubWorkflow {
 		if rt != RuntimeMicrosandbox {
 			return plan, fmt.Errorf("le flux GitHub protégé de la sandbox exige le runtime microsandbox")
@@ -449,22 +444,6 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 		// catalogue check warns rather than refuses, so running it here would
 		// add a warning about a model the user never chose.
 		plan.Answers.Model = resolvedDefault
-	}
-	if model := strings.TrimSpace(answers.SmallModel); model != "" {
-		plan.Answers.SmallModel = model
-		validate := w.ValidateSmallModel
-		if validate == nil {
-			validate = w.ValidateModel
-		}
-		if validate != nil {
-			warning, err := validate(model)
-			if err != nil {
-				return plan, fmt.Errorf("validate small model: %w", err)
-			}
-			if warning != "" {
-				plan.Warnings = append(plan.Warnings, warning)
-			}
-		}
 	}
 
 	if answers.CPUs != 0 {
@@ -634,7 +613,7 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 		return plan, err
 	}
 	if len(selected) > 0 && len(plan.SkillLocks) == 0 {
-		return plan, fmt.Errorf("les skills sélectionnés n'ont aucune donnée de verrouillage épinglée")
+		return plan, fmt.Errorf("les skills sélectionnés n'ont aucune donnée de verrouillage pinnée")
 	}
 	if len(selected) > 0 {
 		verifySkills := w.VerifySkills
@@ -726,7 +705,7 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 		})
 	}
 	if !pc.IsGit {
-		plan.Warnings = append(plan.Warnings, "ce dossier n'est pas un dépôt Git : le fichier de configuration dans .codebox/ ne sera pas versionné avec le projet")
+		plan.Warnings = append(plan.Warnings, "ce dossier n'est pas un repo Git : le fichier de configuration dans .codebox/ ne sera pas versionné avec le projet")
 	}
 	return plan, nil
 }
@@ -829,7 +808,7 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 	}
 
 	if a.GitHubWorkflow {
-		row("GitHub", "pull requests en brouillon sur "+a.GitHubRemote.Repo)
+		row("GitHub", "pull requests en draft sur "+a.GitHubRemote.Repo)
 	} else {
 		row("GitHub", "non (récupération par codebox workspace apply)")
 		continuation("une autorisation déjà enregistrée sur ce poste reste inchangée")
@@ -847,7 +826,7 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 	if a.Runtime == RuntimeMicrosandbox {
 		runtimeName = "Microsandbox"
 	}
-	row("Machine", fmt.Sprintf("%s, isolation %s, %d %s, %s", runtimeName, isolation, plan.GuestCPUs, cpuLabel, formatInitReviewMemory(plan.GuestMemoryMB)))
+	row("Sandbox", fmt.Sprintf("%s, isolation %s, %d %s, %s", runtimeName, isolation, plan.GuestCPUs, cpuLabel, formatInitReviewMemory(plan.GuestMemoryMB)))
 	model := initReviewModelName(a.Model)
 	if a.Model == "" && plan.DefaultModelName != "" {
 		model = plan.DefaultModelName
@@ -857,9 +836,6 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 		harness = resolved
 	}
 	row("Agent", harness.DisplayName()+", modèle "+model)
-	if a.SmallModel != "" {
-		row("Petit modèle", initReviewModelName(a.SmallModel))
-	}
 	if localSummary := formatLocalServerSummary(a.Providers); localSummary != "" {
 		row("Serveur local", localSummary)
 	}
@@ -870,9 +846,6 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 		credential = "clé Albert API globale (référence, jamais sa valeur)"
 	}
 	row("Identifiant", credential)
-	if a.BrowserResourceGuidance != "" {
-		row("Conseil", a.BrowserResourceGuidance)
-	}
 	for _, warning := range plan.Warnings {
 		fmt.Fprintf(&b, "Attention : %s\n", warning)
 	}
@@ -913,32 +886,69 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 	return b.String()
 }
 
+// InitPlanReplacesCreationFixed reports whether replacing an existing project
+// manifest changes a creation-fixed sandbox attribute (runtime, isolation,
+// harness, browser MCP, local model server, or guest sizing) that requires
+// recreating an existing sandbox at next launch (#563).
+func InitPlanReplacesCreationFixed(plan InitPlan) bool {
+	if plan.ExistingManifest == nil {
+		return false
+	}
+	prev := *plan.ExistingManifest
+	a := plan.Answers
+	if HasBrowserMCPSelection(prev.MCPConnectors) != HasBrowserMCPSelection(a.MCPConnectors) {
+		return true
+	}
+	prevRuntime := prev.Runtime
+	if prevRuntime == "" {
+		prevRuntime = string(RuntimeMicrosandbox)
+	}
+	curRuntime := string(a.Runtime)
+	if curRuntime == "" {
+		curRuntime = string(RuntimeMicrosandbox)
+	}
+	if prevRuntime != curRuntime {
+		return true
+	}
+	prevIsolation := prev.Isolation
+	if prevIsolation == "" {
+		prevIsolation = string(IsolationFull)
+	}
+	curIsolation := string(a.Isolation)
+	if curIsolation == "" {
+		curIsolation = string(IsolationFull)
+	}
+	if prevIsolation != curIsolation {
+		return true
+	}
+	prevHarness := prev.Harness
+	if prevHarness == "" {
+		prevHarness = string(HarnessOpenCode)
+	}
+	curHarness := a.Harness
+	if curHarness == "" {
+		curHarness = string(HarnessOpenCode)
+	}
+	if prevHarness != curHarness {
+		return true
+	}
+	if prev.CPUs != a.CPUs {
+		return true
+	}
+	if prev.MemoryMB != a.MemoryMB {
+		return true
+	}
+	if localProviderBaseURL(prev.Providers) != localProviderBaseURL(a.Providers) {
+		return true
+	}
+	return false
+}
+
 // initPlanMayRequireRecreate reports whether applying plan can require
 // recreating an existing Microsandbox instance at next launch (#507).
 func initPlanMayRequireRecreate(plan InitPlan) bool {
 	a := plan.Answers
-	if plan.ExistingManifest != nil {
-		prev := *plan.ExistingManifest
-		if HasBrowserMCPSelection(prev.MCPConnectors) != HasBrowserMCPSelection(a.MCPConnectors) {
-			return true
-		}
-		if prev.Isolation != "" && a.Isolation != "" && prev.Isolation != string(a.Isolation) {
-			return true
-		}
-		if prev.Harness != "" && a.Harness != "" && prev.Harness != a.Harness {
-			return true
-		}
-		if prev.CPUs != 0 && a.CPUs != 0 && prev.CPUs != a.CPUs {
-			return true
-		}
-		if prev.MemoryMB != 0 && a.MemoryMB != 0 && prev.MemoryMB != a.MemoryMB {
-			return true
-		}
-		if localProviderBaseURL(prev.Providers) != localProviderBaseURL(a.Providers) {
-			return true
-		}
-	}
-	return HasBrowserMCPSelection(a.MCPConnectors) || localProviderBaseURL(a.Providers) != ""
+	return InitPlanReplacesCreationFixed(plan) || HasBrowserMCPSelection(a.MCPConnectors) || localProviderBaseURL(a.Providers) != ""
 }
 
 func localProviderBaseURL(providers []ProviderSettings) string {
@@ -967,7 +977,7 @@ func formatLocalServerSummary(providers []ProviderSettings) string {
 			return name
 		}
 		if resolved.LocalPort > 0 {
-			return fmt.Sprintf("%s (%s ; port hôte %d ouvert vers la sandbox)", resolved.Name, resolved.BaseURL, resolved.LocalPort)
+			return fmt.Sprintf("%s (%s ; port du poste %d ouvert vers la sandbox)", resolved.Name, resolved.BaseURL, resolved.LocalPort)
 		}
 		return fmt.Sprintf("%s (%s)", resolved.Name, resolved.BaseURL)
 	}
@@ -1058,18 +1068,10 @@ func FormatInitReview(plan InitPlan) string {
 	} else {
 		b.WriteString("  modèle       celui par défaut\n")
 	}
-	if a.SmallModel != "" {
-		fmt.Fprintf(&b, "  petit modèle %s\n", a.SmallModel)
-	} else {
-		b.WriteString("  petit modèle identique au modèle principal\n")
-	}
 	if localSummary := formatLocalServerSummary(a.Providers); localSummary != "" {
 		fmt.Fprintf(&b, "  serveur local %s\n", localSummary)
 	}
 	fmt.Fprintf(&b, "  ressources   %d processeurs, %s (fixés à la création de la sandbox)\n", plan.GuestCPUs, FormatMemorySize(plan.GuestMemoryMB))
-	if a.BrowserResourceGuidance != "" {
-		fmt.Fprintf(&b, "  conseil      %s\n", a.BrowserResourceGuidance)
-	}
 	if a.CredentialRef != "" {
 		fmt.Fprintf(&b, "  identifiant  référence %q\n", a.CredentialRef)
 	} else {
@@ -1082,7 +1084,7 @@ func FormatInitReview(plan InitPlan) string {
 	// the three.
 	b.WriteString("               (le manifeste enregistre la référence, jamais la valeur)\n")
 	if a.GitHubWorkflow {
-		fmt.Fprintf(&b, "  GitHub       l'agent peut pousser ses modifications sur une branche de %s et ouvrir une pull request en brouillon\n", a.GitHubRemote.Repo)
+		fmt.Fprintf(&b, "  GitHub       l'agent peut push ses modifications sur une branche de %s et ouvrir une pull request en draft\n", a.GitHubRemote.Repo)
 		b.WriteString("               l'autorisation est locale à ce poste et n'est pas écrite dans le projet\n")
 	} else {
 		b.WriteString("  GitHub       aucune autorisation pour ce projet ; une autorisation déjà enregistrée sur ce poste reste inchangée\n")
@@ -1119,7 +1121,7 @@ func FormatInitReview(plan InitPlan) string {
 	} else {
 		storage := "versionnés dans .codebox/lock.json"
 		if a.SkillsLocalOnly {
-			storage = "propres à ce poste ; non partagés avec les clones du dépôt"
+			storage = "propres à ce poste ; non partagés avec les clones du repo"
 		}
 		fmt.Fprintf(&b, "  skills       %s\n", storage)
 		for _, id := range a.Skills {
@@ -1131,7 +1133,7 @@ func FormatInitReview(plan InitPlan) string {
 			b.WriteString("               une sélection locale n'ajoute aucune règle gérée à AGENTS.md\n")
 		}
 	}
-	b.WriteString("  état         versionné dans .codebox/ (partagé avec les clones du dépôt)\n")
+	b.WriteString("  état         versionné dans .codebox/ (partagé avec les clones du repo)\n")
 	fmt.Fprintf(&b, "  manifeste    %s\n", plan.ManifestPath)
 	fmt.Fprintf(&b, "  lockfile     %s\n", plan.LockPath)
 	if plan.LocalSkillsPath != "" {
@@ -1148,12 +1150,12 @@ func FormatInitReview(plan InitPlan) string {
 	if len(plan.SkillEntries) > 0 {
 		b.WriteString("  Les archives des skills sélectionnés sont résolues et vérifiées dans le cache du poste pour ces révisions ; la sandbox les installe à son prochain lancement.\n")
 	} else if len(a.Skills) > 0 {
-		b.WriteString("  Les révisions de skills existantes sont conservées ; la sandbox les réconcilie à son prochain lancement.\n")
+		b.WriteString("  Les révisions de skills existantes sont conservées ; la sandbox les synchronise à son prochain lancement.\n")
 	} else {
 		b.WriteString("  Aucune archive de skill de projet n'est sélectionnée.\n")
 	}
 	if HasBrowserMCPSelection(a.MCPConnectors) {
-		b.WriteString("  Le profil de navigateur Debian épinglé par empreinte et les paquets MCP sélectionnés se téléchargent dans la sandbox au premier lancement ; aucun navigateur du poste n'est utilisé.\n")
+		b.WriteString("  Le profil de navigateur Debian pinné par hash et les paquets MCP sélectionnés se téléchargent dans la sandbox au premier lancement ; aucun navigateur du poste n'est utilisé.\n")
 		b.WriteString("  DevTools n'écoute que sur la boucle locale de la sandbox. Passer à cette image, ou la quitter, sur une sandbox existante exige une recréation explicite ; init ne recrée jamais de sandbox.\n")
 	}
 	b.WriteString("  L'initialisation ne démarre ni ne redémarre de sandbox.\n")
@@ -1229,7 +1231,6 @@ func formatManifestSummary(pm ProjectManifest) string {
 	add("runtime", pm.Runtime)
 	add("isolation", pm.Isolation)
 	add("modèle", pm.Model)
-	add("petit modèle", pm.SmallModel)
 	add("serveur local", formatLocalServerSummary(pm.Providers))
 	if pm.CPUs > 0 {
 		add("processeurs", fmt.Sprintf("%d", pm.CPUs))
@@ -1368,7 +1369,6 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 		Model:           plan.Answers.Model,
 		Models:          append([]string(nil), plan.Answers.Models...),
 		Harness:         string(plan.Answers.Harness),
-		SmallModel:      plan.Answers.SmallModel,
 		CPUs:            plan.Answers.CPUs,
 		MemoryMB:        plan.Answers.MemoryMB,
 		CredentialRef:   plan.Answers.CredentialRef,

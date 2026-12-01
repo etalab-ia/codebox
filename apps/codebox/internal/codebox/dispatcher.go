@@ -338,7 +338,7 @@ func (d *Dispatcher) prepare(ctx context.Context, requested Runtime, recreating 
 		for p := range portSet {
 			ports = append(ports, p)
 		}
-		portSuffix = fmt.Sprintf(" (ports hôte en conflit : %s)", formatPortList(ports))
+		portSuffix = fmt.Sprintf(" (ports du poste en conflit : %s)", formatPortList(ports))
 	}
 	verbRunning := "est déjà en cours d'exécution"
 	verbRemain := "reste en cours d'exécution"
@@ -612,7 +612,7 @@ func (d *Dispatcher) Check(ctx context.Context, client *http.Client) error {
 			return err
 		}
 		fmt.Println(state)
-		fmt.Printf("isolation complète : la session %s s'exécute de façon interactive dans la sandbox (aucun point de terminaison de santé).\n", d.cfg.EffectiveHarness().DisplayName())
+		fmt.Printf("isolation complète : la session %s s'exécute de façon interactive dans la sandbox (aucun endpoint de santé).\n", d.cfg.EffectiveHarness().DisplayName())
 		if rt == RuntimeMicrosandbox {
 			d.probePublishedPorts(ctx)
 		}

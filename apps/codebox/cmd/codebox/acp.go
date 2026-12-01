@@ -23,7 +23,7 @@ func acpCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, input
 		return 2, fmt.Errorf("ACP nécessite l'isolation full")
 	}
 	if cfg.EffectiveHarness() != codebox.HarnessOpenCode {
-		return 2, fmt.Errorf("ACP nécessite le harnais OpenCode")
+		return 2, fmt.Errorf("ACP nécessite l'agent OpenCode")
 	}
 	backend, err := d.Backend(rt)
 	if err != nil {

@@ -348,12 +348,11 @@ type guestOverlayWire struct {
 	Models        []AlbertModelConfig `json:"models"`
 	Providers     []ProviderOverlay   `json:"providers,omitempty"`
 	AlbertEnabled bool                `json:"albertEnabled,omitempty"`
-	SmallModel    string              `json:"smallModel,omitempty"`
 }
 
 // encodeGuestOverlay serialises the managed overlay for the guest helpers.
 func encodeGuestOverlay(overlay ManagedOverlay) (string, error) {
-	data, err := json.Marshal(guestOverlayWire{Models: overlay.Models, Providers: overlay.Providers, AlbertEnabled: overlay.AlbertEnabled, SmallModel: overlay.SmallModel})
+	data, err := json.Marshal(guestOverlayWire{Models: overlay.Models, Providers: overlay.Providers, AlbertEnabled: overlay.AlbertEnabled})
 	if err != nil {
 		return "", fmt.Errorf("encodage de la configuration des modèles de la sandbox : %w", err)
 	}
@@ -387,10 +386,10 @@ func DecodeGuestOverlay(raw string) (ManagedOverlay, error) {
 	}
 	for _, p := range wire.Providers {
 		if strings.TrimSpace(p.Kind) == "" || strings.TrimSpace(p.APIKeyEnv) == "" || strings.TrimSpace(p.BaseURL) == "" {
-			return ManagedOverlay{}, fmt.Errorf("le type de fournisseur, l'URL de base et la variable de clé d'API doivent être non vides")
+			return ManagedOverlay{}, fmt.Errorf("le type de provider, l'URL de base et la variable de clé d'API doivent être non vides")
 		}
 	}
-	return ManagedOverlay{Models: wire.Models, Providers: wire.Providers, AlbertEnabled: wire.AlbertEnabled, SmallModel: wire.SmallModel}, nil
+	return ManagedOverlay{Models: wire.Models, Providers: wire.Providers, AlbertEnabled: wire.AlbertEnabled}, nil
 }
 
 func validateGuestModels(models []AlbertModelConfig) error {
@@ -431,7 +430,7 @@ func SecretsReader(password, apiKey string) io.Reader {
 func SecretsReaderWithKeys(password string, keys map[string]string) (io.Reader, error) {
 	data, err := json.Marshal(keys)
 	if err != nil {
-		return nil, fmt.Errorf("encodage des clés de fournisseur de la sandbox : %w", err)
+		return nil, fmt.Errorf("encodage des clés de provider de la sandbox : %w", err)
 	}
 	return strings.NewReader(password + "\n" + string(data) + "\n"), nil
 }
@@ -572,7 +571,7 @@ func (t *Tart) waitForAgent(ctx context.Context, fromOffset int64) error {
 		if diagnoseStartup {
 			if reason := tartStartupFailure(t.LogPath(), logOffset); reason != "" {
 				return fmt.Errorf("tart n'a pas pu démarrer %s : %s\n"+
-					"La VM n'a jamais démarré, donc aucun agent invité n'a pu répondre. Sur un poste sans session "+
+					"La VM n'a jamais démarré, donc aucun agent de la sandbox n'a pu répondre. Sur un poste sans session "+
 					"graphique (SSH, Mac loué), Virtualization.framework ne peut pas créer la clé d'hôte de la VM "+
 					"quand le trousseau de connexion est verrouillé. Déverrouillez ce trousseau ou ouvrez une session "+
 					"graphique, puis réessayez. Journal complet : %s",
@@ -583,11 +582,11 @@ func (t *Tart) waitForAgent(ctx context.Context, fromOffset int64) error {
 	}
 	if diagnoseStartup {
 		if reason := tartStartupFailure(t.LogPath(), logOffset); reason != "" {
-			return fmt.Errorf("délai dépassé en attendant l'agent invité de %s ; le journal de la VM signale un échec de démarrage : %s (journal complet : %s)",
+			return fmt.Errorf("délai dépassé en attendant l'agent de la sandbox de %s ; le journal de la VM signale un échec de démarrage : %s (journal complet : %s)",
 				t.VMName(), reason, t.LogPath())
 		}
 	}
-	return fmt.Errorf("délai dépassé en attendant l'agent invité de %s", t.VMName())
+	return fmt.Errorf("délai dépassé en attendant l'agent de la sandbox de %s", t.VMName())
 }
 
 // noLaunch marks a waitForAgent call that attached to an already-running VM
@@ -861,7 +860,7 @@ func (t *Tart) Doctor(ctx context.Context) error {
 	// letting it be discovered after a five-minute wait. This is advisory: a
 	// keychain can be unlocked, and doctor stays read-only.
 	if locked, detail := loginKeychainLocked(ctx, t.Runner); locked {
-		fmt.Printf("Avertissement : le trousseau de connexion semble verrouillé (%s). Virtualization.framework y stocke la clé d'hôte de chaque VM, donc une VM Tart ne peut pas démarrer tant qu'il n'est pas déverrouillé — `start --tart` échouerait sur un délai d'attente de l'agent invité. Déverrouillez-le (ou ouvrez une session graphique) avant de démarrer.\n", detail)
+		fmt.Printf("Avertissement : le trousseau de connexion semble verrouillé (%s). Virtualization.framework y stocke la clé d'hôte de chaque VM, donc une VM Tart ne peut pas démarrer tant qu'il n'est pas déverrouillé — `start --tart` échouerait sur un délai d'attente de l'agent de la sandbox. Déverrouillez-le (ou ouvrez une session graphique) avant de démarrer.\n", detail)
 	}
 	fmt.Println("Runtime Tart prêt.")
 	return nil
@@ -919,7 +918,7 @@ func (t *Tart) Restart(ctx context.Context) error {
 // Recreate is the explicit destructive rebuild of the VM (P07). It names the
 // loss before and after. No lifecycle path reaches it implicitly.
 func (t *Tart) Recreate(ctx context.Context) error {
-	fmt.Printf("Recréation de %s. Cela DÉTRUIT : les sessions de la sandbox, les outils installés dans l'invité et les fichiers propres à l'invité.\n", t.VMName())
+	fmt.Printf("Recréation de %s. Cela DÉTRUIT : les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox.\n", t.VMName())
 	if err := t.RestartPreflights(ctx); err != nil {
 		return err
 	}

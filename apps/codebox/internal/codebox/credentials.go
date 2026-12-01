@@ -98,7 +98,7 @@ type StoreError struct {
 }
 
 func (e *StoreError) Error() string {
-	msg := fmt.Sprintf("magasin d'identifiants (%s) %s : %s", e.Kind, e.Op, e.State)
+	msg := fmt.Sprintf("trousseau (%s) %s : %s", e.Kind, e.Op, e.State)
 	if e.Err != nil {
 		msg += " : " + e.Err.Error()
 	}

@@ -478,7 +478,7 @@ func TestVerifyProjectSkillsRejectsDuplicateDiscovery(t *testing.T) {
 	m := NewMicrosandboxRuntime(Config{ProjectSkills: []SkillPackage{{Name: "rgaa"}}})
 	m.Client = client
 	err := m.verifyProjectSkills(context.Background())
-	if err == nil || !strings.Contains(err.Error(), `signale le skill épinglé "rgaa" plus d'une fois`) {
+	if err == nil || !strings.Contains(err.Error(), `signale le skill pinné "rgaa" plus d'une fois`) {
 		t.Fatalf("duplicate discovery error = %v", err)
 	}
 }

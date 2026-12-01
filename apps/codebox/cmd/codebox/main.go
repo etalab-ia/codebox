@@ -55,7 +55,7 @@ func run(args []string) (int, error) {
 			MTU:      argOr(args, 3, ""),
 			// The model selection (P10) is non-secret managed configuration
 			// and rides argv; secrets never do.
-			OpenCodeOverlay: codebox.ManagedOverlay{Model: argOr(args, 4, ""), SmallModel: overlay.SmallModel, Models: overlay.Models, Providers: overlay.Providers, AlbertEnabled: overlay.AlbertEnabled, MCPConnectors: mcps},
+			OpenCodeOverlay: codebox.ManagedOverlay{Model: argOr(args, 4, ""), Models: overlay.Models, Providers: overlay.Providers, AlbertEnabled: overlay.AlbertEnabled, MCPConnectors: mcps},
 			// The git identity (P11) rides argv the same way: the guest
 			// cannot read the host settings file.
 			GitName:  argOr(args, 6, ""),
@@ -83,7 +83,7 @@ func run(args []string) (int, error) {
 		// The model selection (P10) is the one managed field the in-guest
 		// secrets file must reflect; argv carries no secrets, and the
 		// overlay is non-secret configuration.
-		guestOverlay := codebox.ManagedOverlay{Model: argOr(args, 2, ""), SmallModel: overlay.SmallModel, Models: overlay.Models, Providers: overlay.Providers, AlbertEnabled: overlay.AlbertEnabled, MCPConnectors: mcps}
+		guestOverlay := codebox.ManagedOverlay{Model: argOr(args, 2, ""), Models: overlay.Models, Providers: overlay.Providers, AlbertEnabled: overlay.AlbertEnabled, MCPConnectors: mcps}
 		cfg := codebox.GuestConfig{Username: argOr(args, 1, ""), OpenCodeOverlay: guestOverlay}
 		return exitCodeOf(nil), codebox.RunGuestSecrets(cfg)
 	}
@@ -188,24 +188,18 @@ func run(args []string) (int, error) {
 	// built (P12): the launch would otherwise pick every default silently, and
 	// the choices it made would be invisible until someone read the review.
 	// Read-only actions are never gated on it.
-	ranInteractiveWizard := false
 	if projErr == nil && isLaunchAction(parsed.action) {
-		manifestExisted := projectManifestExistsAt(projectRoot)
 		// configured is belt-and-braces: every false path also returns an
 		// error, but a future caller must not read "no error" as "go ahead".
 		configured, code, err := offerProjectInit(projectRoot, parsed)
 		if err != nil || !configured {
 			return code, err
 		}
-		ranInteractiveWizard = !manifestExisted && projectManifestExistsAt(projectRoot)
-	}
-	if parsed.action != "init" && parsed.action != "help" && parsed.action != "version" && !ranInteractiveWizard {
-		codebox.WarnIgnoredDotenv(os.Stderr)
 	}
 	if projErr == nil && isLaunchAction(parsed.action) {
 		packages, skillIDs, managed, localOnly, err := codebox.LoadProjectSkillState(codebox.DefaultFS, projectRoot, codebox.DefaultStateDir(), instance)
 		if err != nil {
-			return 1, fmt.Errorf("impossible de résoudre les skills épinglées du projet avant de modifier le runtime : %w", err)
+			return 1, fmt.Errorf("impossible de résoudre les skills pinnées du projet avant de modifier le runtime : %w", err)
 		}
 		cfg.ProjectSkills = packages
 		cfg.ProjectSkillIDs = skillIDs
@@ -291,7 +285,6 @@ func run(args []string) (int, error) {
 		fmt.Fprintf(os.Stderr, "Attention : la sélection MCP gérée du projet est illisible (%v) ; poursuite sans elle\n", mcpErr)
 	}
 	modelSelection := resolveModelSelection(projectRoot)
-	smallModelSelection := resolveSmallModelSelection(projectRoot)
 	providerSettings, providerErr := resolveProviderSettingsAt(projectRoot)
 	if providerErr != nil {
 		if isLaunchAction(parsed.action) {
@@ -308,20 +301,16 @@ func run(args []string) (int, error) {
 		}
 	}
 	if isLaunchAction(parsed.action) {
-		if err := validateSmallModelProviderConnection(cfg.Providers, smallModelSelection); err != nil {
-			return 1, err
-		}
 		warnIfLocalModelServerUnreachable(cfg.Providers, launch)
 	}
 	var albertModels []codebox.AlbertModelConfig
 	if providersContain(cfg.Providers, codebox.ProviderAlbert) {
-		albertModels = resolveEnabledAlbertModelsForProject(projectRoot, modelSelection, smallModelSelection)
+		albertModels = resolveEnabledAlbertModelsForProject(projectRoot, modelSelection)
 	}
 	overlay := codebox.ManagedOverlay{
 		Model:         modelSelection,
-		SmallModel:    smallModelSelection,
 		Models:        albertModels,
-		Providers:     resolveProviderOverlaysForProject(projectRoot, cfg.Providers, modelSelection, smallModelSelection),
+		Providers:     resolveProviderOverlaysForProject(projectRoot, cfg.Providers, modelSelection),
 		AlbertEnabled: providersContain(cfg.Providers, codebox.ProviderAlbert) && len(albertModels) > 0,
 		MCPConnectors: mcpSelection,
 	}
@@ -475,7 +464,7 @@ func run(args []string) (int, error) {
 		return 2, err
 	}
 	if len(cfg.ProjectSkills) > 0 && rt != codebox.RuntimeMicrosandbox {
-		return 2, fmt.Errorf("les skills du projet exigent actuellement le runtime microsandbox scellé ; aucune modification du runtime n'a été faite")
+		return 2, fmt.Errorf("les skills du projet exigent actuellement le runtime Microsandbox isolé ; aucune modification du runtime n'a été faite")
 	}
 	// A typo in ISOLATION must not block commands that never read it, so it is
 	// validated only here, where the level is actually consumed.
@@ -577,7 +566,7 @@ func workspaceDirOverrideWarning(cfg codebox.Config, pc codebox.ProjectContext, 
 	if envName == "" {
 		envName = "WORKSPACE_DIR"
 	}
-	return fmt.Sprintf("Avertissement : la source de l'espace de travail est remplacée par %s=%s (racine du projet : %s)\n",
+	return fmt.Sprintf("Avertissement : la source du workspace est remplacée par %s=%s (racine du projet : %s)\n",
 		envName, cfg.WorkspaceDir, pc.Root)
 }
 
@@ -951,25 +940,6 @@ func resolveHarnessSelection(projectRoot string) (codebox.Harness, error) {
 	return codebox.ResolveHarness("")
 }
 
-// resolveSmallModelSelection reads the explicit project-only lightweight
-// model. Empty deliberately leaves the overlay free to follow the effective
-// main model (including CODEBOX_MODEL) instead of pinning it here.
-func resolveSmallModelSelection(projectRoot string) string {
-	if pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectRoot)); err == nil && pm.SmallModel != "" {
-		return canonicalAlbertModelRef(pm.SmallModel)
-	}
-	return ""
-}
-
-// validateSmallModelProviderConnection prevents a manually edited manifest
-// from selecting the Albert-only model after Albert was disconnected.
-func validateSmallModelProviderConnection(providers []codebox.InferenceProvider, smallModel string) error {
-	if smallModel == codebox.MinistralSmallModelRef && !providersContain(providers, codebox.ProviderAlbert) {
-		return fmt.Errorf("le petit modèle %q exige que l'API Albert soit connectée ; lancez 'codebox setup' pour la connecter, ou effacez smallModel dans le manifeste du projet", smallModel)
-	}
-	return nil
-}
-
 // resolveProviderSettings reads the connected platforms from the user
 // settings. An empty list means the historical Albert-only configuration,
 // which the engine applies as its default.
@@ -1028,7 +998,7 @@ var probeLocalModelServerFn = func(ctx context.Context, baseURL string) ([]strin
 }
 
 func localModelServerUnreachableMessage(p codebox.InferenceProvider) string {
-	return fmt.Sprintf("le serveur de modèles local %s (%s) ne répond pas ; démarrez-le pour utiliser les modèles locaux (ex. titres de session) ou retirez-le avec 'codebox init --advanced' ou 'codebox init --replace --local-server aucun --yes'", p.Name, p.BaseURL)
+	return fmt.Sprintf("le serveur de modèles local %s (%s) ne répond pas ; démarrez-le pour utiliser les modèles locaux ou retirez-le avec 'codebox init --advanced' ou 'codebox init --replace --local-server aucun --yes'", p.Name, p.BaseURL)
 }
 
 func warnIfLocalModelServerUnreachable(providers []codebox.InferenceProvider, launch *codebox.LaunchUX) {
@@ -1063,7 +1033,7 @@ func reportLocalModelServerDoctor(w io.Writer, providers []codebox.InferenceProv
 			fmt.Fprintf(w, "Attention : %s\n", localModelServerUnreachableMessage(p))
 			continue
 		}
-		fmt.Fprintf(w, "Serveur de modèles local : %s (%s) — joignable (%d modèle(s) ; port hôte %d)\n", p.Name, p.BaseURL, len(models), p.LocalPort)
+		fmt.Fprintf(w, "Serveur de modèles local : %s (%s) — joignable (%d modèle(s) ; port du poste %d)\n", p.Name, p.BaseURL, len(models), p.LocalPort)
 	}
 }
 
@@ -1109,6 +1079,14 @@ func resolveProviderOverlaysForProject(projectRoot string, providers []codebox.I
 			activeKind, activeID := codebox.ProviderModelID(activeModel)
 			if activeModel != "" && activeKind == provider.Kind && activeID != "" && !containsString(ids, activeID) {
 				ids = append(ids, activeID)
+			}
+		}
+		if len(ids) == 0 && !hasProjectModels && len(us.Models) == 0 && provider.Kind == codebox.ProviderLocal {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			probed, err := probeLocalModelServerFn(ctx, provider.BaseURL)
+			cancel()
+			if err == nil {
+				ids = append(ids, probed...)
 			}
 		}
 		if len(ids) == 0 {
@@ -1472,7 +1450,7 @@ func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, in
 		if d.Launch != nil && d.Launch.Terminal {
 			d.Launch.AddWarning("reprise automatique indisponible ; les sessions restent accessibles dans OpenCode")
 		} else {
-			codebox.WarnOpenCodeResumeUnavailable("sur l'hôte")
+			codebox.WarnOpenCodeResumeUnavailable("sur le poste")
 		}
 	}
 	printLaunchReport(d.Launch)
@@ -1685,6 +1663,7 @@ func handleInteractiveRecreateOnLaunch(ctx context.Context, d *codebox.Dispatche
 	if err := d.PrepareForRecreate(ctx, codebox.RuntimeMicrosandbox); err != nil {
 		return 1, err
 	}
+	begun := launchNowFn()
 	if err := launchRecreateRunFn(ctx, msb); err != nil {
 		return 1, err
 	}
@@ -1692,6 +1671,7 @@ func handleInteractiveRecreateOnLaunch(ctx context.Context, d *codebox.Dispatche
 		return 1, err
 	}
 	if d.Launch != nil {
+		d.Launch.Observe(launchNowFn().Sub(begun))
 		d.RecordLaunchSkills()
 		d.Launch.RecordMCP(msb.OpenCodeOverlay.MCPConnectors)
 	}
@@ -1812,10 +1792,10 @@ et attache l'interface du poste.
 
 Commandes :
   start      Démarrer un backend sans attacher l'interface
-  acp        Exposer l'agent invité via Agent Client Protocol (Microsandbox/full)
+  acp        Exposer l'agent de la sandbox via Agent Client Protocol (Microsandbox/full)
   stop       Arrêter l'instance du projet courant (stop --all pour toutes les
              instances codebox)
-  check      Vérifier le backend actif et le fournisseur Albert
+  check      Vérifier le backend actif et le provider Albert
   restart    Arrêter puis démarrer l'instance du projet courant (non destructif)
   recreate   Reconstruire de zéro la sandbox sélectionnée (destructif ;
              demande confirmation)
@@ -1830,12 +1810,12 @@ Commandes :
              ce projet (list, approve, revoke)
   trust      Approuver les entrées de projet liées à l'exécution (status,
              approve)
-  mcp        Vérifier les points d'accès MCP distants configurés (status)
-  ports      Gérer les ports d'aperçu publiés à la demande (list, add, remove)
+  mcp        Vérifier les endpoints MCP distants configurés (status)
+  ports      Gérer les ports de preview publiés à la demande (list, add, remove)
   init       Configurer ce projet : mode de partage, modèle, ressources de la
              sandbox, MCP distants et référence d'identifiant.
              Interactif par défaut ; voir 'codebox init --help' pour les options.
-  workspace  Gérer l'espace de travail scellé de la sandbox : ce qui
+  workspace  Gérer le workspace de la sandbox : ce qui
              franchit la frontière, les ré-inclusions par fichier, le
              rafraîchissement et l'export relu (status, sync, allow, deny,
              export). Le dossier du projet sur le poste n'est jamais monté.
@@ -1843,13 +1823,13 @@ Commandes :
              puis installer le runtime géré (setup doctor pour le diagnostic
              en lecture seule)
   stats      Gérer le partage optionnel de statistiques d'usage (on, off, show)
-  update     Relire et appliquer les mises à jour de skills épinglées du projet
+  update     Relire et appliquer les mises à jour de skills pinnées du projet
   version    Afficher l'identité de compilation
   help       Afficher cette aide
 
 Sélection du runtime :
   Microsandbox en isolation full est la valeur par défaut : l'agent tourne dans
-  la microVM et son espace de travail est scellé (aucun fichier du poste n'est
+  la microVM et son workspace est isolé (aucun fichier du poste n'est
   monté). Passez --microsandbox, --tart ou --agent-vm, ou définissez RUNTIME,
   pour la remplacer ; un flag explicite l'emporte toujours. --isolation backend
   sélectionne le mode historique où l'interface tourne sur le poste. Tart et
@@ -1963,7 +1943,7 @@ func enforceHostResourceLimits(cfg codebox.Config, projectRoot string, reports .
 	}
 	for _, warning := range codebox.GuestResourceWarnings(host, cfg.CPUs, cfg.MemoryMB) {
 		if len(reports) > 0 && reports[0] != nil && reports[0].Terminal {
-			reports[0].AddWarning("ressources de la machine hôte limitées ; détail : codebox doctor")
+			reports[0].AddWarning("ressources du poste limitées ; détail : codebox doctor")
 		} else {
 			fmt.Fprintf(os.Stderr, "Attention : %s\n", warning)
 		}

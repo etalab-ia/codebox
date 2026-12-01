@@ -358,7 +358,7 @@ func LoadLockedSkillPackages(ids []string, locks map[string]SkillLock) ([]SkillP
 	for _, id := range ids {
 		lock, ok := locks[id]
 		if !ok {
-			return nil, fmt.Errorf("le skill %s n'a pas d'entrée de verrouillage ; relancez 'codebox init' en ligne pour l'épingler", id)
+			return nil, fmt.Errorf("le skill %s n'a pas d'entrée de verrouillage ; relancez 'codebox init' en ligne pour le pinner", id)
 		}
 		if lock.Repository != projectSkillsRepository || !isGitRevision(lock.Revision) || !isSHA256(lock.SHA256) {
 			return nil, fmt.Errorf("le skill %s a un verrouillage de source invalide", id)
@@ -719,7 +719,7 @@ func ValidateProjectSkillIDs(ids []string) error {
 
 func validateProjectSkillRuntime(runtime Runtime, ids []string) error {
 	if len(ids) > 0 && runtime != RuntimeMicrosandbox {
-		return fmt.Errorf("les skills de projet sélectionnés exigent le runtime microsandbox scellé")
+		return fmt.Errorf("les skills de projet sélectionnés exigent le runtime Microsandbox isolé")
 	}
 	return nil
 }
@@ -949,7 +949,7 @@ func cachedProjectSkillsRepoAt(ctx context.Context, revision string) (string, er
 		}
 		got, err := gitOutput(ctx, dest, "rev-parse", "FETCH_HEAD")
 		if err != nil || strings.TrimSpace(string(got)) != revision {
-			return "", fmt.Errorf("le cache source des skills %s ne correspond pas à la révision épinglée %s", dest, revision)
+			return "", fmt.Errorf("le cache source des skills %s ne correspond pas à la révision pinnée %s", dest, revision)
 		}
 		return dest, nil
 	} else if !os.IsNotExist(err) {
@@ -985,7 +985,7 @@ func cachedProjectSkillsRepoAt(ctx context.Context, revision string) (string, er
 				return dest, nil
 			}
 		}
-		return "", fmt.Errorf("mise en cache de la source des skills épinglée : %w", err)
+		return "", fmt.Errorf("mise en cache de la source des skills pinnée : %w", err)
 	}
 	return dest, nil
 }
@@ -1056,7 +1056,7 @@ func readCachedSkillArchive(name string, lock SkillLock) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("l'archive épinglée est absente du cache hors ligne ; lancez 'codebox init --replace --skill <category/%s>' en ligne", name)
+			return nil, fmt.Errorf("l'archive pinnée est absente du cache hors ligne ; lancez 'codebox init --replace --skill <category/%s>' en ligne", name)
 		}
 		return nil, err
 	}

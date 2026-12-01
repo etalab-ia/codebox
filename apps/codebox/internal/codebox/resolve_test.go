@@ -462,7 +462,7 @@ func TestImportLegacyDotenvCredentialIsAdviceNotValue(t *testing.T) {
 	if strings.Contains(out, "sk-super-secret") || strings.Contains(out, "abc") {
 		t.Errorf("preview leaked secret bytes: %q", out)
 	}
-	if !strings.Contains(out, "magasin d'identifiants") {
+	if !strings.Contains(out, "trousseau") {
 		t.Errorf("preview missing credential advice: %q", out)
 	}
 }

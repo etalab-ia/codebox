@@ -208,11 +208,11 @@ func (m TransferManifest) Summary() string {
 	var b strings.Builder
 	included := m.Included()
 	excluded := m.Excluded()
-	fmt.Fprintf(&b, "Transfert vers la sandbox scellée : %d fichier(s), %s\n", len(included), FormatByteSize(m.TotalBytes()))
+	fmt.Fprintf(&b, "Transfert vers la sandbox : %s, %s\n", pluralFrench(len(included), "fichier", "fichiers"), FormatByteSize(m.TotalBytes()))
 	if m.GitManaged {
 		b.WriteString("Ensemble source : l'arbre de travail Git (fichiers suivis, non suivis et ignorés ; les métadonnées .git ne sont pas transférées).\n")
 	} else {
-		b.WriteString("Ensemble source : l'arborescence de répertoires (aucun dépôt Git à cette racine).\n")
+		b.WriteString("Ensemble source : l'arborescence de répertoires (aucun repo Git à cette racine).\n")
 	}
 	if m.GitleaksMissing {
 		b.WriteString("Avertissement : la détection de secrets n'a pas pu s'exécuter ; le filtre sur les noms de fichiers .env s'est appliqué.\n")
@@ -358,7 +358,7 @@ func classifyTransferCandidate(root, rel string, ignored, gitManaged bool, findi
 		// rather than emitting an opaque skip.
 		if gitManaged {
 			entry.Exclusion = TransferExclusionSubmodule
-			entry.Reason = "sous-module (gitlink) ; son propre dépôt n'est pas transféré"
+			entry.Reason = "sous-module (gitlink) ; son propre repo n'est pas transféré"
 			return entry, nil
 		}
 		return entry, fmt.Errorf("entrée de répertoire")
@@ -390,13 +390,13 @@ func classifyTransferCandidate(root, rel string, ignored, gitManaged bool, findi
 	name := filepath.Base(rel)
 	switch {
 	case info.Mode()&os.ModeSymlink != 0:
-		return exclude(TransferExclusionSymlink, "lien symbolique ; non transféré dans la sandbox scellée", false)
+		return exclude(TransferExclusionSymlink, "lien symbolique ; non transféré dans la sandbox", false)
 	case !info.Mode().IsRegular():
 		// A FIFO, socket or device node: reading it can block forever, and
 		// none of them carries project content worth transferring.
 		return exclude(TransferExclusionIrregular, "fichier non ordinaire (socket, périphérique ou FIFO) ; non transféré", false)
 	case name == ".git" || strings.HasPrefix(rel, ".git/"):
-		return exclude(TransferExclusionGitMetadata, "métadonnées Git ; le dépôt de la sandbox est créé à l'intérieur de celle-ci", false)
+		return exclude(TransferExclusionGitMetadata, "métadonnées Git ; le repo de la sandbox est créé à l'intérieur de celle-ci", false)
 	case isDotenvName(name):
 		return exclude(TransferExclusionDotenv, "fichier .env (refusé par défaut)", true)
 	case len(findings) > 0:
@@ -527,20 +527,26 @@ func relativize(base, abs string) string {
 	return NormalizeTransferPath(filepath.ToSlash(rel))
 }
 
-// FormatByteSize renders a byte count for the review screen. The codebox
-// package cannot use the CLI's helper in cmd/codebox, so the sealed-transfer
-// messages format here.
+// FormatByteSize renders a byte count in French (o, Ko, Mo, Go) for the review
+// screen and transfer logs.
 func FormatByteSize(n int64) string {
 	switch {
 	case n >= 1<<30:
-		return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
+		return strings.Replace(fmt.Sprintf("%.1f Go", float64(n)/(1<<30)), ".", ",", 1)
 	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+		return strings.Replace(fmt.Sprintf("%.1f Mo", float64(n)/(1<<20)), ".", ",", 1)
 	case n >= 1<<10:
-		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
+		return strings.Replace(fmt.Sprintf("%.1f Ko", float64(n)/(1<<10)), ".", ",", 1)
 	default:
-		return fmt.Sprintf("%d B", n)
+		return fmt.Sprintf("%d o", n)
 	}
+}
+
+func pluralFrench(n int, singular, plural string) string {
+	if n == 0 || n == 1 {
+		return fmt.Sprintf("%d %s", n, singular)
+	}
+	return fmt.Sprintf("%d %s", n, plural)
 }
 
 // NormalizeTransferPath canonicalizes a user-supplied path into the

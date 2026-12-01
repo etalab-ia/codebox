@@ -356,16 +356,16 @@ func PlanReconcile(applied *InstanceState, desired DesiredState, facts Reconcile
 		// attributes match the facts (no change detected), so the safe
 		// classification is a full non-destructive refresh.
 		if facts.Running {
-			return ReconcilePlan{Ops: []ReconcileOp{OpRefreshCredentials, OpRestartVM}, Reason: "l'instance est antérieure à l'état de réconciliation ; actualisation"}
+			return ReconcilePlan{Ops: []ReconcileOp{OpRefreshCredentials, OpRestartVM}, Reason: "l'instance est antérieure au suivi d'état ; actualisation"}
 		}
-		return ReconcilePlan{Ops: []ReconcileOp{OpRefreshCredentials, OpStartVM}, Reason: "l'instance est antérieure à l'état de réconciliation ; actualisation pour le prochain démarrage"}
+		return ReconcilePlan{Ops: []ReconcileOp{OpRefreshCredentials, OpStartVM}, Reason: "l'instance est antérieure au suivi d'état ; actualisation pour le prochain démarrage"}
 	}
 	revChanged := applied.ConfigRevision != desired.ConfigRevision()
 	if revChanged || facts.CredentialChanged {
 		if facts.Running {
 			return ReconcilePlan{
 				Ops:    []ReconcileOp{OpRefreshCredentials, OpRestartVM},
-				Reason: "la configuration a changé ; redémarrage non destructif de la machine pour l'appliquer",
+				Reason: "la configuration a changé ; redémarrage non destructif de la sandbox pour l'appliquer",
 			}
 		}
 		return ReconcilePlan{
@@ -377,7 +377,7 @@ func PlanReconcile(applied *InstanceState, desired DesiredState, facts Reconcile
 	case facts.Running && facts.Healthy:
 		return ReconcilePlan{Ops: []ReconcileOp{OpNoOp}, Reason: "état souhaité déjà appliqué"}
 	case facts.Running:
-		return ReconcilePlan{Ops: []ReconcileOp{OpRestartBackend}, Reason: "la machine est démarrée mais le backend ne répond pas"}
+		return ReconcilePlan{Ops: []ReconcileOp{OpRestartBackend}, Reason: "la sandbox est démarrée mais le backend ne répond pas"}
 	default:
 		return ReconcilePlan{Ops: []ReconcileOp{OpStartVM}, Reason: "l'instance est arrêtée"}
 	}
@@ -385,7 +385,7 @@ func PlanReconcile(applied *InstanceState, desired DesiredState, facts Reconcile
 
 func formatCreationFixedReasons(reasons []string) string {
 	if len(reasons) == 0 {
-		return "le niveau d'isolation, l'image, le profil de la sandbox, le harnais d'agent, le port du serveur de modèles local, la provenance de l'espace de travail, la taille de la sandbox ou les ports publiés Microsandbox ont changé ; ces éléments sont fixés à la création"
+		return "le niveau d'isolation, l'image, le profil de la sandbox, l'agent, le port du serveur de modèles local, la provenance du workspace, la taille de la sandbox ou les ports publiés Microsandbox ont changé ; ces éléments sont fixés à la création"
 	}
 	if len(reasons) == 1 {
 		return reasons[0] + " (élément fixé à la création)"
@@ -640,7 +640,7 @@ func (m *MicrosandboxRuntime) Reconcile(ctx context.Context) error {
 		st.CPUs, st.MemoryMB = applied.CPUs, applied.MemoryMB
 	}
 	if err := WriteInstanceState(DefaultFS, path, st); err != nil {
-		return fmt.Errorf("enregistrement du journal de réconciliation de %s : %w", m.InstanceName(), err)
+		return fmt.Errorf("enregistrement du journal de mise à jour de %s : %w", m.InstanceName(), err)
 	}
 	return withHostSecrets(bindings, func() error {
 		for i, op := range pending {
@@ -649,19 +649,19 @@ func (m *MicrosandboxRuntime) Reconcile(ctx context.Context) error {
 			// restarted server cannot miss an init change made while unhealthy.
 			if op == OpRestartBackend && m.cfg.ProjectSkillsManaged {
 				if err := m.installProjectSkills(ctx); err != nil {
-					return fmt.Errorf("réconciliation des skills du projet avant de redémarrer le backend : %w", err)
+					return fmt.Errorf("synchronisation des skills du projet avant de redémarrer le backend : %w", err)
 				}
 			}
 			if err := m.applyReconcileOp(ctx, op, bindings); err != nil {
 				// Journal the remaining ops: the next run resumes here.
 				st.Pending = opsToJournal(pending[i:])
 				_ = WriteInstanceState(DefaultFS, path, st)
-				return fmt.Errorf("réconciliation de %s : échec à l'étape %s (reprise à cette étape) : %w", m.InstanceName(), op, err)
+				return fmt.Errorf("mise à jour de %s : échec à l'étape %s (reprise à cette étape) : %w", m.InstanceName(), op, err)
 			}
 			if i < len(pending)-1 {
 				st.Pending = opsToJournal(pending[i+1:])
 				if err := WriteInstanceState(DefaultFS, path, st); err != nil {
-					return fmt.Errorf("avancement du journal de réconciliation de %s : %w", m.InstanceName(), err)
+					return fmt.Errorf("avancement du journal de mise à jour de %s : %w", m.InstanceName(), err)
 				}
 			}
 		}
@@ -879,7 +879,7 @@ func (m *MicrosandboxRuntime) reconcileFacts(ctx context.Context, applied *Insta
 	}
 	if m.workspaceProvenanceChanged(ctx) {
 		facts.CreationFixedChanged = true
-		facts.CreationFixedReasons = append(facts.CreationFixedReasons, "la provenance de l'espace de travail a changé (ancien montage direct)")
+		facts.CreationFixedReasons = append(facts.CreationFixedReasons, "la provenance du workspace a changé (ancien montage direct)")
 	}
 	return facts, nil
 }
@@ -953,7 +953,7 @@ func (m *MicrosandboxRuntime) applyReconcileOp(ctx context.Context, op Reconcile
 		}
 		return m.Start(ctx)
 	default:
-		return fmt.Errorf("opération de réconciliation non prise en charge %q", op)
+		return fmt.Errorf("opération de mise à jour non prise en charge %q", op)
 	}
 }
 

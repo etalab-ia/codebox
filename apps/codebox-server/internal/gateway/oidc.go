@@ -179,7 +179,7 @@ func (c *OIDCClient) LogoutURL(ctx context.Context, state, idToken string) (stri
 		return "", errors.New("l'état de déconnexion doit contenir au moins 32 caractères")
 	}
 	if strings.TrimSpace(idToken) == "" {
-		return "", errors.New("le jeton d'identité ProConnect est requis pour la déconnexion")
+		return "", errors.New("le token d'identité ProConnect est requis pour la déconnexion")
 	}
 	disc, err := c.discover(ctx)
 	if err != nil {
@@ -222,24 +222,24 @@ func (c *OIDCClient) Exchange(ctx context.Context, code, codeVerifier, expectedN
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return Identity{}, fmt.Errorf("%w : point de terminaison de jeton : %w", ErrUpstream, err)
+		return Identity{}, fmt.Errorf("%w : endpoint de token : %w", ErrUpstream, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return Identity{}, fmt.Errorf("%w : réponse du point de terminaison de jeton illisible", ErrUpstream)
+		return Identity{}, fmt.Errorf("%w : réponse de l'endpoint de token illisible", ErrUpstream)
 	}
 	if resp.StatusCode != http.StatusOK {
 		// Never echo the response body: it can contain an error description
 		// carrying request fragments.
-		return Identity{}, fmt.Errorf("%w : le point de terminaison de jeton a renvoyé HTTP %d", ErrUpstream, resp.StatusCode)
+		return Identity{}, fmt.Errorf("%w : l'endpoint de token a renvoyé HTTP %d", ErrUpstream, resp.StatusCode)
 	}
 	var token struct {
 		IDToken     string `json:"id_token"`
 		AccessToken string `json:"access_token"`
 	}
 	if err := json.Unmarshal(body, &token); err != nil || token.IDToken == "" {
-		return Identity{}, fmt.Errorf("%w : la réponse du point de terminaison de jeton n'est pas une charge OIDC valide", ErrUpstream)
+		return Identity{}, fmt.Errorf("%w : la réponse de l'endpoint de token n'est pas une charge OIDC valide", ErrUpstream)
 	}
 
 	claims, err := c.verifyIDToken(ctx, disc, token.IDToken, expectedNonce)
@@ -259,10 +259,10 @@ func (c *OIDCClient) Exchange(ctx context.Context, code, codeVerifier, expectedN
 			return Identity{}, profileErr
 		}
 		if profile.Subject == "" {
-			return Identity{}, fmt.Errorf("%w : la réponse UserInfo ne porte aucun sujet à lier au jeton d'identité", ErrUpstream)
+			return Identity{}, fmt.Errorf("%w : la réponse UserInfo ne porte aucun sujet à lier au token d'identité", ErrUpstream)
 		}
 		if profile.Subject != claims.Subject {
-			return Identity{}, fmt.Errorf("%w : le sujet UserInfo ne correspond pas au sujet du jeton d'identité", ErrUpstream)
+			return Identity{}, fmt.Errorf("%w : le sujet UserInfo ne correspond pas au sujet du token d'identité", ErrUpstream)
 		}
 		if claims.Email == "" {
 			claims.Email = profile.Email
@@ -285,7 +285,7 @@ func (c *OIDCClient) Exchange(ctx context.Context, code, codeVerifier, expectedN
 }
 
 // ErrUpstream marks failures of the ProConnect side, mapped to 503.
-var ErrUpstream = errors.New("fournisseur d'identité indisponible")
+var ErrUpstream = errors.New("provider d'identité indisponible")
 
 // ErrMFARequired is returned when the identity provider returned a
 // single-factor assertion.
@@ -318,7 +318,7 @@ func (c *OIDCClient) discover(ctx context.Context) (*oidcDiscovery, error) {
 		return nil, fmt.Errorf("%w : la charge discovery n'est pas du JSON valide", ErrUpstream)
 	}
 	if disc.AuthorizationURL == "" || disc.TokenURL == "" || disc.JWKSURL == "" {
-		return nil, fmt.Errorf("%w : la charge discovery omet des points de terminaison requis", ErrUpstream)
+		return nil, fmt.Errorf("%w : la charge discovery omet des endpoints requis", ErrUpstream)
 	}
 	if disc.Issuer != "" && disc.Issuer != c.cfg.Issuer {
 		return nil, fmt.Errorf("%w : l'émetteur discovery %q ne correspond pas à l'émetteur configuré", ErrUpstream, disc.Issuer)
@@ -335,7 +335,7 @@ func (c *OIDCClient) verifyIDToken(ctx context.Context, disc *oidcDiscovery, idT
 		return Identity{}, err
 	}
 	if expectedNonce != "" && verified.Nonce != expectedNonce {
-		return Identity{}, fmt.Errorf("%w : le nonce du jeton d'identité est incohérent", ErrUpstream)
+		return Identity{}, fmt.Errorf("%w : le nonce du token d'identité est incohérent", ErrUpstream)
 	}
 	return Identity{
 		Subject:   verified.Subject,

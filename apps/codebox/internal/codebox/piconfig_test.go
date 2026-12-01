@@ -364,3 +364,65 @@ func TestPiResumeArgs(t *testing.T) {
 		t.Fatalf("resume args = %v", got)
 	}
 }
+
+func TestComposePiModelsConfigLocalProvider(t *testing.T) {
+	t.Run("coexists with Albert in Pi models.json", func(t *testing.T) {
+		overlay := albertOverlay()
+		overlay.Providers = []ProviderOverlay{{
+			Kind:    string(ProviderLocal),
+			Name:    "Ollama",
+			BaseURL: LocalGuestBaseURL(11434),
+			Models:  []ProviderModelConfig{{ID: "qwen2.5:3b", Name: "qwen2.5:3b"}},
+		}}
+		got, err := ComposePiModelsConfig(overlay)
+		if err != nil {
+			t.Fatalf("ComposePiModelsConfig: %v", err)
+		}
+		var doc piModelsFile
+		if err := json.Unmarshal([]byte(got), &doc); err != nil {
+			t.Fatalf("invalid json: %v\n%s", err, got)
+		}
+		local, ok := doc.Providers["local"]
+		if !ok {
+			t.Fatalf("Pi models.json omitted local provider:\n%s", got)
+		}
+		if local.BaseURL != "http://host.microsandbox.internal:11434/v1" {
+			t.Fatalf("local baseUrl = %q", local.BaseURL)
+		}
+		// Pi hides providers from /model unless apiKey resolves to a non-empty value.
+		if local.APIKey == "" || strings.HasPrefix(local.APIKey, "$") {
+			t.Fatalf("local apiKey = %q, want literal non-empty non-env placeholder for Pi", local.APIKey)
+		}
+		if len(local.Models) != 1 || local.Models[0].ID != "qwen2.5:3b" {
+			t.Fatalf("local models = %+v", local.Models)
+		}
+	})
+
+	t.Run("local-only project composes without Albert and picks local fallback", func(t *testing.T) {
+		overlay := ManagedOverlay{
+			Providers: []ProviderOverlay{{
+				Kind:    string(ProviderLocal),
+				Name:    "Ollama",
+				BaseURL: LocalGuestBaseURL(11434),
+				Models:  []ProviderModelConfig{{ID: "qwen2.5:3b", Name: "qwen2.5:3b"}},
+			}},
+		}
+		got, err := ComposePiModelsConfig(overlay)
+		if err != nil {
+			t.Fatalf("ComposePiModelsConfig local-only: %v", err)
+		}
+		var doc piModelsFile
+		if err := json.Unmarshal([]byte(got), &doc); err != nil {
+			t.Fatalf("invalid json: %v\n%s", err, got)
+		}
+		if _, hasAlbert := doc.Providers["albert"]; hasAlbert {
+			t.Fatalf("local-only Pi models.json leaked Albert provider:\n%s", got)
+		}
+		if _, hasLocal := doc.Providers["local"]; !hasLocal {
+			t.Fatalf("local-only Pi models.json missing local provider:\n%s", got)
+		}
+		if ref := PiModelRef(overlay); ref != "local/qwen2.5:3b" {
+			t.Fatalf("PiModelRef local-only = %q, want local/qwen2.5:3b", ref)
+		}
+	})
+}

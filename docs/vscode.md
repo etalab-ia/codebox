@@ -1,6 +1,6 @@
 # VS Code et ACP
 
-`codebox acp` permet à un client ACP de piloter l'agent OpenCode qui tourne dans la microVM Microsandbox. Le poste fournit l'interface de l'éditeur ; l'agent, ses outils, ses identifiants et son espace de travail restent dans l'invité.
+`codebox acp` permet à un client ACP de piloter l'agent OpenCode qui tourne dans la microVM Microsandbox. Le poste fournit l'interface de l'éditeur ; l'agent, ses outils, ses identifiants et son workspace restent dans la sandbox.
 
 ```text
 VS Code → codebox acp → OpenCode ACP dans la microVM → /workspace
@@ -38,7 +38,7 @@ Ouvrir les paramètres JSON de VS Code et ajouter ou fusionner cette configurati
 
 - `autoApprovePermissions: "ask"` conserve une demande explicite pour les opérations qui utilisent les permissions ACP.
 - `logTraffic: false` évite d'enregistrer les prompts, extraits de code et autres corps de messages dans le canal `ACP Traffic`.
-- `defaultWorkingDirectory: ""` utilise le dossier ouvert dans VS Code. codebox remplace ensuite ce chemin par `/workspace` dans l'invité.
+- `defaultWorkingDirectory: ""` utilise le dossier ouvert dans VS Code. codebox remplace ensuite ce chemin par `/workspace` dans la sandbox.
 - `env` reste vide : ne pas mettre de clé API dans ce fichier.
 
 L'extension journalise aussi des événements ordinaires dans le canal `ACP Client`, notamment certains chemins et titres d'outils. Ne pas utiliser de contenu sensible dans un parcours de démonstration.
@@ -55,7 +55,7 @@ La commande `codebox acp` doit être lancée par l'extension, pas dans un termin
 
 ## Modifications et retour vers le projet
 
-L'agent modifie `/workspace` dans l'invité. Il ne modifie pas directement le checkout affiché par VS Code.
+L'agent modifie `/workspace` dans la sandbox. Il ne modifie pas directement le checkout affiché par VS Code.
 
 Pour récupérer les changements, utiliser dans un terminal :
 
@@ -82,7 +82,7 @@ Relire le patch produit, puis l'appliquer explicitement avec `git apply`, ou uti
 
 ## Qualification native VS Code
 
-Effectuer ce parcours sur une machine Microsandbox provisionnée, avec un projet jetable et une clé de test révocable. Ne mettre aucune clé dans les captures ou le rapport.
+Effectuer ce parcours sur une sandbox Microsandbox provisionnée, avec un projet jetable et une clé de test révocable. Ne mettre aucune clé dans les captures ou le rapport.
 
 1. Noter la date, l'OS, l'architecture, la révision codebox et la version de l'extension. Lancer `codebox version`.
 2. Appliquer la configuration ci-dessus avec `logTraffic: false` et `autoApprovePermissions: "ask"`.

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
@@ -211,7 +212,7 @@ Durée : quelques minutes pour répondre aux questions. Espace disque : au moins
 3 étapes :
   1. Plateformes d'inférence (au moins une) : Albert API, Mistral AI ou une plateforme compatible OpenAI.
   2. Sélection des modèles à utiliser.
-  3. GitHub (facultatif) : pour pousser les modifications sur GitHub en pull request.
+  3. GitHub (facultatif) : pour push les modifications sur GitHub en pull request.
 
 Vos identifiants sont enregistrés au fil des questions,
 pour que la configuration puisse reprendre si elle est interrompue.
@@ -468,7 +469,7 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 					huh.NewGroup(
 						huh.NewSelect[string]().
 							Options(
-								huh.NewOption("Ajouter un jeton maintenant", "add"),
+								huh.NewOption("Ajouter un token maintenant", "add"),
 								huh.NewOption("Plus tard (codebox auth add github)", "later"),
 							).
 							Value(&choice),
@@ -500,10 +501,10 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 			} else {
 				if hasGitHub {
 					if j.GitHubReplacePending {
-						fmt.Println("Le jeton précédent est conservé. Le remplacement reste à terminer lors de la reprise.")
+						fmt.Println("Le token précédent est conservé. Le remplacement reste à terminer lors de la reprise.")
 						j.SkipGitHub = false
 					} else {
-						fmt.Println("Le jeton déjà enregistré est conservé.")
+						fmt.Println("Le token déjà enregistré est conservé.")
 					}
 				} else {
 					fmt.Println(githubLaterMessage)
@@ -584,7 +585,7 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 	consentDurableEnabled, consentDurableAsked := statsEnabled, statsAsked
 	j.StatsEnabled = statsEnabled
 	if j.GitHubReplacePending {
-		fmt.Println("Remplacement GitHub annulé ; le jeton existant sera conservé.")
+		fmt.Println("Remplacement GitHub annulé ; le token existant sera conservé.")
 		j.GitHubReplacePending = false
 		if err := codebox.WriteSetupJournal(fs, stateDir, j); err != nil {
 			return 1, err
@@ -637,6 +638,10 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 		if provider.Kind == codebox.ProviderAlbert {
 			continue
 		}
+		if provider.NoKey {
+			fmt.Printf("  %-19s %s (sans clé)\n", provider.Name, provider.BaseURL)
+			continue
+		}
 		status := "vérifiée"
 		if entry, ok := j.Platform(provider.Kind); ok && entry.Verified != nil && !*entry.Verified {
 			status = "non vérifiée"
@@ -648,13 +653,13 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 	}
 	if codebox.ContainsCredentialKind(j.CredentialKinds, "github") {
 		if j.GitHubVerified == nil {
-			fmt.Println("  GitHub              jeton enregistré, état de vérification inconnu (journal historique)")
+			fmt.Println("  GitHub              token enregistré, état de vérification inconnu (journal historique)")
 		} else if !*j.GitHubVerified {
-			fmt.Println("  GitHub              jeton enregistré, non vérifié")
+			fmt.Println("  GitHub              token enregistré, non vérifié")
 		} else if j.GitHubLogin != "" {
-			fmt.Printf("  GitHub              jeton vérifié, compte @%s\n", j.GitHubLogin)
+			fmt.Printf("  GitHub              token vérifié, compte @%s\n", j.GitHubLogin)
 		} else {
-			fmt.Println("  GitHub              jeton vérifié, compte non disponible")
+			fmt.Println("  GitHub              token vérifié, compte non disponible")
 		}
 	} else {
 		fmt.Println("  GitHub              plus tard")
@@ -711,7 +716,7 @@ func newSetupWizard(fs codebox.FS, stateDir string, fallback bool, validate func
 		case probe.Rejected:
 			return codebox.RejectedCredentialError{Detail: probe.Detail}
 		case probe.Unreachable:
-			return fmt.Errorf("impossible de joindre le point d'accès Albert : %s", probe.Detail)
+			return fmt.Errorf("impossible de joindre l'endpoint Albert : %s", probe.Detail)
 		}
 		return nil
 	}
@@ -791,6 +796,9 @@ func setupPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Re
 				// Only mark a credential as already stored when it actually
 				// exists: a removed key (or an import that never stored one)
 				// must be asked again, not skipped as "already recorded".
+				if provider.NoKey {
+					continue
+				}
 				storeKind := setupProviderStoreKind(provider)
 				if setupCredentialPresentFn(ctx, storeKind) {
 					j.CredentialKinds = addCredentialKind(j.CredentialKinds, string(storeKind))
@@ -835,48 +843,70 @@ func setupPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Re
 }
 
 // setupSelectedPlatformStage collects endpoints and missing keys for an already
-// chosen provider set. The combined first run uses it without setup's legacy
-// resume-confirmation screen.
+// chosen provider set. The combined first run uses setupSelectedPlatformStageWithOptions
+// so step [2/6] prints one checked summary line instead of leaving raw status lines on screen.
 func setupSelectedPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, fallback bool, j *codebox.SetupJournal, fs codebox.FS, stateDir string, platforms []codebox.SetupPlatform, header func(codebox.InferenceProvider, bool) string) ([]codebox.InferenceProvider, error) {
-	// The OpenAI-compatible platform cannot be defaulted: collect its name and
-	// base URL before the resolver can validate the set.
+	providers, _, err := setupSelectedPlatformStageWithOptions(ctx, w, in, fallback, j, fs, stateDir, platforms, header, false)
+	return providers, err
+}
+
+func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, fallback bool, j *codebox.SetupJournal, fs codebox.FS, stateDir string, platforms []codebox.SetupPlatform, header func(codebox.InferenceProvider, bool) string, quietStatus bool) ([]codebox.InferenceProvider, bool, error) {
+	// OpenAI-compatible and local server platforms may need an endpoint before
+	// the resolver can validate the set.
 	for i := range platforms {
-		if platforms[i].Kind != string(codebox.ProviderOpenAICompatible) {
-			continue
+		switch platforms[i].Kind {
+		case string(codebox.ProviderOpenAICompatible):
+			if strings.TrimSpace(platforms[i].Name) != "" && strings.TrimSpace(platforms[i].BaseURL) != "" {
+				continue
+			}
+			resolved, err := promptProviderEndpoint(in, codebox.InferenceProvider{
+				Kind: codebox.ProviderOpenAICompatible, Name: platforms[i].Name, BaseURL: platforms[i].BaseURL,
+			})
+			if err != nil {
+				return nil, false, err
+			}
+			platforms[i].Name = resolved.Name
+			platforms[i].BaseURL = resolved.BaseURL
+		case string(codebox.ProviderLocal):
+			if strings.TrimSpace(platforms[i].BaseURL) != "" {
+				continue
+			}
+			resolved, err := promptSetupLocalServer(ctx, in, platforms[i])
+			if err != nil {
+				return nil, false, err
+			}
+			platforms[i].Name = resolved.Name
+			platforms[i].BaseURL = resolved.BaseURL
 		}
-		if strings.TrimSpace(platforms[i].Name) != "" && strings.TrimSpace(platforms[i].BaseURL) != "" {
-			continue
-		}
-		resolved, err := promptProviderEndpoint(in, codebox.InferenceProvider{
-			Kind: codebox.ProviderOpenAICompatible, Name: platforms[i].Name, BaseURL: platforms[i].BaseURL,
-		})
-		if err != nil {
-			return nil, err
-		}
-		platforms[i].Name = resolved.Name
-		platforms[i].BaseURL = resolved.BaseURL
 	}
 	j.Platforms = platforms
 	providers, err := codebox.ResolveProviders(j.PlatformSettings())
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	j.SetPlatforms(providers)
 	if err := codebox.WriteSetupJournal(fs, stateDir, *j); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
+	anyKeyAdded := false
 	for index := range providers {
 		provider := providers[index]
-		stored := codebox.ContainsCredentialKind(j.CredentialKinds, string(setupProviderStoreKind(provider)))
-		if stored {
-			fmt.Printf("Clé %s déjà enregistrée.\n", provider.Name)
+		if provider.NoKey {
 			continue
 		}
-		updatedProvider, verified, err := providerKeyStageWithHeader(ctx, w, in, provider, fallback, stateDir, header)
-		if err != nil {
-			return nil, err
+		stored := codebox.ContainsCredentialKind(j.CredentialKinds, string(setupProviderStoreKind(provider)))
+		if stored {
+			if !quietStatus {
+				fmt.Printf("Clé %s déjà enregistrée.\n", provider.Name)
+			}
+			continue
 		}
+		updatedProvider, verified, err := providerKeyStageWithOptions(ctx, w, in, provider, fallback, stateDir, header, quietStatus)
+		if err != nil {
+			return nil, anyKeyAdded, err
+		}
+		anyKeyAdded = true
 		// The key stage can correct an OpenAI-compatible base URL after an
 		// incompatible response; persist the corrected endpoint, not the one
 		// the user started with.
@@ -888,7 +918,7 @@ func setupSelectedPlatformStage(ctx context.Context, w codebox.SetupWizard, in *
 		// Revalidate the whole set: a corrected endpoint may collide with
 		// another platform's host, which would make every later launch fail.
 		if _, err := codebox.ResolveProviders(providerSettingsOf(providers)); err != nil {
-			return nil, err
+			return nil, anyKeyAdded, err
 		}
 		j.CredentialKinds = addCredentialKind(j.CredentialKinds, string(setupProviderStoreKind(provider)))
 		if provider.Kind == codebox.ProviderAlbert {
@@ -913,10 +943,125 @@ func setupSelectedPlatformStage(ctx context.Context, w codebox.SetupWizard, in *
 			}
 		}
 		if err := codebox.WriteSetupJournal(fs, stateDir, *j); err != nil {
-			return nil, err
+			return nil, anyKeyAdded, err
 		}
 	}
-	return providers, nil
+	return providers, anyKeyAdded, nil
+}
+
+func detectSetupLocalServers(ctx context.Context) []codebox.LocalServerCandidate {
+	detectCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	return detectLocalModelServersFn(detectCtx, nil)
+}
+
+func formatSetupLocalPlatformLabel(detected []codebox.LocalServerCandidate) string {
+	switch len(detected) {
+	case 0:
+		return "Serveur local              Ollama, LM Studio, llama.cpp (localhost, sans clé)"
+	case 1:
+		c := detected[0]
+		if len(c.Models) == 1 {
+			return fmt.Sprintf("Serveur local              %s détecté (localhost:%d, 1 modèle) — sans clé", c.Name, c.Port)
+		}
+		if len(c.Models) > 1 {
+			return fmt.Sprintf("Serveur local              %s détecté (localhost:%d, %d modèles) — sans clé", c.Name, c.Port, len(c.Models))
+		}
+		return fmt.Sprintf("Serveur local              %s détecté (localhost:%d) — sans clé", c.Name, c.Port)
+	default:
+		names := make([]string, 0, len(detected))
+		for _, c := range detected {
+			names = append(names, c.Name)
+		}
+		return fmt.Sprintf("Serveur local              %s détectés — sans clé", strings.Join(names, ", "))
+	}
+}
+
+func promptSetupLocalServer(ctx context.Context, in *bufio.Reader, current codebox.SetupPlatform) (codebox.ProviderSettings, error) {
+	detected := detectSetupLocalServers(ctx)
+	if len(detected) == 1 {
+		return codebox.ProviderSettings{
+			Kind:    codebox.ProviderLocal,
+			Name:    detected[0].Name,
+			BaseURL: detected[0].BaseURL,
+		}, nil
+	}
+	if wizardHuhFn() {
+		if len(detected) > 1 {
+			selected := detected[0].BaseURL
+			options := make([]huh.Option[string], 0, len(detected)+1)
+			for _, cand := range detected {
+				label := fmt.Sprintf("%s — %s", cand.Name, cand.BaseURL)
+				if len(cand.Models) == 1 {
+					label = fmt.Sprintf("%s — %s (1 modèle)", cand.Name, cand.BaseURL)
+				} else if len(cand.Models) > 1 {
+					label = fmt.Sprintf("%s — %s (%d modèles)", cand.Name, cand.BaseURL, len(cand.Models))
+				}
+				options = append(options, huh.NewOption(label, cand.BaseURL))
+			}
+			options = append(options, huh.NewOption("Saisir un port ou une URL locale…", initLocalServerCustomSentinel))
+			if err := huhRun(huh.NewForm(huh.NewGroup(
+				huh.NewSelect[string]().
+					Title("Serveur de modèles local").
+					Description("Choisissez le serveur local détecté sur ce poste (Microsandbox uniquement).").
+					Options(options...).
+					Value(&selected),
+			))); err != nil {
+				if errors.Is(err, huh.ErrUserAborted) {
+					return codebox.ProviderSettings{}, errSetupCancelled
+				}
+				return codebox.ProviderSettings{}, err
+			}
+			if selected != initLocalServerCustomSentinel {
+				for _, cand := range detected {
+					if cand.BaseURL == selected {
+						return codebox.ProviderSettings{
+							Kind:    codebox.ProviderLocal,
+							Name:    cand.Name,
+							BaseURL: cand.BaseURL,
+						}, nil
+					}
+				}
+			}
+		}
+		input := strings.TrimSpace(current.BaseURL)
+		if input == "" {
+			input = "11434"
+		}
+		if err := huhRun(huh.NewForm(huh.NewGroup(
+			huh.NewInput().
+				Title("Serveur de modèles local").
+				Description("Port local (ex. 11434 pour Ollama, 1234 pour LM Studio, 8080 pour llama.cpp) ou URL http://localhost:<port>/v1.").
+				Validate(func(s string) error {
+					_, err := resolveInitLocalServer(ctx, s)
+					return err
+				}).
+				Value(&input),
+		))); err != nil {
+			if errors.Is(err, huh.ErrUserAborted) {
+				return codebox.ProviderSettings{}, errSetupCancelled
+			}
+			return codebox.ProviderSettings{}, err
+		}
+		return resolveInitLocalServer(ctx, input)
+	}
+	for {
+		answer, ok := promptLine(in, "Port local ou URL http://localhost:<port>/v1 (ex. 11434 pour Ollama) : ")
+		if !ok {
+			return codebox.ProviderSettings{}, errSetupCancelled
+		}
+		if strings.TrimSpace(answer) == "" {
+			answer = "11434"
+		}
+		resolved, err := resolveInitLocalServer(ctx, answer)
+		if err == nil {
+			return resolved, nil
+		}
+		fmt.Printf("%v\n", err)
+		if !stdinIsTTYFn() {
+			return codebox.ProviderSettings{}, err
+		}
+	}
 }
 
 // chooseSetupPlatforms renders the platform selection. Albert API is listed
@@ -927,11 +1072,13 @@ func chooseSetupPlatforms(current []codebox.SetupPlatform, in *bufio.Reader) ([]
 }
 
 func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Reader, title string) ([]codebox.SetupPlatform, error) {
-	order := []codebox.ProviderKind{codebox.ProviderAlbert, codebox.ProviderMistral, codebox.ProviderOpenAICompatible}
+	detectedLocal := detectSetupLocalServers(context.Background())
+	order := []codebox.ProviderKind{codebox.ProviderAlbert, codebox.ProviderMistral, codebox.ProviderOpenAICompatible, codebox.ProviderLocal}
 	labels := map[codebox.ProviderKind]string{
 		codebox.ProviderAlbert:           "Albert API                 l'IA souveraine de l'État (recommandé)",
 		codebox.ProviderMistral:          "Mistral AI                 modèles de Mistral AI, hors infrastructure de l'État",
 		codebox.ProviderOpenAICompatible: "Compatible OpenAI          toute plateforme compatible OpenAI (Scaleway, OpenRouter…)",
+		codebox.ProviderLocal:            formatSetupLocalPlatformLabel(detectedLocal),
 	}
 	defaultKinds := []string{string(codebox.ProviderAlbert)}
 	if len(current) > 0 {
@@ -1019,11 +1166,15 @@ func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Re
 					entry.Verified = old.Verified
 				}
 			}
+			if kind == codebox.ProviderLocal && strings.TrimSpace(entry.BaseURL) == "" && len(detectedLocal) == 1 {
+				entry.Name = detectedLocal[0].Name
+				entry.BaseURL = detectedLocal[0].BaseURL
+			}
 			out = append(out, entry)
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("plateforme inconnue ; choisissez albert, mistral ou openai-compatible")
+		return nil, fmt.Errorf("plateforme inconnue ; choisissez albert, mistral, openai-compatible ou local")
 	}
 	return out, nil
 }
@@ -1039,6 +1190,8 @@ func setupPlatformDisplayName(kind string) string {
 		return "Mistral AI"
 	case codebox.ProviderOpenAICompatible:
 		return "Compatible OpenAI"
+	case codebox.ProviderLocal:
+		return "Serveur local"
 	default:
 		return kind
 	}
@@ -1225,6 +1378,10 @@ func providerUnreachableMessage(provider codebox.InferenceProvider) string {
 // another key). A piped run skips the proposal entirely: its next input line
 // belongs to the key prompt and no agreement may be assumed.
 func albertEnvKeyStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, provider codebox.InferenceProvider, fallback bool, stateDir string) (handled, verified bool, err error) {
+	return albertEnvKeyStageWithOptions(ctx, w, in, provider, fallback, stateDir, false)
+}
+
+func albertEnvKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, provider codebox.InferenceProvider, fallback bool, stateDir string, quietStatus bool) (handled, verified bool, err error) {
 	if !stdinIsTTYFn() {
 		return false, false, nil
 	}
@@ -1283,10 +1440,12 @@ func albertEnvKeyStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Rea
 	if err := w.PutCredential(ctx, setupProviderStoreKind(provider), key); err != nil {
 		return true, false, err
 	}
-	if verified {
-		fmt.Println("✅ Clé valide.")
-	} else {
-		fmt.Println("Clé enregistrée sans vérification.")
+	if !quietStatus {
+		if verified {
+			fmt.Println("✅ Clé valide.")
+		} else {
+			fmt.Println("Clé enregistrée sans vérification.")
+		}
 	}
 	return true, verified, nil
 }
@@ -1363,31 +1522,60 @@ func confirmAlbertEnvKeyStorage(in *bufio.Reader, fallback bool) (bool, error) {
 // explain, re-ask on a refusal, offer retry or continue on an unreachable
 // endpoint. It returns whether the stored key passed validation.
 func providerKeyStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, provider codebox.InferenceProvider, fallback bool, stateDir string) (codebox.InferenceProvider, bool, error) {
-	return providerKeyStageWithHeader(ctx, w, in, provider, fallback, stateDir, providerKeyScreenHeader)
+	return providerKeyStageWithOptions(ctx, w, in, provider, fallback, stateDir, providerKeyScreenHeader, false)
 }
 
 func providerKeyStageWithHeader(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, provider codebox.InferenceProvider, fallback bool, stateDir string, header func(codebox.InferenceProvider, bool) string) (codebox.InferenceProvider, bool, error) {
+	return providerKeyStageWithOptions(ctx, w, in, provider, fallback, stateDir, header, false)
+}
+
+func splitKeyScreenHeader(raw string) (string, string) {
+	trimmed := strings.TrimSpace(raw)
+	title, rest, ok := strings.Cut(trimmed, "\n")
+	if !ok {
+		return trimmed, ""
+	}
+	return strings.TrimSpace(title), strings.TrimSpace(rest)
+}
+
+func providerKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, provider codebox.InferenceProvider, fallback bool, stateDir string, header func(codebox.InferenceProvider, bool) string, quietStatus bool) (codebox.InferenceProvider, bool, error) {
 	if provider.Kind != codebox.ProviderAlbert && strings.TrimSpace(provider.CredentialRef) == "" {
 		provider.CredentialRef = codebox.ProviderCredentialRef(provider)
 	}
 	if provider.Kind == codebox.ProviderAlbert {
-		handled, verified, err := albertEnvKeyStage(ctx, w, in, provider, fallback, stateDir)
+		handled, verified, err := albertEnvKeyStageWithOptions(ctx, w, in, provider, fallback, stateDir, quietStatus)
 		if handled {
 			return provider, verified, err
 		}
 	}
-	fmt.Println(header(provider, fallback))
+	if !wizardHuhFn() {
+		fmt.Println(header(provider, fallback))
+	}
 	if _, err := w.ResolveStore(ctx); err != nil {
 		return provider, false, err
 	}
+	notice := ""
 	for {
 		var key string
 		if wizardHuhFn() {
-			value, err := huhSecret("Clé "+provider.Name, "L'entrée est masquée. Laissez vide pour annuler.")
+			title, body := splitKeyScreenHeader(header(provider, fallback))
+			if title == "" {
+				title = "Clé " + provider.Name
+			}
+			descParts := make([]string, 0, 3)
+			if body != "" {
+				descParts = append(descParts, body)
+			}
+			if notice != "" {
+				descParts = append(descParts, notice)
+			}
+			descParts = append(descParts, "L'entrée est masquée. Laissez vide pour annuler.")
+			value, err := huhSecret(title, strings.Join(descParts, "\n\n"))
 			if err != nil && !errors.Is(err, huh.ErrUserAborted) {
 				return provider, false, err
 			}
 			key = value
+			notice = ""
 		} else {
 			value, ok := promptSecret(in, providerKeyPrompt(provider))
 			if !ok {
@@ -1405,12 +1593,22 @@ func providerKeyStageWithHeader(ctx context.Context, w codebox.SetupWizard, in *
 			return provider, false, err
 		}
 		if probe.Rejected {
-			fmt.Println(providerRejectedMessage(provider, probe.Detail))
-			fmt.Println()
+			msg := providerRejectedMessage(provider, probe.Detail)
+			if wizardHuhFn() {
+				notice = msg
+			} else {
+				fmt.Println(msg)
+				fmt.Println()
+			}
 			continue
 		}
 		if probe.Incompatible {
-			fmt.Printf("La réponse de %s n'est pas un catalogue de modèles compatible OpenAI. Vérifiez l'URL de base (elle doit pointer vers la racine de l'API, par exemple https://api.scaleway.ai/v1). (%s)\n\n", provider.Name, probe.Detail)
+			msg := fmt.Sprintf("La réponse de %s n'est pas un catalogue de modèles compatible OpenAI. Vérifiez l'URL de base (elle doit pointer vers la racine de l'API, par exemple https://api.scaleway.ai/v1). (%s)", provider.Name, probe.Detail)
+			if wizardHuhFn() {
+				notice = msg
+			} else {
+				fmt.Printf("%s\n\n", msg)
+			}
 			if provider.Kind == codebox.ProviderOpenAICompatible {
 				updated, uerr := promptProviderEndpoint(in, provider)
 				if uerr != nil {
@@ -1420,19 +1618,25 @@ func providerKeyStageWithHeader(ctx context.Context, w codebox.SetupWizard, in *
 				if provider.Kind == codebox.ProviderOpenAICompatible && strings.TrimSpace(provider.CredentialRef) == "" {
 					provider.CredentialRef = codebox.ProviderCredentialRef(provider)
 				}
-				fmt.Println(header(provider, fallback))
+				if !wizardHuhFn() {
+					fmt.Println(header(provider, fallback))
+				}
 			}
 			continue
 		}
 		if probe.Unreachable {
-			fmt.Printf("%s (%s)\n", providerUnreachableMessage(provider), probe.Detail)
+			if !wizardHuhFn() {
+				fmt.Printf("%s (%s)\n", providerUnreachableMessage(provider), probe.Detail)
+			}
 			retry, abort := credentialRetryChoice(in, providerUnreachableMessage(provider))
 			if abort {
 				recordSetupAbandon(stateDir, "credentials")
 				return provider, false, cancelledSetupError(stateDir)
 			}
 			if retry {
-				fmt.Println()
+				if !wizardHuhFn() {
+					fmt.Println()
+				}
 				continue
 			}
 		}
@@ -1440,10 +1644,12 @@ func providerKeyStageWithHeader(ctx context.Context, w codebox.SetupWizard, in *
 			return provider, false, err
 		}
 		verified := !probe.Unreachable
-		if probe.Unreachable {
-			fmt.Println("Clé enregistrée sans vérification.")
-		} else {
-			fmt.Println("✅ Clé valide.")
+		if !quietStatus {
+			if probe.Unreachable {
+				fmt.Println("Clé enregistrée sans vérification.")
+			} else {
+				fmt.Println("✅ Clé valide.")
+			}
 		}
 		return provider, verified, nil
 	}
@@ -1584,7 +1790,8 @@ func reconcileSetupModelsForProviders(providers []codebox.InferenceProvider, cur
 func setupModelRefManaged(model string) bool {
 	return strings.HasPrefix(model, "albert/") ||
 		strings.HasPrefix(model, "mistral/") ||
-		strings.HasPrefix(model, "openai-compatible/")
+		strings.HasPrefix(model, "openai-compatible/") ||
+		strings.HasPrefix(model, "local/")
 }
 
 func setupModelEnabled(model string, ids []string) bool {
@@ -1643,7 +1850,7 @@ func setupModelRefForSelected(id string) string {
 
 func isSetupProviderKind(kind codebox.ProviderKind) bool {
 	switch kind {
-	case codebox.ProviderAlbert, codebox.ProviderMistral, codebox.ProviderOpenAICompatible:
+	case codebox.ProviderAlbert, codebox.ProviderMistral, codebox.ProviderOpenAICompatible, codebox.ProviderLocal:
 		return true
 	}
 	return false
@@ -1745,6 +1952,19 @@ func albertSetupChoices() []setupModelChoice {
 // setupModelCatalogueFor loads the catalogue of one non-Albert platform.
 // Tests inject their own loader.
 var setupProviderCatalogueFn = func(provider codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
+	if provider.NoKey {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		ids, err := probeLocalModelServerFn(ctx, provider.BaseURL)
+		if err != nil {
+			return nil, err
+		}
+		models := make([]codebox.CatalogueModel, 0, len(ids))
+		for _, id := range ids {
+			models = append(models, codebox.CatalogueModel{ID: id, Type: "text-generation"})
+		}
+		return models, nil
+	}
 	apiKey, err := resolveProviderKeyForCatalogue(provider)
 	if err != nil {
 		return nil, err
@@ -1969,7 +2189,7 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 		}
 	}
 	for _, provider := range providers {
-		if provider.Kind == codebox.ProviderAlbert || provider.Kind == codebox.ProviderLocal {
+		if provider.Kind == codebox.ProviderAlbert {
 			continue
 		}
 		models, err := setupProviderCatalogueFn(provider)
@@ -2037,6 +2257,16 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 		// otherwise the preferred default or first available model.
 		for _, choice := range choices {
 			if choice.Provider == codebox.ProviderAlbert && (selectAllAlbertByDefault || choice.Default) && !unavailable[choice.Ref()] {
+				selected[choice.Ref()] = true
+			}
+		}
+	}
+	if len(codebox.ProviderModelIDs(current, codebox.ProviderLocal)) == 0 {
+		// Local server models were explicitly installed on this machine; pre-select
+		// them when no prior local selection exists so confirming exposes them in
+		// OpenCode /models and Pi /model alongside any remote providers.
+		for _, choice := range choices {
+			if choice.Provider == codebox.ProviderLocal && !unavailable[choice.Ref()] {
 				selected[choice.Ref()] = true
 			}
 		}
@@ -2291,22 +2521,22 @@ const githubTokenURL = "https://github.com/settings/personal-access-tokens/new"
 // the file-store wording, as on the Albert key screen: the screen must not
 // promise a keychain when --fallback is in use.
 func githubScreenText(fallback bool) string {
-	storeLine := "Le jeton est enregistré dans le trousseau de ce poste."
+	storeLine := "Le token est enregistré dans le trousseau de ce poste."
 	if fallback {
-		storeLine = "Le jeton est enregistré dans un fichier de ce poste, lisible par votre seul compte."
+		storeLine = "Le token est enregistré dans un fichier de ce poste, lisible par votre seul compte."
 	}
 	return fmt.Sprintf(`[3/3] GitHub (facultatif)
 
 À quoi ça sert : l'agent travaille dans une sandbox. Pour récupérer son travail,
-il peut pousser ses modifications sur GitHub et ouvrir une pull request en brouillon,
+il peut push ses modifications sur GitHub et ouvrir une pull request en draft,
 que vous relisez avant d'accepter les modifications.
 Sans GitHub, vous récupérez les modifications avec : codebox workspace apply
 
-Il faut un jeton GitHub « fine-grained » :
+Il faut un token GitHub « fine-grained » :
   1. Créez-le ici : %s
-  2. Accès aux dépôts : uniquement les dépôts sur lesquels l'agent travaillera.
+  2. Accès aux repos : uniquement les repos sur lesquels l'agent travaillera.
   3. Droits : Contents (lecture et écriture), Pull requests (lecture et écriture).
-  4. Si le dépôt appartient à une organisation, elle peut devoir approuver le jeton.
+  4. Si le repo appartient à une organisation, elle peut devoir approuver le token.
 
 %s Il n'est activé pour un projet
 qu'après votre accord, lors de la configuration de ce projet.
@@ -2317,7 +2547,7 @@ qu'après votre accord, lors de la configuration de ce projet.
 // Enter (empty answer) is the default: "Plus tard". The legacy y/n answers
 // stay accepted: the previous screen asked a yes/no question and users (and
 // scripts) answering out of habit must not be rejected.
-const githubChoicePrompt = "[A] Ajouter un jeton maintenant  [P] Plus tard (codebox auth add github) [P] : "
+const githubChoicePrompt = "[A] Ajouter un token maintenant  [P] Plus tard (codebox auth add github) [P] : "
 
 // githubAddChoice reads the choice between adding a token now and deferring.
 // An unreadable answer (EOF) is "Plus tard": the stage is optional, so the
@@ -2340,16 +2570,16 @@ func githubAddChoice(in *bufio.Reader) bool {
 
 const (
 	// githubTokenPrompt is the input label; the typed value is never echoed.
-	githubTokenPrompt = "Collez votre jeton (il ne s'affiche pas ; vide pour passer) : "
+	githubTokenPrompt = "Collez votre token (il ne s'affiche pas ; vide pour passer) : "
 	// githubRefusedMessage explains a refused token; the wizard re-asks.
-	githubRefusedMessage = "GitHub a refusé ce jeton. Vérifiez qu'il est complet, ou créez-en un nouveau."
+	githubRefusedMessage = "GitHub a refusé ce token. Vérifiez qu'il est complet, ou créez-en un nouveau."
 	// githubUnreachableMessage distinguishes a network or proxy failure from
 	// a refusal: the token may well be valid, so the user chooses.
 	githubUnreachableMessage = "GitHub ne répond pas. Vérifiez votre connexion ou le proxy de votre administration."
 	// githubClassicMessage warns about a broad-scope token and offers to
 	// replace it. The [C]/[R] hint is part of the line-renderer message; the
 	// huh renderer shows its own options with the warning as the title.
-	githubClassicMessage = "Ce jeton est un jeton classique, avec des droits larges. Un jeton fine-grained, limité à vos dépôts, est recommandé. [C] Continuer  [R] Remplacer"
+	githubClassicMessage = "Ce token est un token classique, avec des droits larges. Un token fine-grained, limité à vos repos, est recommandé. [C] Continuer  [R] Remplacer"
 	// githubLaterMessage confirms the "Plus tard" outcome and the remedy.
 	githubLaterMessage = "Plus tard : l'étape se rattrape avec : codebox auth add github"
 )
@@ -2368,7 +2598,7 @@ func githubTokenStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Read
 	for {
 		var token string
 		if wizardHuhFn() {
-			value, err := huhSecret("Jeton GitHub", "L'entrée est masquée. Laissez vide pour passer cette étape.")
+			value, err := huhSecret("Token GitHub", "L'entrée est masquée. Laissez vide pour passer cette étape.")
 			if errors.Is(err, huh.ErrUserAborted) {
 				return false, "", false, nil
 			}
@@ -2425,11 +2655,11 @@ func githubTokenStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Read
 		switch {
 		case probe.Unreachable:
 			// "Continuer sans vérifier": stored, but unvalidated.
-			fmt.Println("Jeton enregistré sans vérification.")
+			fmt.Println("Token enregistré sans vérification.")
 		case probe.Login != "":
-			fmt.Printf("✅ Jeton valide : compte %s.\n", probe.Login)
+			fmt.Printf("✅ Token valide : compte %s.\n", probe.Login)
 		default:
-			fmt.Println("✅ Jeton valide.")
+			fmt.Println("✅ Token valide.")
 		}
 		return true, probe.Login, !probe.Unreachable, nil
 	}
@@ -2480,7 +2710,7 @@ func githubClassicChoice(in *bufio.Reader) (replace, abort bool) {
 
 // githubClassicWarning is githubClassicMessage without the line-renderer's
 // [C]/[R] hint, for the huh select title.
-const githubClassicWarning = "Ce jeton est un jeton classique, avec des droits larges. Un jeton fine-grained, limité à vos dépôts, est recommandé."
+const githubClassicWarning = "Ce token est un token classique, avec des droits larges. Un token fine-grained, limité à vos repos, est recommandé."
 
 func printPreflight(res codebox.SetupPreflight) {
 	fmt.Printf("  Plateforme : %s\n", res.Platform)

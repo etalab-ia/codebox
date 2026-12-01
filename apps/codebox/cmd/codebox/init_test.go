@@ -79,7 +79,7 @@ func TestPrintInitIntroShowsProjectAndSteps(t *testing.T) {
 		"vos fichiers .env",
 		"Les autres types de sandbox",
 		"réglages avancés.",
-		"1. Agent (harnais)",
+		"1. Agent",
 		"2. Sandbox",
 		"3. Skills (facultatif)",
 		"4. MCP (facultatif)",
@@ -303,7 +303,7 @@ func stubMCPBindingStateDir(t *testing.T) string {
 func TestParseInitArgs(t *testing.T) {
 	opts, err := parseInitArgs([]string{
 		"--root", "/tmp/p", "--runtime", "tart", "--isolation", "backend", "--harness", "pi",
-		"--model", "albert/x", "--small-model", "ministral-3-8b-instruct-2512", "--cpus", "4", "--memory-mb", "2048",
+		"--model", "albert/x", "--cpus", "4", "--memory-mb", "2048",
 		"--credential-ref", "work", "--github", "--skill", "official/rgaa",
 		"--skill", "experimental/rag-parse", "--local-only-skills", "--replace", "--yes",
 	})
@@ -311,10 +311,13 @@ func TestParseInitArgs(t *testing.T) {
 		t.Fatalf("parseInitArgs: %v", err)
 	}
 	if opts.Root != "/tmp/p" || opts.Runtime != "tart" || opts.Isolation != "backend" || opts.Harness != "pi" ||
-		opts.Model != "albert/x" || opts.SmallModel != "ministral-3-8b-instruct-2512" || opts.CPUs != 4 || opts.MemoryMB != 2048 ||
+		opts.Model != "albert/x" || opts.CPUs != 4 || opts.MemoryMB != 2048 ||
 		opts.CredentialRef != "work" || !opts.GitHub || !opts.Replace || !opts.Yes ||
 		len(opts.Skills) != 2 || !opts.SkillsLocalOnly {
 		t.Fatalf("options = %+v", opts)
+	}
+	if _, err := parseInitArgs([]string{"--small-model", "albert/ministral-3-8b-instruct-2512"}); err == nil {
+		t.Fatalf("--small-model must be rejected once dropped")
 	}
 	if !opts.Set["root"] || !opts.Set["cpus"] || !opts.Set["memory-mb"] || !opts.Set["github"] ||
 		!opts.Set["skills"] || !opts.Set["skills-storage"] || !opts.Set["harness"] {
@@ -475,7 +478,7 @@ func TestInitGitHubApprovalStaysOutOfProjectManifest(t *testing.T) {
 	if probeRoot != root || approvedRoot != canonicalRoot {
 		t.Fatalf("verification root = %q, approval root = %q, want %q and canonical %q", probeRoot, approvedRoot, root, canonicalRoot)
 	}
-	if !strings.Contains(out, "l'agent peut pousser ses modifications sur une branche de owner/repo") || !strings.Contains(out, "Accord GitHub enregistré") {
+	if !strings.Contains(out, "l'agent peut push ses modifications sur une branche de owner/repo") || !strings.Contains(out, "Accord GitHub enregistré") {
 		t.Fatalf("review must identify the repo and host-local approval: %q", out)
 	}
 	manifest, err := os.ReadFile(codebox.ProjectManifestPath(root))
@@ -594,7 +597,7 @@ func TestInitNoTokenShowsCase3Screen(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("initRun: code=%d err=%v out=\n%s", code, err, out)
 	}
-	if !strings.Contains(out, "Aucun jeton GitHub n'est enregistré sur ce poste.") {
+	if !strings.Contains(out, "Aucun token GitHub n'est enregistré sur ce poste.") {
 		t.Fatalf("the case-3 screen must appear: %q", out)
 	}
 	if approved {
@@ -639,7 +642,7 @@ func TestInitApprovedGitHubShowsCase1Screen(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("a Yes with verified rights must complete the run: code=%d err=%v out=\n%s", code, err, out)
 	}
-	if !strings.Contains(out, "Dépôt détecté : github.com/owner/repo") || !strings.Contains(out, "Jeton GitHub : compte kai, droits vérifiés sur ce dépôt ✅") {
+	if !strings.Contains(out, "Repo détecté : github.com/owner/repo") || !strings.Contains(out, "Token GitHub : compte kai, droits vérifiés sur ce repo ✅") {
 		t.Fatalf("the approved case-1 screen must show the repo and verified account: %q", out)
 	}
 	if !approved {
@@ -693,7 +696,7 @@ func TestInitCase4InsufficientRightsAllowsReverify(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("a re-verify followed by a Yes must complete the run: code=%d err=%v out=\n%s", code, err, out)
 	}
-	if !strings.Contains(out, "Votre jeton n'a pas les droits nécessaires.") {
+	if !strings.Contains(out, "Votre token n'a pas les droits nécessaires.") {
 		t.Fatalf("the case-4 cause must be stated: %q", out)
 	}
 	if !approved {
@@ -737,7 +740,7 @@ func TestInitCase4ContinueWithoutGitHub(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("continuing without GitHub must complete the run: code=%d err=%v out=\n%s", code, err, out)
 	}
-	if !strings.Contains(out, "Votre jeton n'a pas les droits nécessaires.") {
+	if !strings.Contains(out, "Votre token n'a pas les droits nécessaires.") {
 		t.Fatalf("the case-4 cause must be stated: %q", out)
 	}
 	if approved {
@@ -773,7 +776,7 @@ func TestInitGitHubFlagFailsLoudlyWithoutOrigin(t *testing.T) {
 
 	remote := codebox.GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"}
 	assertFlagRefused(t, codebox.GitHubProjectStatus{}, "pas d'origine distante lisible")
-	assertFlagRefused(t, codebox.GitHubProjectStatus{Remote: remote, HasOrigin: true}, "aucun jeton GitHub n'est enregistré")
+	assertFlagRefused(t, codebox.GitHubProjectStatus{Remote: remote, HasOrigin: true}, "aucun token GitHub n'est enregistré")
 	assertFlagRefused(t, codebox.GitHubProjectStatus{
 		Remote: remote, HasOrigin: true, HasToken: true, Rights: codebox.GitHubRepoRightsInsufficient,
 	}, "droits nécessaires")
@@ -958,17 +961,16 @@ func TestSeedInitAnswersFromMissingManifestResetsPreviousProjectValues(t *testin
 	root := initTestProject(t)
 	previous := codebox.InitAnswers{
 		Root: root, Runtime: codebox.RuntimeTart, Isolation: codebox.IsolationBackend,
-		Model: "previous/model", SmallModel: "previous/small", CPUs: 4, MemoryMB: 8192, CredentialRef: "previous",
+		Model: "previous/model", CPUs: 4, MemoryMB: 8192, CredentialRef: "previous",
 		GitHubWorkflow: true, GitHubRemote: codebox.GitHubRemote{Repo: "previous/repo"},
 		MCPConnectors: []string{"context7"}, MCPsSet: true,
 		Skills: []string{"official/rgaa"}, SkillsSet: true,
 		SkillsLocalOnly: true, SkillsLocalOnlySet: true,
-		BrowserResourceGuidance: "previous host sizing",
 	}
 	got := seedInitAnswersFromManifest(initOptions{Set: map[string]bool{}}, previous)
-	if got.Runtime != "" || got.Isolation != "" || got.Model != "" || got.SmallModel != "" || got.CPUs != 0 || got.MemoryMB != 0 || got.CredentialRef != "" ||
+	if got.Runtime != "" || got.Isolation != "" || got.Model != "" || got.CPUs != 0 || got.MemoryMB != 0 || got.CredentialRef != "" ||
 		got.GitHubWorkflow || got.GitHubRemote.Repo != "" || len(got.MCPConnectors) != 0 || got.MCPsSet ||
-		len(got.Skills) != 0 || got.SkillsSet || got.SkillsLocalOnly || got.SkillsLocalOnlySet || got.BrowserResourceGuidance != "" {
+		len(got.Skills) != 0 || got.SkillsSet || got.SkillsLocalOnly || got.SkillsLocalOnlySet {
 		t.Fatalf("answers from previous project leaked into unconfigured root: %+v", got)
 	}
 }
@@ -981,10 +983,10 @@ func TestInitNonTTYWithAllInputsWritesTheManifest(t *testing.T) {
 	out := captureStdout(t, func() {
 		code, err := initRun(initOptions{
 			Root: root, Isolation: "backend", CPUs: 4, MemoryMB: 2048,
-			SmallModel: "ministral-3-8b-instruct-2512",
-			Replace:    true, Yes: true,
+			Model:   "albert/ministral-3-8b-instruct-2512",
+			Replace: true, Yes: true,
 			MCPConnectors: []string{"chrome-devtools", "data-gouv"},
-			Set:           map[string]bool{"root": true, "isolation": true, "small-model": true, "cpus": true, "memory-mb": true, "mcps": true},
+			Set:           map[string]bool{"root": true, "isolation": true, "model": true, "cpus": true, "memory-mb": true, "mcps": true},
 		}, bufio.NewReader(strings.NewReader("")), false)
 		if code != 0 || err != nil {
 			t.Fatalf("initRun: code=%d err=%v", code, err)
@@ -997,7 +999,7 @@ func TestInitNonTTYWithAllInputsWritesTheManifest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the manifest must be written and readable: %v", err)
 	}
-	if pm.CPUs != 4 || pm.MemoryMB != 2048 || pm.Isolation != string(codebox.IsolationBackend) || pm.SmallModel != codebox.MinistralSmallModelRef {
+	if pm.CPUs != 4 || pm.MemoryMB != 2048 || pm.Isolation != string(codebox.IsolationBackend) || pm.Model != "albert/ministral-3-8b-instruct-2512" {
 		t.Fatalf("manifest = %+v", pm)
 	}
 	if strings.Join(pm.MCPConnectors, ",") != "chrome-devtools,data-gouv" {
@@ -1286,8 +1288,7 @@ func TestInitAdvancedFlagOpensExpertSettings(t *testing.T) {
 	input := strings.Join([]string{
 		"", "microsandbox", "", "projet", "chrome-devtools", "n", // harness, VM, skills, storage, MCPs, GitHub
 		"backend", "3", "2048", // isolation, cpus, memory
-		"qwen3-coder",                  // main-model override
-		"ministral-3-8b-instruct-2512", // distinct small model
+		"qwen3-coder", // main-model override
 	}, "\n") + "\n"
 	code, err := initRun(initOptions{Root: root, Advanced: true, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader(input)), true)
 	if code != 0 || err != nil {
@@ -1300,7 +1301,7 @@ func TestInitAdvancedFlagOpensExpertSettings(t *testing.T) {
 	if manifest.Runtime != "microsandbox" || manifest.Isolation != "backend" || manifest.CPUs != 3 || manifest.MemoryMB != 2048 || strings.Join(manifest.MCPConnectors, ",") != "chrome-devtools" {
 		t.Fatalf("the advanced settings must reach the manifest: %+v", manifest)
 	}
-	if manifest.Model != "albert/qwen3-coder" || manifest.SmallModel != codebox.MinistralSmallModelRef || manifest.CredentialRef != "" {
+	if manifest.Model != "albert/qwen3-coder" || manifest.CredentialRef != "" {
 		t.Fatalf("main model must be configurable; credential reference remains CLI-only: %+v", manifest)
 	}
 }
@@ -1337,8 +1338,8 @@ func TestInitRepairsInvalidInheritedAdvancedSettings(t *testing.T) {
 			opts := initOptions{Root: root, Replace: true, Set: map[string]bool{"root": true, "github": true, "skills": true, "skills-storage": true, "mcps": true}}
 			// The harness step always asks; an invalid runtime reopens the VM step,
 			// anything else reopens the expert settings (isolation, CPUs, memory,
-			// main model, small model). The run then applies without a review.
-			input := "\n\n\n2\n4G\ndéfaut\n\n" // harness, VM, isolation, CPUs, memory, main model, small model
+			// main model). The run then applies without a review.
+			input := "\n\n\n2\n4G\ndéfaut\n" // harness, VM, isolation, CPUs, memory, main model
 			// The repair screen follows the same rule as the code: an unusable
 			// runtime reopens the VM step (tart and agent-vm are refused on
 			// Windows too, not only the removed runtime), anything else reopens
@@ -1381,100 +1382,13 @@ func TestCatalogueValidationAcceptsMinistralAndRejectsOCR(t *testing.T) {
 		valid bool
 	}{
 		{model: "ministral-3-8b-instruct-2512", valid: true},
-		{model: codebox.MinistralSmallModelRef, valid: true},
+		{model: "albert/ministral-3-8b-instruct-2512", valid: true},
 		{model: "lightonocr-2-1b", valid: false},
 	} {
 		_, err := catalogueModelWarningForRoot(t.TempDir(), tc.model)
 		if (err == nil) != tc.valid {
 			t.Errorf("model %q validation error = %v, want valid=%v", tc.model, err, tc.valid)
 		}
-	}
-}
-
-func TestInvalidInheritedSmallModelOpensRepairAfterValidMainModel(t *testing.T) {
-	stubCatalogueCheck(t, func(_, model string) (string, error) {
-		if model == "albert/removed-small" {
-			return "", errors.New("small model removed from catalogue")
-		}
-		return "", nil
-	})
-	answers := codebox.InitAnswers{
-		Root: "project", Model: "albert/qwen3-coder", SmallModel: "albert/removed-small",
-	}
-	_, got := invalidInheritedInitSetting(initOptions{Set: map[string]bool{}}, answers)
-	if got == nil || !strings.Contains(got.Error(), "removed from catalogue") {
-		t.Fatalf("valid main model must not short-circuit small-model repair: %v", got)
-	}
-	root := initTestProject(t)
-	writeManifest(t, root, codebox.ProjectManifest{
-		Runtime: "microsandbox", Isolation: "full", Model: "albert/qwen3-coder", SmallModel: "albert/removed-small",
-	})
-	opts := initOptions{Root: root, Replace: true, Set: map[string]bool{"root": true, "github": true, "skills": true, "skills-storage": true, "mcps": true}}
-	// Harness and VM keep their defaults, then the repair opens the expert
-	// settings: isolation, CPUs, memory and main model keep their values and
-	// the small model is reset to inherit.
-	input := "\n\n\n\n\n\ndéfaut\n"
-	code, err := initRun(opts, bufio.NewReader(strings.NewReader(input)), true)
-	if code != 0 || err != nil {
-		t.Fatalf("interactive small-model repair failed: code=%d err=%v", code, err)
-	}
-	manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
-	if err != nil || manifest.SmallModel != "" || manifest.Model != "albert/qwen3-coder" {
-		t.Fatalf("repair must reset only the small model: %+v, %v", manifest, err)
-	}
-}
-
-func TestInitSmallModelMinistralRequiresAlbertConnection(t *testing.T) {
-	setupTestEnv(t)
-	root := initTestProject(t)
-	stubCatalogueCheck(t, func(string, string) (string, error) {
-		t.Fatal("catalogue validation must not run when Albert is not connected")
-		return "", nil
-	})
-	settingsPath, err := codebox.UserSettingsPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
-		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderMistral}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	for _, check := range []func() error{
-		func() error { _, err := validateInitSmallModelInput(root, codebox.MinistralSmallModelRef); return err },
-		func() error {
-			return validateInitOptions(initOptions{Root: root, SmallModel: "ministral-3-8b-instruct-2512", Set: map[string]bool{"small-model": true}})
-		},
-	} {
-		if err := check(); err == nil || !strings.Contains(err.Error(), "API Albert") {
-			t.Fatalf("Mistral-only setup must reject Ministral: %v", err)
-		}
-	}
-	if _, err := validateInitSmallModelInput(root, ""); err != nil {
-		t.Fatalf("main-model inheritance must work without Albert: %v", err)
-	}
-	opts := initOptions{
-		Root: root, SmallModel: "ministral-3-8b-instruct-2512", Yes: true,
-		Set: map[string]bool{"root": true, "small-model": true},
-	}
-	code, err := initRun(opts, bufio.NewReader(strings.NewReader("")), false)
-	if code == 0 || err == nil || !strings.Contains(err.Error(), "API Albert") {
-		t.Fatalf("noninteractive init must reject an unavailable provider: code=%d err=%v", code, err)
-	}
-	if _, statErr := os.Stat(codebox.ProjectManifestPath(root)); !os.IsNotExist(statErr) {
-		t.Fatalf("rejected small model must not write a manifest: %v", statErr)
-	}
-}
-
-func TestSmallModelProviderConnectionAtLaunch(t *testing.T) {
-	if err := validateSmallModelProviderConnection([]codebox.InferenceProvider{{Kind: codebox.ProviderMistral}}, codebox.MinistralSmallModelRef); err == nil || !strings.Contains(err.Error(), "API Albert") {
-		t.Fatalf("Mistral-only launch must reject Ministral: %v", err)
-	}
-	if err := validateSmallModelProviderConnection([]codebox.InferenceProvider{{Kind: codebox.ProviderAlbert}}, codebox.MinistralSmallModelRef); err != nil {
-		t.Fatalf("Albert setup must accept Ministral: %v", err)
-	}
-	if err := validateSmallModelProviderConnection(nil, ""); err != nil {
-		t.Fatalf("inherited small model must not require Albert: %v", err)
 	}
 }
 
@@ -1504,39 +1418,6 @@ func TestInitInvalidInheritedSettingsStillRejectNonInteractiveAndEOF(t *testing.
 // points on the line path: picking Tart or agent-vm displays the shared-folder
 // consequence, and a runtime that is not installed is flagged with the command
 // that installs it.
-func TestInitAdvancedLineSmallModelRetriesProviderError(t *testing.T) {
-	setupTestEnv(t)
-	settingsPath, err := codebox.UserSettingsPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
-		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderMistral}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	// Isolation, CPUs, memory, main model, rejected Ministral, then reset the
-	// small model to inherit from the main model.
-	input := "\n\n\nmistral-large-latest\nministral-3-8b-instruct-2512\ndefault\n"
-	answers := codebox.InitAnswers{Root: "project", Model: "mistral/mistral-large-latest"}
-	var updated codebox.InitAnswers
-	out := captureStdout(t, func() {
-		var err error
-		updated, err = askInitAdvancedLine(bufio.NewReader(strings.NewReader(input)), initOptions{
-			hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384,
-		}, answers)
-		if err != nil {
-			t.Fatalf("line-mode small-model retry failed: %v", err)
-		}
-	})
-	if !strings.Contains(out, "API Albert") {
-		t.Fatalf("provider error must be shown inside the prompt loop: %s", out)
-	}
-	if updated.SmallModel != "" || updated.Model != "mistral-large-latest" {
-		t.Fatalf("retry must preserve the main model and reset the small model: %+v", updated)
-	}
-}
-
 func TestInitAdvancedLineWarnsOnSharedFolderRuntime(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Tart is not a supported Windows runtime")
@@ -1620,32 +1501,44 @@ func TestInitRefusesWithdrawnMCPFlagValue(t *testing.T) {
 	}
 }
 
-func TestBrowserResourceGuidanceRefreshesAfterResourceChanges(t *testing.T) {
-	originalHostResources := detectHostResourcesFn
+func TestInitBrowserMCPDoesNotEmitP03ConseilLine(t *testing.T) {
+	setupTestEnv(t)
+	root := initTestProject(t)
+	stubInitSkillResolver(t)
+	stubCatalogueCheck(t, func(string, string) (string, error) { return "", nil })
+	origHost, origHuh, origRun, origGH, origSkills := detectHostResourcesFn, wizardHuhFn, huhRun, githubInitProbeFn, projectSkillCatalogueFn
+	t.Cleanup(func() {
+		detectHostResourcesFn, wizardHuhFn, huhRun, githubInitProbeFn, projectSkillCatalogueFn = origHost, origHuh, origRun, origGH, origSkills
+	})
 	detectHostResourcesFn = func() (codebox.HostResources, error) {
-		return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
+		return codebox.HostResources{CPUs: 8, MemoryMB: 36864}, nil
 	}
-	t.Cleanup(func() { detectHostResourcesFn = originalHostResources })
+	wizardHuhFn = func() bool { return true }
+	huhRun = func(*huh.Form) error { return nil }
+	githubInitProbeFn = func(string) codebox.GitHubProjectStatus { return codebox.GitHubProjectStatus{} }
+	projectSkillCatalogueFn = func(context.Context) ([]codebox.ProjectSkill, error) { return nil, nil }
 
-	answers := codebox.InitAnswers{
-		MCPConnectors:           []string{"chrome-devtools"},
-		CPUs:                    2,
-		MemoryMB:                4096,
-		BrowserResourceGuidance: "stale guidance for 2 vCPU and 4096 MiB RAM",
+	var code int
+	var err error
+	var stderr string
+	stdout := captureStdout(t, func() {
+		stderr = captureStderr(t, func() {
+			code, err = initRun(initOptions{
+				Root:          root,
+				Combined:      true,
+				MCPConnectors: []string{"chrome-devtools"},
+				Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+				Set:           map[string]bool{"root": true, "providers": true, "mcps": true},
+			}, bufio.NewReader(strings.NewReader("")), true)
+		})
+	})
+	if code != 0 || err != nil {
+		t.Fatalf("initRun(chrome-devtools) = (%d, %v)", code, err)
 	}
-	updated := withBrowserResourceGuidance(answers)
-	if strings.Contains(updated.BrowserResourceGuidance, "stale guidance") {
-		t.Fatalf("stale guidance retained: %q", updated.BrowserResourceGuidance)
-	}
-	if !strings.Contains(updated.BrowserResourceGuidance, "2 vCPU") || !strings.Contains(updated.BrowserResourceGuidance, "4096 Mo de RAM") {
-		t.Fatalf("guidance does not match current resources: %q", updated.BrowserResourceGuidance)
-	}
-
-	answers.CPUs = 4
-	answers.MemoryMB = 8192
-	updated = withBrowserResourceGuidance(answers)
-	if !strings.Contains(updated.BrowserResourceGuidance, "4 vCPU") || !strings.Contains(updated.BrowserResourceGuidance, "8192 Mo de RAM") {
-		t.Fatalf("guidance was not refreshed for edited resources: %q", updated.BrowserResourceGuidance)
+	for _, unwanted := range []string{"Conseil :", "Mesure P03", "aucune augmentation de mémoire"} {
+		if strings.Contains(stdout, unwanted) || strings.Contains(stderr, unwanted) {
+			t.Fatalf("init with chrome-devtools must not emit %q:\nstdout=%s\nstderr=%s", unwanted, stdout, stderr)
+		}
 	}
 }
 
@@ -1874,21 +1767,179 @@ func TestInitRefusesToReplaceWithoutTheFlag(t *testing.T) {
 		bufio.NewReader(strings.NewReader("")), false); err != nil {
 		t.Fatalf("first init: %v", err)
 	}
-	// Second run must refuse without --replace.
+	// Second run must refuse without --replace and must not print a misleading
+	// "sera REMPLACÉ" review before refusing (#563).
 	var err error
 	var code int
-	_ = captureStdout(t, func() {
+	out := captureStdout(t, func() {
 		code, err = initRun(initOptions{Root: root, Yes: true, Set: map[string]bool{"root": true}},
 			bufio.NewReader(strings.NewReader("")), false)
 	})
 	if code != 1 || err == nil || !strings.Contains(err.Error(), "--replace") {
 		t.Fatalf("a second run must refuse without --replace: code=%d err=%v", code, err)
 	}
+	if strings.Contains(out, "sera REMPLACÉ") {
+		t.Fatalf("refused init must not print 'sera REMPLACÉ' before failing:\n%s", out)
+	}
 	// With --replace it goes through.
 	if _, err := initRun(initOptions{Root: root, Yes: true, Replace: true, Set: map[string]bool{"root": true}},
 		bufio.NewReader(strings.NewReader("")), false); err != nil {
 		t.Fatalf("init --replace: %v", err)
 	}
+}
+
+func TestInitCombinedReplaceWarnsRecreateWhenHarnessChanges(t *testing.T) {
+	setupTestEnv(t)
+	root := initTestProject(t)
+	stubInitSkillResolver(t)
+	stubCatalogueCheck(t, func(string, string) (string, error) { return "", nil })
+	// Existing manifest omits harness (implicit default OpenCode).
+	initial := codebox.ProjectManifest{
+		SchemaVersion: 8,
+		Runtime:       string(codebox.RuntimeMicrosandbox),
+		Isolation:     string(codebox.IsolationFull),
+		Model:         "albert/deepseek-v4-flash",
+		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+	}
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), initial); err != nil {
+		t.Fatal(err)
+	}
+	origHost, origHuh, origRun, origGH, origSkills := detectHostResourcesFn, wizardHuhFn, huhRun, githubInitProbeFn, projectSkillCatalogueFn
+	t.Cleanup(func() {
+		detectHostResourcesFn, wizardHuhFn, huhRun, githubInitProbeFn, projectSkillCatalogueFn = origHost, origHuh, origRun, origGH, origSkills
+	})
+	detectHostResourcesFn = func() (codebox.HostResources, error) {
+		return codebox.HostResources{CPUs: 4, MemoryMB: 8192}, nil
+	}
+	wizardHuhFn = func() bool { return true }
+	huhRun = func(*huh.Form) error { return nil }
+	githubInitProbeFn = func(string) codebox.GitHubProjectStatus { return codebox.GitHubProjectStatus{} }
+	projectSkillCatalogueFn = func(context.Context) ([]codebox.ProjectSkill, error) { return nil, nil }
+
+	opts := initOptions{
+		Root:      root,
+		Combined:  true,
+		Replace:   true,
+		Harness:   string(codebox.HarnessPi),
+		Runtime:   string(codebox.RuntimeMicrosandbox),
+		Isolation: string(codebox.IsolationFull),
+		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+		Set: map[string]bool{
+			"root": true, "harness": true, "runtime": true, "isolation": true,
+			"providers": true, "skills": true, "mcp": true, "github": true,
+		},
+	}
+	var code int
+	var err error
+	out := captureStdout(t, func() {
+		code, err = initRun(opts, bufio.NewReader(strings.NewReader("")), true)
+	})
+	if code != 0 || err != nil {
+		t.Fatalf("initRun(--replace, Combined) failed: code=%d err=%v", code, err)
+	}
+	if !strings.Contains(out, "recréer") {
+		t.Fatalf("concise combined --replace changing OpenCode -> Pi must inform user that sandbox will be recreated, got:\n%s", out)
+	}
+}
+
+func TestInitOnExistingProjectConfirmsBeforeRunningWizard(t *testing.T) {
+	setupTestEnv(t)
+	root := initTestProject(t)
+	initial := codebox.ProjectManifest{
+		SchemaVersion: 8,
+		Runtime:       string(codebox.RuntimeMicrosandbox),
+		Isolation:     string(codebox.IsolationFull),
+		Harness:       string(codebox.HarnessOpenCode),
+	}
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), initial); err != nil {
+		t.Fatal(err)
+	}
+	origTTY, origStdoutTTY, origCombined, origConfirm := initTTYFn, initStdoutTTYFn, combinedFirstRunFn, confirmInitReplaceFn
+	t.Cleanup(func() {
+		initTTYFn, initStdoutTTYFn, combinedFirstRunFn, confirmInitReplaceFn = origTTY, origStdoutTTY, origCombined, origConfirm
+	})
+	initTTYFn = func() bool { return true }
+	initStdoutTTYFn = func() bool { return true }
+
+	t.Run("declining stops before screens and leaves manifest untouched", func(t *testing.T) {
+		confirmCalls := 0
+		confirmInitReplaceFn = func(string) (bool, error) {
+			confirmCalls++
+			return false, nil
+		}
+		combinedFirstRunFn = func(initOptions, *bufio.Reader) (int, error) {
+			t.Fatal("declining replace must not launch the 6-step wizard")
+			return 1, nil
+		}
+		var code int
+		var err error
+		out := captureStdout(t, func() {
+			code, err = initCmd([]string{"--root", root})
+		})
+		if code != 0 || err != nil {
+			t.Fatalf("declined initCmd = (%d, %v), want (0, nil)", code, err)
+		}
+		if confirmCalls != 1 {
+			t.Fatalf("confirmCalls = %d, want 1", confirmCalls)
+		}
+		if !strings.Contains(out, "rien n'a été modifié") {
+			t.Fatalf("expected cancellation notice, got %q", out)
+		}
+	})
+
+	t.Run("aborting propagates error before screens", func(t *testing.T) {
+		confirmInitReplaceFn = func(string) (bool, error) { return false, huh.ErrUserAborted }
+		combinedFirstRunFn = func(initOptions, *bufio.Reader) (int, error) {
+			t.Fatal("aborted replace confirm must not launch the 6-step wizard")
+			return 1, nil
+		}
+		code, err := initCmd([]string{"--root", root})
+		if code != 1 || !errors.Is(err, huh.ErrUserAborted) {
+			t.Fatalf("aborted initCmd = (%d, %v), want (1, ErrUserAborted)", code, err)
+		}
+	})
+
+	t.Run("confirming sets Replace=true so answers are saved", func(t *testing.T) {
+		confirmCalls := 0
+		confirmInitReplaceFn = func(string) (bool, error) {
+			confirmCalls++
+			return true, nil
+		}
+		var received initOptions
+		combinedFirstRunFn = func(opts initOptions, _ *bufio.Reader) (int, error) {
+			received = opts
+			return 0, nil
+		}
+		code, err := initCmd([]string{"--root", root})
+		if code != 0 || err != nil {
+			t.Fatalf("confirmed initCmd = (%d, %v), want (0, nil)", code, err)
+		}
+		if confirmCalls != 1 {
+			t.Fatalf("confirmCalls = %d, want 1", confirmCalls)
+		}
+		if !received.Replace {
+			t.Fatal("confirmed initCmd must pass Replace=true to combinedFirstRunFn so answers are not dropped at the end")
+		}
+	})
+
+	t.Run("explicit --replace skips upfront confirmation", func(t *testing.T) {
+		confirmInitReplaceFn = func(string) (bool, error) {
+			t.Fatal("--replace must not ask confirmation again")
+			return false, nil
+		}
+		var received initOptions
+		combinedFirstRunFn = func(opts initOptions, _ *bufio.Reader) (int, error) {
+			received = opts
+			return 0, nil
+		}
+		code, err := initCmd([]string{"--root", root, "--replace"})
+		if code != 0 || err != nil {
+			t.Fatalf("initCmd --replace = (%d, %v), want (0, nil)", code, err)
+		}
+		if !received.Replace {
+			t.Fatal("initCmd --replace must preserve Replace=true")
+		}
+	})
 }
 
 func TestInitAdvancedOnExistingProjectOpensExpertSettingsDirectly(t *testing.T) {
@@ -2378,10 +2429,10 @@ func TestGitHubRightsMessagesAreDistinct(t *testing.T) {
 		rights codebox.GitHubRepoRights
 		want   string
 	}{
-		{codebox.GitHubRepoRightsNoAccess, "Votre jeton n'a pas accès à etalab-ia/mon-projet. Ajoutez ce dépôt au jeton sur GitHub."},
-		{codebox.GitHubRepoRightsInsufficient, "Votre jeton n'a pas les droits nécessaires. Il lui faut Contents et Pull requests en lecture et écriture."},
-		{codebox.GitHubRepoRightsOrgPending, "L'organisation etalab-ia n'a pas encore approuvé votre jeton."},
-		{codebox.GitHubRepoRightsInvalid, "Votre jeton n'est plus accepté par GitHub."},
+		{codebox.GitHubRepoRightsNoAccess, "Votre token n'a pas accès à etalab-ia/mon-projet. Ajoutez ce repo au token sur GitHub."},
+		{codebox.GitHubRepoRightsInsufficient, "Votre token n'a pas les droits nécessaires. Il lui faut Contents et Pull requests en lecture et écriture."},
+		{codebox.GitHubRepoRightsOrgPending, "L'organisation etalab-ia n'a pas encore approuvé votre token."},
+		{codebox.GitHubRepoRightsInvalid, "Votre token n'est plus accepté par GitHub."},
 	}
 	seen := map[string]bool{}
 	for _, tc := range cases {
@@ -2472,7 +2523,7 @@ func TestGitHubApprovedScreenWithoutLogin(t *testing.T) {
 	if strings.Contains(screen, "compte ,") || strings.Contains(screen, "compte  ,") {
 		t.Fatalf("an unknown login must not render an empty account name:\n%s", screen)
 	}
-	if !strings.Contains(screen, "droits vérifiés sur ce dépôt ✅") {
+	if !strings.Contains(screen, "droits vérifiés sur ce repo ✅") {
 		t.Fatalf("the verified check must still be stated:\n%s", screen)
 	}
 }
@@ -2717,7 +2768,7 @@ func TestGitHubAccountLabelAlwaysNamesSomething(t *testing.T) {
 		t.Fatalf("label with login = %q", got)
 	}
 	withoutLogin := codebox.GitHubProjectStatus{}
-	if got := gitHubAccountLabel(withoutLogin); got != "jeton accepté" {
+	if got := gitHubAccountLabel(withoutLogin); got != "token accepté" {
 		t.Fatalf("label without login = %q", got)
 	}
 	if strings.Contains(gitHubAccountLabel(withoutLogin), "compte") {
@@ -2780,7 +2831,7 @@ func TestInitIntroOmitsLegacyRuntimes(t *testing.T) {
 func TestInitStepPrefixCounters(t *testing.T) {
 	assertBeginner := func(name string, opts initOptions) {
 		t.Helper()
-		if got := initHarnessStepTitle(opts); got != "[1/5] Agent (harnais)" {
+		if got := initHarnessStepTitle(opts); got != "[1/5] Agent" {
 			t.Errorf("%s: harness title = %q", name, got)
 		}
 		if got := initVMStepTitle(opts); got != "[2/5] Sandbox" {
@@ -2803,7 +2854,7 @@ func TestInitStepPrefixCounters(t *testing.T) {
 	}
 	assertBeginner("displayed root", displayed)
 	assertBeginner("explicit root", initOptions{Set: map[string]bool{"root": true}})
-	for _, field := range []string{"runtime", "github", "model", "small-model", "skills", "mcps"} {
+	for _, field := range []string{"runtime", "github", "model", "skills", "mcps"} {
 		expert := initOptions{Set: map[string]bool{field: true}}
 		if got := initSkillsStepTitle(expert); got != "" {
 			t.Errorf("with --%s, skills prefix = %q, want no counter", field, got)
@@ -2909,5 +2960,18 @@ func TestInitGitHubAddWizardStoresWithoutEmptyStateDirOrJournal(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("PutCredential created stray files in CWD: %v", entries)
+	}
+}
+
+func TestGitHubTokenLoopAcceptsTokenAndLegacyWording(t *testing.T) {
+	for _, input := range []string{"ajouter un token maintenant\n", "ajouter un jeton maintenant\n", "a\n"} {
+		addNow, err := gitHubTokenLoop(bufio.NewReader(strings.NewReader(input)))
+		if err != nil || !addNow {
+			t.Fatalf("gitHubTokenLoop(%q) = (%v, %v), want (true, nil)", input, addNow, err)
+		}
+	}
+	addNow, err := gitHubTokenLoop(bufio.NewReader(strings.NewReader("plus tard\n")))
+	if err != nil || addNow {
+		t.Fatalf("gitHubTokenLoop(\"plus tard\") = (%v, %v), want (false, nil)", addNow, err)
 	}
 }

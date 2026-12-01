@@ -53,7 +53,7 @@ type Server struct {
 // NewServer validates configuration and returns a Server.
 func NewServer(cfg Config, identity IdentityProvider, store SecretStore, tokens *TokenIssuer, attempts *AttemptStore, limiter *RateLimiter, now func() time.Time) (*Server, error) {
 	if identity == nil || store == nil || tokens == nil || attempts == nil || limiter == nil {
-		return nil, errors.New("la passerelle exige un fournisseur d'identité, un magasin de secrets, un émetteur de jetons, un magasin de tentatives et un limiteur de débit")
+		return nil, errors.New("la passerelle exige un provider d'identité, un magasin de secrets, un émetteur de tokens, un magasin de tentatives et un limiteur de débit")
 	}
 	if _, err := url.ParseRequestURI(cfg.PublicURL); err != nil {
 		return nil, fmt.Errorf("l'URL publique n'est pas une URL absolue valide : %w", err)
@@ -191,7 +191,7 @@ func (s *Server) authenticated(next func(http.ResponseWriter, *http.Request, Tok
 		header := r.Header.Get("Authorization")
 		token, ok := strings.CutPrefix(header, "Bearer ")
 		if !ok || strings.TrimSpace(token) == "" {
-			writeError(w, http.StatusUnauthorized, secrets.ErrCodeUnauthorized, "un jeton de session Bearer est requis")
+			writeError(w, http.StatusUnauthorized, secrets.ErrCodeUnauthorized, "un token de session Bearer est requis")
 			return
 		}
 		claims, err := s.tokens.Verify(strings.TrimSpace(token), tokenPurposeSession)
@@ -244,7 +244,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	if attempt.LoopbackPort != 0 {
 		token, expires, err := s.tokens.IssueSession(claims)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error", "impossible d'émettre un jeton de session")
+			writeError(w, http.StatusInternalServerError, "internal_error", "impossible d'émettre un token de session")
 			return
 		}
 		target := url.URL{
@@ -313,7 +313,7 @@ func (s *Server) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
 		Subject: claims.Subject, Email: claims.Email, SIRET: claims.SIRET, ACR: claims.ACR,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "impossible d'émettre un jeton de session")
+		writeError(w, http.StatusInternalServerError, "internal_error", "impossible d'émettre un token de session")
 		return
 	}
 	s.audit(r, "login.session_issued", slog.String("subject", hashPrefix(claims.Email)))
@@ -342,7 +342,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.TrimSpace(req.IDToken) == "" {
-		writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "le jeton d'identité ProConnect est requis")
+		writeError(w, http.StatusBadRequest, secrets.ErrCodeInvalidRequest, "le token d'identité ProConnect est requis")
 		return
 	}
 	state, err := randomURLToken(32)
@@ -665,11 +665,11 @@ func upstreamErrorClass(err error) string {
 	switch {
 	case strings.Contains(msg, "UserInfo"), strings.Contains(msg, "userinfo"):
 		stage = "userinfo"
-	case strings.Contains(msg, "jeton d'identité"):
+	case strings.Contains(msg, "token d'identité"):
 		stage = "id_token"
 	case strings.Contains(msg, "discovery"):
 		stage = "discovery"
-	case strings.Contains(msg, "jeton"):
+	case strings.Contains(msg, "token"):
 		stage = "token"
 	case strings.Contains(msg, "jwks"):
 		stage = "jwks"
@@ -690,7 +690,7 @@ func upstreamErrorClass(err error) string {
 	case strings.Contains(msg, "JSON valide"), strings.Contains(msg, "illisible"),
 		strings.Contains(msg, "charge OIDC valide"), strings.Contains(msg, "ni du JSON ni un JWT signé"):
 		return stage + "_bad_payload"
-	case strings.Contains(msg, "points de terminaison requis"), strings.Contains(msg, "ne correspond pas"):
+	case strings.Contains(msg, "endpoints requis"), strings.Contains(msg, "ne correspond pas"):
 		return stage + "_invalid_discovery"
 	default:
 		return stage + "_other"
