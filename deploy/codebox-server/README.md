@@ -10,7 +10,8 @@ A `codebox-server-vX.Y.Z` release created on `main` builds and pushes its image,
 then calls the reusable **Deploy codebox server** workflow with the release tag
 and the image digest returned by the build. CLI releases and manual rebuilds of
 existing tags do not deploy automatically. Deployment verifies that the registry
-tag still resolves to the build digest before changing infrastructure.
+tag still resolves to the build digest before changing infrastructure, then
+rolls out the container pinned to that immutable `@sha256:` digest.
 
 The deploy job uses the `codebox-server` GitHub Environment and shares the
 `codebox-server-deploy` concurrency group with manual runs. After reconciliation,
@@ -22,11 +23,13 @@ secrets.
 ## Deploy from the GitHub UI
 
 The manual **Deploy codebox server** path remains available for bootstrap,
-PR-branch validation, recovery, and rollback. It accepts an immutable image tag
-and an optional expected digest, installs a pinned, SHA256-verified Scaleway CLI,
-and performs the same health checks as automatic deployment.
+PR-branch validation, recovery, and rollback. It requires an immutable image tag
+and its expected `sha256:` digest, verifies that the tag resolves to that digest,
+installs a pinned, SHA256-verified Scaleway CLI, and performs the same health
+checks as automatic deployment.
 
-Configure these repository settings before the first run:
+Configure these settings (in the `codebox-server` GitHub Environment or at
+repository level) before the first run:
 
 | Name | Kind | Meaning |
 | --- | --- | --- |
@@ -34,8 +37,9 @@ Configure these repository settings before the first run:
 | `SCW_SECRET_KEY` | secret | Secret key of that deploy IAM application |
 | `SCW_ORGANIZATION_ID` | variable | Scaleway organization UUID containing the dedicated project |
 | `SCW_PROJECT_ID` | variable | Dedicated project UUID, not its name |
-| `PROCONNECT_CLIENT_ID` | secret | ProConnect sandbox client ID |
-| `PROCONNECT_CLIENT_SECRET` | secret | Regenerated ProConnect sandbox client secret |
+| `PROCONNECT_ISSUER` | variable | Required explicit HTTPS ProConnect OIDC issuer ending in `/api/v2` (`https://fca.integ01.dev-agentconnect.fr/api/v2` for sandbox or `https://auth.agentconnect.gouv.fr/api/v2` for production); deployment fails closed if unset |
+| `PROCONNECT_CLIENT_ID` | secret | ProConnect OIDC client ID matching `PROCONNECT_ISSUER` |
+| `PROCONNECT_CLIENT_SECRET` | secret | ProConnect OIDC client secret matching `PROCONNECT_ISSUER` |
 | `SCW_REGISTRY_NAMESPACE` | variable | Registry namespace name, such as `codebox` |
 | `CODEBOX_SERVER_URL` | variable | Final public HTTPS origin; leave unset for the bootstrap run |
 | `CODEBOX_SERVER_ALLOWED_SIRETS` | variable | Optional comma-separated project-creation allowlist |
@@ -60,7 +64,8 @@ Use this two-run bootstrap sequence:
    HS256 for ID-token and signed-UserInfo signing. Leave `CODEBOX_SERVER_URL`
    unset.
 2. Open **Actions → Deploy codebox server → Run workflow**, enter a published
-   immutable tag such as `codebox-server-vX.Y.Z`, and run from `main`.
+   immutable tag such as `codebox-server-vX.Y.Z` and its expected `sha256:`
+   image digest, and run from `main`.
 3. The workflow creates or reuses the `codebox-server` namespace and
    container, stores the signing seed in Secret Manager at
    `/gateway/gateway-token-seed`, waits for readiness, and prints the native
@@ -68,16 +73,17 @@ Use this two-run bootstrap sequence:
 4. Set `CODEBOX_SERVER_URL` to that native origin and replace the temporary
    ProConnect callbacks with `<native-origin>/auth/callback` and
    `<native-origin>/auth/logout/callback` exactly.
-5. Rerun the workflow from the GitHub UI with the same image tag. This updates
-   the same container with the final public URL and preserves the signing seed.
-   Check `<native-origin>/healthz` before attempting a CLI login.
+5. Rerun the workflow from the GitHub UI with the same image tag and digest.
+   This updates the same container with the final public URL and preserves the
+   signing seed. Check `<native-origin>/healthz` before attempting a CLI login.
 
 Reruns converge to the selected image and configuration without creating
 additional namespaces, containers, or token-seed versions. The workflow never
 updates ProConnect or GitHub repository settings automatically. To roll back,
-dispatch the manual workflow with the previous immutable tag; automatic rollback
-is deliberately not attempted. Manually rebuilding an existing release image
-also leaves the running container unchanged until the deploy workflow is called.
+dispatch the manual workflow with the previous immutable tag and its `sha256:`
+digest; automatic rollback is deliberately not attempted. Manually rebuilding an
+existing release image also leaves the running container unchanged until the
+deploy workflow is called.
 
 ## Build and publish
 
@@ -102,8 +108,9 @@ export TF_VAR_scw_access_key="<deploy IAM access key>"
 export TF_VAR_scw_secret_key="<deploy IAM secret key>"
 export TF_VAR_gateway_public_url="https://<gateway domain>"
 export TF_VAR_gateway_token_seed="$(codebox-server -print-token-seed)"
-export TF_VAR_proconnect_client_id="<ProConnect sandbox client ID>"
-export TF_VAR_proconnect_client_secret="<ProConnect sandbox client secret>"
+export TF_VAR_proconnect_issuer="<ProConnect OIDC issuer ending in /api/v2>"
+export TF_VAR_proconnect_client_id="<ProConnect OIDC client ID>"
+export TF_VAR_proconnect_client_secret="<ProConnect OIDC client secret>"
 export TF_VAR_registry_namespace_name="<registry namespace>"
 export TF_VAR_image_tag="codebox-server-vX.Y.Z"
 
@@ -112,9 +119,10 @@ tofu -chdir=deploy/codebox-server plan
 tofu -chdir=deploy/codebox-server apply
 ```
 
-The default `PROCONNECT_ISSUER` is the verified ProConnect sandbox issuer
-`https://fca.integ01.dev-agentconnect.fr/api/v2`. Production switches to
-`https://auth.agentconnect.gouv.fr/api/v2` only after the DataPass
+`proconnect_issuer` is required and has no default: set it explicitly to the
+verified ProConnect sandbox issuer
+`https://fca.integ01.dev-agentconnect.fr/api/v2` for sandbox qualification, or
+switch to `https://auth.agentconnect.gouv.fr/api/v2` only after the DataPass
 authorisation and the production client pair are available.
 
 `gateway_public_url` must match the exact ProConnect redirect URI registered
@@ -131,7 +139,7 @@ the ProConnect application.
 | `scw_secret_key` | yes | IAM application secret key used by OpenTofu and the gateway |
 | `gateway_public_url` | no | Public HTTPS origin; ProConnect redirect is `<url>/auth/callback` |
 | `gateway_token_seed` | yes | Base64url Ed25519 session-token seed; rotation logs everyone out |
-| `proconnect_issuer` | no | Defaults to the verified sandbox issuer |
+| `proconnect_issuer` | no | Required explicit ProConnect OIDC issuer ending in `/api/v2` (sandbox or production) |
 | `proconnect_client_id` | yes | ProConnect OIDC client ID |
 | `proconnect_client_secret` | yes | ProConnect OIDC client secret |
 | `registry_namespace_name` | no | Existing Scaleway registry namespace; must match `SCW_REGISTRY_NAMESPACE` |
