@@ -1785,8 +1785,17 @@ func (m *MicrosandboxRuntime) Restart(ctx context.Context) error {
 	// isolation or network-policy mismatch cannot be fixed by restart, and
 	// stopping first would leave a previously usable sandbox down with a
 	// looping error.
-	if err := m.rejectRecreationOnlyStates(ctx, bindings); err != nil {
+	existed, err := m.rejectRecreationOnlyStates(ctx, bindings)
+	if err != nil {
 		return err
+	}
+	if !existed {
+		// Creating a missing sandbox via `codebox restart` must go through
+		// reconciliation so creation-fixed attributes (network mode, allowed
+		// destinations, sizing, isolation) are persisted before creation (#552);
+		// otherwise a subsequent strict start/restart would treat an open
+		// sandbox as untracked and silently keep unrestricted egress.
+		return m.Reconcile(ctx)
 	}
 	if err := m.Stop(ctx); err != nil {
 		return err
@@ -1795,18 +1804,19 @@ func (m *MicrosandboxRuntime) Restart(ctx context.Context) error {
 }
 
 // rejectRecreationOnlyStates inspects an existing sandbox for conditions
-// restart cannot fix. It is a no-op when the sandbox does not exist.
-func (m *MicrosandboxRuntime) rejectRecreationOnlyStates(ctx context.Context, bindings []resolvedBinding) error {
+// restart cannot fix, and reports whether the sandbox currently exists.
+// It is a no-op returning (false, nil) when the sandbox does not exist.
+func (m *MicrosandboxRuntime) rejectRecreationOnlyStates(ctx context.Context, bindings []resolvedBinding) (bool, error) {
 	sandbox, exists, err := m.Client.Lookup(ctx, m.InstanceName())
 	if err != nil || !exists {
-		return err
+		return false, err
 	}
 	// Workspace provenance is a recreation-only state too: Restart runs Stop
 	// before Start's own check, so without this a legacy bind-mounted
 	// instance would be stopped and then refused, leaving a previously
 	// usable sandbox down.
 	if err := m.requireSealedWorkspace(ctx); err != nil {
-		return err
+		return true, err
 	}
 	// A recorded sizing change is recreation-only as well: Restart boots the
 	// existing guest with the sizing it was created with, so proceeding would
@@ -1814,28 +1824,28 @@ func (m *MicrosandboxRuntime) rejectRecreationOnlyStates(ctx context.Context, bi
 	// is refused on this same path; sizing must not be the one attribute that
 	// is silently kept.
 	if err := m.rejectResourceSizingChange(); err != nil {
-		return err
+		return true, err
 	}
 	// Network mode and added egress destinations are also creation-fixed (#552):
 	// refuse before Stop so a sandbox created with --network open cannot
 	// silently survive a standard `codebox restart` without recreating.
 	if err := m.rejectNetworkPolicyChange(bindings); err != nil {
-		return err
+		return true, err
 	}
 	if err := m.rejectIsolationMismatch(ctx, sandbox); err != nil {
-		return err
+		return true, err
 	}
 	// Port mappings are also creation-fixed: refuse before Stop so a stale
 	// full-mode instance remains available until the user approves recreation.
 	if err := m.rejectFullServerPortForwarding(ctx); err != nil {
-		return err
+		return true, err
 	}
 	if sandbox.Status == "running" {
 		if _, _, err := m.preflightProjectSkills(ctx); err != nil {
-			return err
+			return true, err
 		}
 	}
-	return nil
+	return true, nil
 }
 
 // Recover boots a stopped, guest-owned sandbox that normal Start refuses

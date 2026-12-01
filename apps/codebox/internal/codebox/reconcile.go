@@ -1102,14 +1102,23 @@ func (m *MicrosandboxRuntime) Recreate(ctx context.Context) error {
 	if err := os.Remove(ApplyRecordPath(m.stateDirOrDefault(), m.InstanceName())); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("nettoyage de l'historique de récupération de %s : %w", m.InstanceName(), err)
 	}
+	statePath := instanceStatePath(DefaultStateDir(), m.InstanceName())
+	state := m.desiredState(true, bindings, nil).toState()
+	// Record the creation-fixed attributes before Start creates the sandbox so
+	// even a post-create failure cannot leave an untracked --network open
+	// instance behind (#552).
+	pendingState := state
+	pendingState.Pending = opsToJournal([]ReconcileOp{OpCreate})
+	if err := WriteInstanceState(DefaultFS, statePath, pendingState); err != nil {
+		return fmt.Errorf("enregistrement du journal de recréation de %s : %w", m.InstanceName(), err)
+	}
 	if err := m.Start(ctx); err != nil {
 		return err
 	}
 	// The recreated instance has the requested creation-fixed settings. Store
 	// them as applied state so the next reconcile compares against this build,
 	// rather than treating the running guest as an untracked legacy instance.
-	state := m.desiredState(true, bindings, nil).toState()
-	if err := WriteInstanceState(DefaultFS, instanceStatePath(DefaultStateDir(), m.InstanceName()), state); err != nil {
+	if err := WriteInstanceState(DefaultFS, statePath, state); err != nil {
 		return fmt.Errorf("enregistrement de l'état recréé de %s : %w", m.InstanceName(), err)
 	}
 	fmt.Printf("%s recréée.\n", m.InstanceName())

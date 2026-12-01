@@ -495,3 +495,61 @@ func TestMSBRestartRefusesNetworkModeChangeBeforeStop(t *testing.T) {
 	}
 	_ = os.RemoveAll(filepath.Dir(path))
 }
+
+func TestMSBRestartMissingSandboxPersistsNetworkPolicyAndBlocksDowngrade(t *testing.T) {
+	isolateHostState(t)
+
+	client := sealedFakeMSB()
+	client.exists = false
+	client.status = ""
+
+	// 1. Creating a missing sandbox via `codebox restart --network open` must
+	// persist NetworkMode: "open" in InstanceState.
+	openRT := newTestMicrosandbox(t, client)
+	openRT.cfg.NetworkMode = NetworkModeOpen
+	if err := openRT.Restart(context.Background()); err != nil {
+		t.Fatalf("Restart on missing sandbox (--network open): %v", err)
+	}
+	path := instanceStatePath(DefaultStateDir(), openRT.InstanceName())
+	persisted, err := ReadInstanceState(DefaultFS, path)
+	if err != nil || persisted == nil {
+		t.Fatalf("expected persisted InstanceState after restart-create, got %v (err=%v)", persisted, err)
+	}
+	if persisted.NetworkMode != string(NetworkModeOpen) {
+		t.Fatalf("persisted NetworkMode = %q, want %q", persisted.NetworkMode, NetworkModeOpen)
+	}
+
+	// Simulate the newly created sandbox now existing and running.
+	client.exists = true
+	client.status = "running"
+	client.calls = nil
+
+	// 2. A subsequent standard `codebox restart` (default strict) must refuse
+	// with ErrRecreateNeeded before stopping.
+	strictRT := newTestMicrosandbox(t, client)
+	strictRT.cfg.WorkspaceDir = openRT.cfg.WorkspaceDir
+	strictRT.cfg.NetworkMode = NetworkModeStrict
+	err = strictRT.Restart(context.Background())
+	var need *ErrRecreateNeeded
+	if !errors.As(err, &need) || !strings.Contains(err.Error(), "open -> strict") {
+		t.Fatalf("subsequent strict Restart must refuse open->strict with ErrRecreateNeeded, got: %v", err)
+	}
+	for _, call := range client.calls {
+		if strings.HasPrefix(call, "stop") || strings.HasPrefix(call, "start") {
+			t.Fatalf("strict Restart must fail closed before Stop/Start: calls=%v", client.calls)
+		}
+	}
+
+	// 3. A subsequent standard `codebox start` (Reconcile in default strict)
+	// must ALSO refuse with ErrRecreateNeeded and must NOT overwrite the
+	// recorded open mode with strict.
+	err = strictRT.Reconcile(context.Background())
+	if !errors.As(err, &need) || !strings.Contains(err.Error(), "open -> strict") {
+		t.Fatalf("subsequent strict Reconcile must refuse open->strict with ErrRecreateNeeded, got: %v", err)
+	}
+	after, rerr := ReadInstanceState(DefaultFS, path)
+	if rerr != nil || after == nil || after.NetworkMode != string(NetworkModeOpen) {
+		t.Fatalf("refused Reconcile must keep persisted NetworkMode=%q, got %+v (err=%v)", NetworkModeOpen, after, rerr)
+	}
+	_ = os.RemoveAll(filepath.Dir(path))
+}
