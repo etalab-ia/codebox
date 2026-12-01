@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.26.0](https://github.com/etalab-ia/codebox/compare/codebox-v0.25.0...codebox-v0.26.0) (2026-12-01)
+
+
+### Features
+
+* **guest:** add locked prebaked guest images, offline prep fast-path and digest overrides ([989c7d0](https://github.com/etalab-ia/codebox/commit/989c7d0461c2e522b1b895c77347177ba4b3f533)), closes [#549](https://github.com/etalab-ia/codebox/issues/549)
+* **network:** enforce Microsandbox strict allowlisted egress with temporary DX modes ([36af61c](https://github.com/etalab-ia/codebox/commit/36af61cbeb9b04c4554bf3d5ad518f0c4dad6269))
+* **network:** enforce Microsandbox strict allowlisted egress with temporary DX modes ([b04071d](https://github.com/etalab-ia/codebox/commit/b04071dd822f18e762840bcd46d62add5d2e9322)), closes [#552](https://github.com/etalab-ia/codebox/issues/552)
+
+
+### Bug Fixes
+
+* **guest:** reconcile OpenCode outside toolchain marker and install fallback browser MCPs in private npm prefix ([015e71e](https://github.com/etalab-ia/codebox/commit/015e71e7cc76169d7182769147fda835d6d2bdf7))
+* **network:** enable TLS interception for hostname allowlists, detect empty-allowlist additions, and reconcile revocations ([ea5627b](https://github.com/etalab-ia/codebox/commit/ea5627b0b4a180978b47bb805432d40be4106d39))
+* **network:** persist creation-fixed network policy on missing-instance restart and recreate ([19777ee](https://github.com/etalab-ia/codebox/commit/19777ee7153a607937222bd6e5cc87fc97b59b50))
+* **network:** preserve unbaked bootstrap hosts, reconcile revocations before recreate, and guard restart ([6a4e0ee](https://github.com/etalab-ia/codebox/commit/6a4e0ee27ff5361e1139391693f078d9b0011937))
+
 ## [0.25.0](https://github.com/etalab-ia/codebox/compare/codebox-v0.24.0...codebox-v0.25.0) (2026-12-01)
 
 
