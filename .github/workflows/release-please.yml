@@ -33,6 +33,21 @@ jobs:
       codebox_server_release_created: ${{ steps.release_codebox_server.outputs['apps/codebox-server--release_created'] || steps.dispatch.outputs.codebox_server_release_created }}
       codebox_server_tag_name: ${{ steps.release_codebox_server.outputs['apps/codebox-server--tag_name'] || steps.dispatch.outputs.codebox_server_tag_name }}
     steps:
+      # Mint a repo-scoped GitHub App installation token when configured so
+      # release-please PRs are authored by the App rather than
+      # github-actions[bot] (whose PR workflow runs are held in
+      # action_required) while still producing GitHub-verified signed commits.
+      - name: Mint release-please App token
+        id: app_token
+        if: github.event_name == 'push' && vars.RELEASE_PLEASE_APP_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_PLEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+
       # Each component owns its own config and manifest under .github/release-please/
       # so concurrent release PRs never conflict on a shared manifest file.
       # Run both release-creation passes before PR updates: release-please aborts
@@ -42,6 +57,7 @@ jobs:
         if: github.event_name == 'push'
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
         with:
+          token: ${{ steps.app_token.outputs.token || github.token }}
           config-file: .github/release-please/codebox.config.json
           manifest-file: .github/release-please/codebox.manifest.json
           skip-github-pull-request: true
@@ -51,6 +67,7 @@ jobs:
         if: github.event_name == 'push'
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
         with:
+          token: ${{ steps.app_token.outputs.token || github.token }}
           config-file: .github/release-please/codebox-server.config.json
           manifest-file: .github/release-please/codebox-server.manifest.json
           skip-github-pull-request: true
@@ -60,6 +77,7 @@ jobs:
         if: github.event_name == 'push'
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
         with:
+          token: ${{ steps.app_token.outputs.token || github.token }}
           config-file: .github/release-please/codebox.config.json
           manifest-file: .github/release-please/codebox.manifest.json
           skip-github-release: true
@@ -69,6 +87,7 @@ jobs:
         if: github.event_name == 'push'
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
         with:
+          token: ${{ steps.app_token.outputs.token || github.token }}
           config-file: .github/release-please/codebox-server.config.json
           manifest-file: .github/release-please/codebox-server.manifest.json
           skip-github-release: true
