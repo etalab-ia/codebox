@@ -41,13 +41,17 @@ jobs:
             exit 1
           fi
           ls -la /dev/kvm
-          if command -v setfacl >/dev/null 2>&1; then
-            sudo setfacl -m "u:${USER}:rw" /dev/kvm
-          else
-            sudo chmod 0666 /dev/kvm
-          fi
+          # Grant persistent KVM access across VM stop/restart cycles: systemd-udevd
+          # resets transient setfacl ACLs on /dev/kvm when the first VM closes the
+          # device, so add the runner user to the kvm group and persist a udev rule.
+          sudo usermod -aG kvm "${USER}"
+          printf 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"\n' \
+            | sudo tee /etc/udev/rules.d/99-codebox-kvm.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod 0666 /dev/kvm
           ls -la /dev/kvm
-          test -r /dev/kvm -a -w /dev/kvm
+          sg kvm -c 'test -r /dev/kvm -a -w /dev/kvm'
           printf 'Hosted KVM smoke runner: %s / %s\n' "$(uname -m)" "$(uname -r)"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,4 +69,4 @@ jobs:
           CODEBOX_MSB_HARDWARE_QUALIFICATION: "1"
           MSB_BACKEND: local
           RUST_BACKTRACE: "1"
-        run: go -C apps/codebox test ./internal/codebox -run '^TestMSBHardwareQualification$' -count=1 -v -timeout=10m
+        run: sg kvm -c "go -C apps/codebox test ./internal/codebox -run '^TestMSBHardwareQualification$' -count=1 -v -timeout=10m"
