@@ -131,30 +131,47 @@ check_skips_when_issue_exists
 check_creates_issue_from_verified_digests
 check_fails_closed_when_asset_uncovered
 
-# 4. The workflow must keep gating the step on a version mismatch. The script
-#    itself does not compare SDK_VERSION with UPSTREAM_VERSION, so removing
-#    this condition would open an update issue for the version already
-#    embedded on every scheduled run.
-check_workflow_gates_on_version_mismatch() {
+# 4. When a newer upstream release is still in cooldown, the issue body notes
+#    both the eligible version and the cooled-out latest version.
+check_notes_latest_release_in_cooldown() {
+  reset_calls
+  run_script UPSTREAM_VERSION=1.2.3 SDK_VERSION=1.2.2 LATEST_VERSION=1.2.4 LATEST_PUBLISHED_AT="2026-11-30T14:17:52Z" MIN_AGE_DAYS=7 GH_LIST_RESULT="" >/dev/null
+  if ! grep -q 'v1.2.4' "$tmpdir/issue-body.md" || ! grep -q '7-day cooldown' "$tmpdir/issue-body.md"; then
+    fail "issue body did not note the newer version in cooldown"
+  fi
+  if ! grep -q 'Microsandbox runtime update: v1.2.3 available' "$tmpdir/calls"; then
+    fail "issue title did not use the canonical English format"
+  fi
+  if ! grep -q 'Mise à jour du runtime Microsandbox' "$tmpdir/calls"; then
+    fail "issue lookup lost backward-compatible matching for legacy French titles"
+  fi
+  checks=$((checks + 1))
+}
+
+check_notes_latest_release_in_cooldown
+
+# 5. The unified workflow must gate the tracking-issue step on update_available
+#    and skip when a newer update PR is already open.
+check_workflow_gates_on_eligible_update() {
   local workflow
-  workflow=$(cat "$SCRIPT_DIR/../workflows/msb-runtime-watch.yml")
+  workflow=$(cat "$SCRIPT_DIR/../workflows/upstream-versions-watch.yml")
   local step
-  step=${workflow#*- name: Open or update the tracking issue}
+  step=${workflow#*- name: Verify provenance and open or find tracking issue}
   step=${step%%run:*}
   case "$step" in
-    *"if: steps.versions.outputs.upstream_version != steps.versions.outputs.sdk_version"*) : ;;
-    *) fail "the tracking-issue step lost its version-mismatch condition" ;;
+    *"if: steps.versions.outputs.update_available == 'true' && steps.existing-pr.outputs.newer_pr_open != 'true'"*) : ;;
+    *) fail "the tracking-issue step lost its update_available / newer_pr_open condition" ;;
   esac
   checks=$((checks + 1))
 }
 
-check_workflow_gates_on_version_mismatch
+check_workflow_gates_on_eligible_update
 
-# 5. Automatic PR creation stays signed, idempotent and inexpensive. Paid
+# 6. Automatic PR creation stays signed, idempotent and inexpensive. Paid
 #    hardware qualification lives only in its separate manual workflow.
 check_automatic_pr_boundaries() {
   local workflow
-  workflow=$(cat "$SCRIPT_DIR/../workflows/msb-runtime-watch.yml")
+  workflow=$(cat "$SCRIPT_DIR/../workflows/upstream-versions-watch.yml")
   # Single quotes intentionally keep the GitHub expression literal.
   # shellcheck disable=SC2016
   for required in 'sign-commits: true' 'draft: always-true' "steps.existing-pr.outputs.pr_number == ''" 'MSB_ISSUE_BODY_PATH: ${{ runner.temp }}'; do
