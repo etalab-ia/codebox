@@ -1,8 +1,6 @@
 package codebox
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"net/netip"
 	"net/url"
@@ -89,10 +87,38 @@ var curatedRegistryDestinations = []msbAllowedDestination{
 	{Host: "sum.golang.org", Port: "443"},
 }
 
+// msbBootstrapDestinationsForImage returns the minimal outbound hosts required
+// for first-boot guest provisioning when running on an unbaked upstream base
+// image (msbImage / msbBrowserImage). Once a prebaked image (#549) is used via
+// CODEBOX_GUEST_IMAGE / CODEBOX_BROWSER_IMAGE or replaces the default constants,
+// this returns nil so strict mode permits zero package-manager downloads.
+func msbBootstrapDestinationsForImage(image string) []msbAllowedDestination {
+	switch image {
+	case msbImage:
+		return []msbAllowedDestination{
+			{Host: "dl-cdn.alpinelinux.org", Port: "80"},
+			{Host: "dl-cdn.alpinelinux.org", Port: "443"},
+			{Host: "registry.npmjs.org", Port: "443"},
+		}
+	case msbBrowserImage:
+		return []msbAllowedDestination{
+			{Host: "github.com", Port: "443"},
+			{Host: "nodejs.org", Port: "443"},
+			{Host: "objects.githubusercontent.com", Port: "443"},
+			{Host: "registry.npmjs.org", Port: "443"},
+			{Host: "release-assets.githubusercontent.com", Port: "443"},
+			{Host: "snapshot.debian.org", Port: "443"},
+		}
+	default:
+		return nil
+	}
+}
+
 // msbStrictAllowedDestinations derives the deterministic, sorted set of exact
-// outbound HTTPS/TCP destinations required by the project's configured LLM
-// providers, explicitly approved proxy bindings, and enabled remote MCP servers.
-func msbStrictAllowedDestinations(providers []InferenceProvider, bindings []msbSecretBinding, mcpIDs []string) []msbAllowedDestination {
+// outbound HTTPS/TCP destinations required by the project's guest image
+// bootstrap (unbaked defaults only), configured LLM providers, explicitly
+// approved proxy bindings, and enabled remote MCP servers.
+func msbStrictAllowedDestinations(image string, providers []InferenceProvider, bindings []msbSecretBinding, mcpIDs []string) []msbAllowedDestination {
 	seen := make(map[msbAllowedDestination]struct{})
 	add := func(host, port string) {
 		h, ok := normalizeAllowedDestinationHost(host)
@@ -104,6 +130,9 @@ func msbStrictAllowedDestinations(providers []InferenceProvider, bindings []msbS
 			p = "443"
 		}
 		seen[msbAllowedDestination{Host: h, Port: p}] = struct{}{}
+	}
+	for _, d := range msbBootstrapDestinationsForImage(image) {
+		add(d.Host, d.Port)
 	}
 	addURL := func(raw string) {
 		u, err := url.Parse(strings.TrimSpace(raw))
@@ -146,13 +175,23 @@ func msbStrictAllowedDestinations(providers []InferenceProvider, bindings []msbS
 		}
 	}
 
+	hasGitHubBinding := false
 	for _, b := range bindings {
 		for _, h := range b.AllowHosts {
 			add(h, "443")
+			if strings.EqualFold(strings.TrimSpace(h), "github.com") {
+				hasGitHubBinding = true
+			}
 		}
 		for _, h := range b.AllowPlaceholderFor {
 			add(h, "443")
 		}
+	}
+	// On unbaked standard images with GitHub binding approved, githubCLIInstallScript
+	// fetches the SHA-256-verified gh release tarball via GitHub release asset redirects.
+	if hasGitHubBinding && image == msbImage {
+		add("objects.githubusercontent.com", "443")
+		add("release-assets.githubusercontent.com", "443")
 	}
 
 	for _, id := range mcpIDs {
@@ -215,18 +254,34 @@ func normalizeAllowedDestinationHost(raw string) (string, bool) {
 	return h, true
 }
 
-func msbNetworkPolicyDigest(mode NetworkMode, dests []msbAllowedDestination) string {
-	eff := mode.Effective()
-	h := sha256.New()
-	h.Write([]byte(eff))
-	h.Write([]byte{0})
-	if eff != NetworkModeOpen {
-		for _, d := range dests {
-			h.Write([]byte(d.Host))
-			h.Write([]byte{':'})
-			h.Write([]byte(d.Port))
-			h.Write([]byte{0})
+func msbAllowedDestinationKeys(dests []msbAllowedDestination) []string {
+	if len(dests) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(dests))
+	for _, d := range dests {
+		out = append(out, d.Host+":"+d.Port)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// hasAddedDestinations reports whether desired contains any destination absent
+// from applied. Removing a destination (for example after revoking a secret
+// binding) does NOT require recreating the VM: the secret proxy removes the
+// revoked credential in place via OpRefreshCredentials + OpRestartVM.
+func hasAddedDestinations(applied, desired []string) bool {
+	if len(applied) == 0 {
+		return false
+	}
+	existing := make(map[string]struct{}, len(applied))
+	for _, d := range applied {
+		existing[d] = struct{}{}
+	}
+	for _, d := range desired {
+		if _, ok := existing[d]; !ok {
+			return true
 		}
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	return false
 }

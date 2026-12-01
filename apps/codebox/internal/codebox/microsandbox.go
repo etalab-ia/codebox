@@ -1269,10 +1269,11 @@ func (m *MicrosandboxRuntime) msbApplicableMCPs() []string {
 func (m *MicrosandboxRuntime) sandboxSpec(bindings []resolvedBinding) msbSandboxSpec {
 	mcpIDs := m.msbApplicableMCPs()
 	harness := m.cfg.EffectiveHarness()
+	image := msbImageForConfig(m.cfg, mcpIDs)
 	bindingMeta := bindingsMetadata(bindings)
 	return msbSandboxSpec{
 		Name:                m.InstanceName(),
-		Image:               msbImageForConfig(m.cfg, mcpIDs),
+		Image:               image,
 		Isolation:           m.cfg.Isolation,
 		Env:                 m.sandboxEnv(),
 		SealedWorkspace:     true,
@@ -1283,7 +1284,7 @@ func (m *MicrosandboxRuntime) sandboxSpec(bindings []resolvedBinding) msbSandbox
 		LocalModelPort:      localModelPortFor(m.cfg.Providers),
 		DNSNameservers:      append([]string(nil), m.cfg.DNSNameservers...),
 		NetworkMode:         m.cfg.NetworkMode.Effective(),
-		AllowedDestinations: msbStrictAllowedDestinations(m.cfg.Providers, bindingMeta, mcpIDs),
+		AllowedDestinations: msbStrictAllowedDestinations(image, m.cfg.Providers, bindingMeta, mcpIDs),
 		Bindings:            bindingMeta,
 		StartScript:         msbStartScriptFor(m.cfg.Isolation, mcpIDs, harness),
 	}
@@ -1781,9 +1782,10 @@ func (m *MicrosandboxRuntime) Restart(ctx context.Context) error {
 		return err
 	}
 	// Detect recreation-only states before stopping: a creation-fixed
-	// isolation mismatch cannot be fixed by restart, and stopping first
-	// would leave a previously usable sandbox down with a looping error.
-	if err := m.rejectRecreationOnlyStates(ctx); err != nil {
+	// isolation or network-policy mismatch cannot be fixed by restart, and
+	// stopping first would leave a previously usable sandbox down with a
+	// looping error.
+	if err := m.rejectRecreationOnlyStates(ctx, bindings); err != nil {
 		return err
 	}
 	if err := m.Stop(ctx); err != nil {
@@ -1794,7 +1796,7 @@ func (m *MicrosandboxRuntime) Restart(ctx context.Context) error {
 
 // rejectRecreationOnlyStates inspects an existing sandbox for conditions
 // restart cannot fix. It is a no-op when the sandbox does not exist.
-func (m *MicrosandboxRuntime) rejectRecreationOnlyStates(ctx context.Context) error {
+func (m *MicrosandboxRuntime) rejectRecreationOnlyStates(ctx context.Context, bindings []resolvedBinding) error {
 	sandbox, exists, err := m.Client.Lookup(ctx, m.InstanceName())
 	if err != nil || !exists {
 		return err
@@ -1812,6 +1814,12 @@ func (m *MicrosandboxRuntime) rejectRecreationOnlyStates(ctx context.Context) er
 	// is refused on this same path; sizing must not be the one attribute that
 	// is silently kept.
 	if err := m.rejectResourceSizingChange(); err != nil {
+		return err
+	}
+	// Network mode and added egress destinations are also creation-fixed (#552):
+	// refuse before Stop so a sandbox created with --network open cannot
+	// silently survive a standard `codebox restart` without recreating.
+	if err := m.rejectNetworkPolicyChange(bindings); err != nil {
 		return err
 	}
 	if err := m.rejectIsolationMismatch(ctx, sandbox); err != nil {
@@ -2359,6 +2367,27 @@ func (m *MicrosandboxRuntime) rejectResourceSizingChange() error {
 	return fmt.Errorf("%s a été créée avec %d CPU et %d Mio, et une microVM ne peut pas être redimensionnée après création (actuellement %d CPU et %d Mio). "+
 		"Lancez 'codebox recreate --microsandbox' pour appliquer la nouvelle taille, ou rétablissez la valeur précédente",
 		m.InstanceName(), applied.CPUs, applied.MemoryMB, m.cfg.CPUs, m.cfg.MemoryMB)
+}
+
+func (m *MicrosandboxRuntime) rejectNetworkPolicyChange(bindings []resolvedBinding) error {
+	applied, err := ReadInstanceState(DefaultFS, instanceStatePath(DefaultStateDir(), m.InstanceName()))
+	if err != nil {
+		return fmt.Errorf("impossible de lire l'état enregistré de %s pour vérifier la politique réseau ; refus de redémarrer sur un enregistrement non vérifiable. "+
+			"Recréez-la avec 'codebox recreate --microsandbox' si l'enregistrement ne peut pas être récupéré : %w", m.InstanceName(), err)
+	}
+	if applied == nil {
+		return nil
+	}
+	desired := m.desiredState(true, bindings, applied)
+	reasons := networkPolicyCreationFixedReasons(applied, desired)
+	if len(reasons) == 0 {
+		return nil
+	}
+	return &ErrRecreateNeeded{
+		Instance: m.InstanceName(),
+		Reason:   formatCreationFixedReasons(reasons),
+		Reasons:  reasons,
+	}
 }
 
 func (m *MicrosandboxRuntime) Clean(ctx context.Context) error {

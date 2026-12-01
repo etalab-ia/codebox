@@ -1,7 +1,12 @@
 package codebox
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -39,7 +44,9 @@ func TestParseNetworkMode(t *testing.T) {
 func TestMSBNetworkConfigStrictIsDefaultDenyAllowlist(t *testing.T) {
 	t.Parallel()
 
+	prebakedImage := "ghcr.io/etalab-ia/codebox-guest@sha256:" + strings.Repeat("a", 64)
 	dests := msbStrictAllowedDestinations(
+		prebakedImage,
 		[]InferenceProvider{
 			{Kind: ProviderAlbert, BaseURL: "https://albert.api.etalab.gouv.fr/v1"},
 			{Kind: ProviderOpenAICompatible, BaseURL: "https://llm.example.gouv.fr:8443/v1"},
@@ -92,10 +99,69 @@ func TestMSBNetworkConfigStrictIsDefaultDenyAllowlist(t *testing.T) {
 			t.Fatalf("strict policy rule[%q] = %q, want %q (all rules: %+v)", host, gotRules[host], port, cfg.Rules)
 		}
 	}
-	// Package registries must NOT be present in strict mode.
-	for _, forbidden := range []string{"registry.npmjs.org", "proxy.golang.org", "pypi.org"} {
+	// On a prebaked image, package registries and bootstrap hosts must NOT be present in strict mode.
+	for _, forbidden := range []string{"registry.npmjs.org", "dl-cdn.alpinelinux.org", "proxy.golang.org", "pypi.org", "objects.githubusercontent.com"} {
 		if _, present := gotRules[forbidden]; present {
-			t.Fatalf("strict policy unexpectedly allowed registry %q", forbidden)
+			t.Fatalf("strict policy on prebaked image unexpectedly allowed %q", forbidden)
+		}
+	}
+}
+
+func TestMSBStrictBootstrapDestinationsUnbakedVsPrebaked(t *testing.T) {
+	t.Parallel()
+
+	toSet := func(dests []msbAllowedDestination) map[string]bool {
+		out := make(map[string]bool, len(dests))
+		for _, d := range dests {
+			out[d.Host+":"+d.Port] = true
+		}
+		return out
+	}
+
+	// Unbaked default standard image needs only Alpine + npm bootstrap hosts.
+	stdSet := toSet(msbStrictAllowedDestinations(msbImage, nil, nil, nil))
+	for _, want := range []string{"albert.api.etalab.gouv.fr:443", "dl-cdn.alpinelinux.org:80", "dl-cdn.alpinelinux.org:443", "registry.npmjs.org:443"} {
+		if !stdSet[want] {
+			t.Fatalf("unbaked standard strict allowlist missing bootstrap host %q: %v", want, stdSet)
+		}
+	}
+	for _, forbidden := range []string{"pypi.org:443", "proxy.golang.org:443", "objects.githubusercontent.com:443"} {
+		if stdSet[forbidden] {
+			t.Fatalf("unbaked standard strict allowlist unexpectedly allowed %q", forbidden)
+		}
+	}
+
+	// Approving GitHub on unbaked standard image also admits gh release asset redirect hosts.
+	stdGHSet := toSet(msbStrictAllowedDestinations(msbImage, nil, []msbSecretBinding{
+		{GuestEnv: "GITHUB_TOKEN", AllowHosts: []string{"github.com", "api.github.com"}},
+	}, nil))
+	for _, want := range []string{"github.com:443", "api.github.com:443", "objects.githubusercontent.com:443", "release-assets.githubusercontent.com:443"} {
+		if !stdGHSet[want] {
+			t.Fatalf("unbaked standard+github strict allowlist missing %q: %v", want, stdGHSet)
+		}
+	}
+
+	// Unbaked browser image admits its exact first-boot hosts.
+	browserSet := toSet(msbStrictAllowedDestinations(msbBrowserImage, nil, nil, []string{"chrome-devtools"}))
+	for _, want := range []string{
+		"albert.api.etalab.gouv.fr:443",
+		"github.com:443",
+		"nodejs.org:443",
+		"objects.githubusercontent.com:443",
+		"registry.npmjs.org:443",
+		"release-assets.githubusercontent.com:443",
+		"snapshot.debian.org:443",
+	} {
+		if !browserSet[want] {
+			t.Fatalf("unbaked browser strict allowlist missing %q: %v", want, browserSet)
+		}
+	}
+
+	// Prebaked image admits zero bootstrap hosts.
+	prebakedSet := toSet(msbStrictAllowedDestinations("ghcr.io/etalab-ia/codebox-guest@sha256:"+strings.Repeat("b", 64), nil, nil, nil))
+	for _, forbidden := range []string{"dl-cdn.alpinelinux.org:80", "dl-cdn.alpinelinux.org:443", "registry.npmjs.org:443", "snapshot.debian.org:443", "nodejs.org:443"} {
+		if prebakedSet[forbidden] {
+			t.Fatalf("prebaked strict allowlist must not include bootstrap host %q", forbidden)
 		}
 	}
 }
@@ -103,7 +169,8 @@ func TestMSBNetworkConfigStrictIsDefaultDenyAllowlist(t *testing.T) {
 func TestMSBNetworkConfigRegistriesAndOpenModes(t *testing.T) {
 	t.Parallel()
 
-	dests := msbStrictAllowedDestinations(nil, nil, nil)
+	prebakedImage := "ghcr.io/etalab-ia/codebox-guest@sha256:" + strings.Repeat("a", 64)
+	dests := msbStrictAllowedDestinations(prebakedImage, nil, nil, nil)
 	regCfg := msbNetworkConfigFor(NetworkModeRegistries, dests, 0, nil)
 	if regCfg.DefaultEgress != msb.PolicyActionDeny {
 		t.Fatalf("registries DefaultEgress = %q, want deny", regCfg.DefaultEgress)
@@ -208,55 +275,223 @@ func TestLoadConfigNetworkModeAndReconcileDrift(t *testing.T) {
 	}
 
 	applied := &InstanceState{
-		SchemaVersion:       instanceStateSchemaVersion,
-		Instance:            "p",
-		Isolation:           string(IsolationFull),
-		Image:               msbImage,
-		NetworkMode:         string(NetworkModeStrict),
-		NetworkPolicyDigest: msbNetworkPolicyDigest(NetworkModeStrict, []msbAllowedDestination{{Host: msbAllowHost, Port: "443"}}),
+		SchemaVersion:              instanceStateSchemaVersion,
+		Instance:                   "p",
+		Isolation:                  string(IsolationFull),
+		Image:                      msbImage,
+		NetworkMode:                string(NetworkModeStrict),
+		NetworkAllowedDestinations: []string{msbAllowHost + ":443"},
 	}
 	desiredOpen := DesiredState{
-		Instance:            "p",
-		Isolation:           IsolationFull,
-		Image:               msbImage,
-		Harness:             DefaultHarness,
-		NetworkMode:         NetworkModeOpen,
-		NetworkPolicyDigest: msbNetworkPolicyDigest(NetworkModeOpen, nil),
+		Instance:    "p",
+		Isolation:   IsolationFull,
+		Image:       msbImage,
+		Harness:     DefaultHarness,
+		NetworkMode: NetworkModeOpen,
 	}
 	reasons := creationFixedReasons(applied, desiredOpen)
 	if len(reasons) != 1 || !strings.Contains(reasons[0], "strict -> open") {
 		t.Fatalf("creationFixedReasons(strict->open) = %v, want mode-change reason", reasons)
 	}
 
+	// Adding a new destination requires recreation.
 	desiredNewHost := DesiredState{
-		Instance:    "p",
-		Isolation:   IsolationFull,
-		Image:       msbImage,
-		Harness:     DefaultHarness,
-		NetworkMode: NetworkModeStrict,
-		NetworkPolicyDigest: msbNetworkPolicyDigest(NetworkModeStrict, []msbAllowedDestination{
-			{Host: msbAllowHost, Port: "443"},
-			{Host: "api.github.com", Port: "443"},
-		}),
+		Instance:                   "p",
+		Isolation:                  IsolationFull,
+		Image:                      msbImage,
+		Harness:                    DefaultHarness,
+		NetworkMode:                NetworkModeStrict,
+		NetworkAllowedDestinations: []string{msbAllowHost + ":443", "api.github.com:443"},
 	}
 	hostReasons := creationFixedReasons(applied, desiredNewHost)
-	if len(hostReasons) != 1 || !strings.Contains(hostReasons[0], "destinations réseau autorisées") {
-		t.Fatalf("creationFixedReasons(new allowed host) = %v, want destination-list reason", hostReasons)
+	if len(hostReasons) != 1 || !strings.Contains(hostReasons[0], "nouvelle destination réseau") {
+		t.Fatalf("creationFixedReasons(new allowed host) = %v, want added-destination reason", hostReasons)
+	}
+
+	// Removing a destination (e.g. revoking a binding) must NOT require recreation.
+	appliedWithGitHub := &InstanceState{
+		SchemaVersion:              instanceStateSchemaVersion,
+		Instance:                   "p",
+		Isolation:                  string(IsolationFull),
+		Image:                      msbImage,
+		NetworkMode:                string(NetworkModeStrict),
+		NetworkAllowedDestinations: []string{msbAllowHost + ":443", "api.github.com:443"},
+	}
+	desiredAfterRevoke := DesiredState{
+		Instance:                   "p",
+		Isolation:                  IsolationFull,
+		Image:                      msbImage,
+		Harness:                    DefaultHarness,
+		NetworkMode:                NetworkModeStrict,
+		NetworkAllowedDestinations: []string{msbAllowHost + ":443"},
+	}
+	if revokeReasons := creationFixedReasons(appliedWithGitHub, desiredAfterRevoke); len(revokeReasons) != 0 {
+		t.Fatalf("revoking a destination must not trigger OpRecreate, got %v", revokeReasons)
 	}
 
 	// Unresolved credentials on an unchanged mode must carry over the applied
-	// NetworkPolicyDigest instead of falsely triggering recreation.
+	// NetworkAllowedDestinations instead of falsely triggering recreation.
 	rt := NewMicrosandboxRuntime(Config{Isolation: IsolationFull, NetworkMode: NetworkModeStrict})
-	appliedWithGitHub := &InstanceState{
-		SchemaVersion:       instanceStateSchemaVersion,
-		Instance:            rt.InstanceName(),
-		Isolation:           string(IsolationFull),
-		Image:               msbImage,
-		NetworkMode:         string(NetworkModeStrict),
-		NetworkPolicyDigest: desiredNewHost.NetworkPolicyDigest,
-	}
+	appliedWithGitHub.Instance = rt.InstanceName()
 	carried := rt.desiredState(false, nil, appliedWithGitHub)
-	if carried.NetworkPolicyDigest != appliedWithGitHub.NetworkPolicyDigest {
-		t.Fatalf("unresolved desiredState dropped NetworkPolicyDigest: got %q, want %q", carried.NetworkPolicyDigest, appliedWithGitHub.NetworkPolicyDigest)
+	if !reflect.DeepEqual(carried.NetworkAllowedDestinations, appliedWithGitHub.NetworkAllowedDestinations) {
+		t.Fatalf("unresolved desiredState dropped NetworkAllowedDestinations: got %v, want %v", carried.NetworkAllowedDestinations, appliedWithGitHub.NetworkAllowedDestinations)
 	}
+}
+
+func TestReconcileRevokingBindingRunsInPlaceAndPreservesCreationAllowlist(t *testing.T) {
+	isolateHostState(t)
+
+	client := sealedFakeMSB()
+	client.status = "running"
+	m := newTestMicrosandbox(t, client)
+	m.cfg.NetworkMode = NetworkModeStrict
+	m.Probe = func(context.Context, string, string, string) HealthProbe {
+		return HealthProbe{Healthy: true}
+	}
+
+	initialBindings := append(testBindings(m.cfg.APIKey), resolvedBinding{
+		msbSecretBinding: msbSecretBinding{
+			GuestEnv:   "API_TOKEN",
+			HostEnv:    "CODEBOX_SECRET_API_TOKEN",
+			AllowHosts: []string{"api.example.gouv.fr"},
+		},
+		value: "secret-value",
+	})
+	applied := m.desiredState(true, initialBindings, nil).toState()
+	path := instanceStatePath(DefaultStateDir(), m.InstanceName())
+	if err := WriteInstanceState(DefaultFS, path, applied); err != nil {
+		t.Fatal(err)
+	}
+
+	// Now only the default API key binding remains (API_TOKEN was revoked).
+	if err := m.Reconcile(context.Background()); err != nil {
+		t.Fatalf("revoking a binding in strict mode must reconcile in place without ErrRecreateNeeded, got: %v", err)
+	}
+	sawModify := false
+	for _, call := range client.calls {
+		if strings.HasPrefix(call, "modify ") {
+			sawModify = true
+		}
+		if strings.HasPrefix(call, "remove") {
+			t.Fatalf("revoking a binding must not remove the sandbox: %v", client.calls)
+		}
+	}
+	if !sawModify {
+		t.Fatalf("expected modify to unregister revoked binding, calls=%v", client.calls)
+	}
+	for _, b := range client.modifiedBindings {
+		if b.GuestEnv == "API_TOKEN" {
+			t.Fatalf("modifiedBindings still contains revoked API_TOKEN: %+v", client.modifiedBindings)
+		}
+	}
+	// Creation-time NetworkAllowedDestinations must be preserved on non-create apply.
+	persisted, err := ReadInstanceState(DefaultFS, path)
+	if err != nil || persisted == nil {
+		t.Fatalf("ReadInstanceState: %v (%v)", persisted, err)
+	}
+	if !reflect.DeepEqual(persisted.NetworkAllowedDestinations, applied.NetworkAllowedDestinations) {
+		t.Fatalf("persisted NetworkAllowedDestinations = %v, want creation-time %v", persisted.NetworkAllowedDestinations, applied.NetworkAllowedDestinations)
+	}
+	_ = os.RemoveAll(filepath.Dir(path))
+}
+
+func TestReconcileRefreshesRevokedCredentialsBeforeReturningErrRecreateNeeded(t *testing.T) {
+	isolateHostState(t)
+
+	client := sealedFakeMSB()
+	client.status = "running"
+	m := newTestMicrosandbox(t, client)
+	m.cfg.NetworkMode = NetworkModeStrict
+	m.Probe = func(context.Context, string, string, string) HealthProbe {
+		return HealthProbe{Healthy: true}
+	}
+
+	// Existing sandbox was created in open mode with an extra approved secret binding.
+	openRT := NewMicrosandboxRuntime(m.cfg)
+	openRT.cfg.NetworkMode = NetworkModeOpen
+	initialBindings := append(testBindings(m.cfg.APIKey), resolvedBinding{
+		msbSecretBinding: msbSecretBinding{
+			GuestEnv:   "EXTRA_TOKEN",
+			HostEnv:    "CODEBOX_SECRET_EXTRA_TOKEN",
+			AllowHosts: []string{"extra.example.gouv.fr"},
+		},
+		value: "secret-value",
+	})
+	applied := openRT.desiredState(true, initialBindings, nil).toState()
+	path := instanceStatePath(DefaultStateDir(), m.InstanceName())
+	if err := WriteInstanceState(DefaultFS, path, applied); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reconcile now sees BOTH a mode change (open -> strict) AND a revoked binding.
+	err := m.Reconcile(context.Background())
+	var need *ErrRecreateNeeded
+	if !errors.As(err, &need) {
+		t.Fatalf("expected ErrRecreateNeeded for open->strict change, got: %v", err)
+	}
+	sawModify := false
+	for _, call := range client.calls {
+		if strings.HasPrefix(call, "modify ") {
+			sawModify = true
+		}
+		if strings.HasPrefix(call, "remove") || strings.HasPrefix(call, "stop") {
+			t.Fatalf("refused reconcile must not stop or remove the instance: %v", client.calls)
+		}
+	}
+	if !sawModify {
+		t.Fatalf("Reconcile must refresh/revoke credentials before returning ErrRecreateNeeded; calls=%v", client.calls)
+	}
+	for _, b := range client.modifiedBindings {
+		if b.GuestEnv == "EXTRA_TOKEN" {
+			t.Fatalf("modifiedBindings still contains revoked EXTRA_TOKEN: %+v", client.modifiedBindings)
+		}
+	}
+	persisted, rerr := ReadInstanceState(DefaultFS, path)
+	if rerr != nil || persisted == nil {
+		t.Fatalf("ReadInstanceState: %v (%v)", persisted, rerr)
+	}
+	if persisted.CredentialRev == applied.CredentialRev {
+		t.Fatalf("persisted CredentialRev was not updated after pre-recreate revocation refresh")
+	}
+	if persisted.NetworkMode != string(NetworkModeOpen) {
+		t.Fatalf("persisted NetworkMode must remain %q until recreate, got %q", NetworkModeOpen, persisted.NetworkMode)
+	}
+	_ = os.RemoveAll(filepath.Dir(path))
+}
+
+func TestMSBRestartRefusesNetworkModeChangeBeforeStop(t *testing.T) {
+	isolateHostState(t)
+
+	client := sealedFakeMSB()
+	client.status = "running"
+	m := newTestMicrosandbox(t, client)
+	m.cfg.NetworkMode = NetworkModeStrict
+
+	path := instanceStatePath(DefaultStateDir(), m.InstanceName())
+	applied := DesiredState{
+		Instance:    m.InstanceName(),
+		Isolation:   m.cfg.Isolation,
+		Image:       msbImage,
+		Harness:     m.cfg.EffectiveHarness(),
+		NetworkMode: NetworkModeOpen,
+	}.toState()
+	if err := WriteInstanceState(DefaultFS, path, applied); err != nil {
+		t.Fatal(err)
+	}
+
+	err := m.Restart(context.Background())
+	var need *ErrRecreateNeeded
+	if !errors.As(err, &need) {
+		t.Fatalf("Restart must refuse open->strict drift with ErrRecreateNeeded, got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "open -> strict") {
+		t.Fatalf("Restart error must name mode drift (open -> strict): %v", err)
+	}
+	for _, call := range client.calls {
+		if strings.HasPrefix(call, "stop") || strings.HasPrefix(call, "start") || strings.HasPrefix(call, "remove") {
+			t.Fatalf("Restart must refuse before Stop/Start: calls=%v", client.calls)
+		}
+	}
+	_ = os.RemoveAll(filepath.Dir(path))
 }
