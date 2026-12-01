@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.24.0](https://github.com/etalab-ia/codebox/compare/codebox-v0.23.0...codebox-v0.24.0) (2026-12-01)
+
+
+### Features
+
+* **ci:** automate periodic OpenCode and Pi version checks and update PRs ([6405f58](https://github.com/etalab-ia/codebox/commit/6405f58c44eafa48ef4cbc7c4cba8d6c1e46a2d4))
+* **ci:** automate periodic OpenCode and Pi version checks and update PRs ([49d1ec9](https://github.com/etalab-ia/codebox/commit/49d1ec9c0bef274dd9a91438ec615021a6641b1d)), closes [#567](https://github.com/etalab-ia/codebox/issues/567)
+
+
+### Bug Fixes
+
+* **installer:** attach real PTY device on piped install and guard home dir ([fc75499](https://github.com/etalab-ia/codebox/commit/fc75499782e5d4bf03888d2917c6f2985eff64e3))
+* **installer:** attach real PTY device on piped install and guard home dir ([c6e014a](https://github.com/etalab-ia/codebox/commit/c6e014afa03cc20302aa4f0bfb6ce22f5c52e84d)), closes [#560](https://github.com/etalab-ia/codebox/issues/560)
+* **opencode:** await location config plugin activation before probing /api/provider ([7cc0740](https://github.com/etalab-ia/codebox/commit/7cc07403862efd7fbd70871c885a5ff43ebb16d4))
+* **opencode:** await location config plugin activation before probing /api/provider ([daede91](https://github.com/etalab-ia/codebox/commit/daede9151a4f5b924b21ca7637090fbe5266bb28)), closes [#578](https://github.com/etalab-ia/codebox/issues/578) [#576](https://github.com/etalab-ia/codebox/issues/576)
+* **wizard:** display ~ for symlinked HOME paths in firstRunWelcome ([046bf4c](https://github.com/etalab-ia/codebox/commit/046bf4c2fa403c33adcb001a0cfe738d9e0c8c93))
+* **wizard:** resolve relative root paths before checking HOME directory ([1bbfc46](https://github.com/etalab-ia/codebox/commit/1bbfc46750d94d443a96a4e490ebf00e83809e01))
+
+
+### Miscellaneous Chores
+
+* **msb:** update Microsandbox runtime to v0.8.4 ([d39a04f](https://github.com/etalab-ia/codebox/commit/d39a04f94a0a1c0a20006808de2a6252f054a04e))
+* **msb:** update Microsandbox runtime to v0.8.4 ([bd9153d](https://github.com/etalab-ia/codebox/commit/bd9153d3144162ad949263bbc87e1a3a9f699e8c))
+* **opencode:** update OpenCode to v2.4.1 ([a028cc5](https://github.com/etalab-ia/codebox/commit/a028cc5796cab31fbb58ce49d9ad2c19b17b9657))
+* **opencode:** update OpenCode to v2.4.1 ([c752f94](https://github.com/etalab-ia/codebox/commit/c752f9474d71f89c45b64dc12ef8993707c52a07))
+* **pi:** update Pi to v1.6.0 ([30c69c7](https://github.com/etalab-ia/codebox/commit/30c69c72a51e886d7f231ef176125f0fff4982d8))
+* **pi:** update Pi to v1.6.0 ([285f09a](https://github.com/etalab-ia/codebox/commit/285f09a6b93ae5e5566e11e85c26a778f0d3eef2))
+
 ## [0.23.0](https://github.com/etalab-ia/codebox/compare/codebox-v0.22.0...codebox-v0.23.0) (2026-11-26)
 
 
