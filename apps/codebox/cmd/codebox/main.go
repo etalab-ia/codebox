@@ -411,8 +411,12 @@ func run(args []string) (int, error) {
 	var d *codebox.Dispatcher
 	if projErr == nil {
 		d = codebox.NewDispatcherForInstance(cfg, instance)
+		d.ProjectName = pc.Name
 	} else {
 		d = codebox.NewDispatcher(cfg)
+	}
+	if parsed.action != "acp" && isTTY() {
+		d.ConfirmStopConflict = confirmStopConflictFn
 	}
 	d.SetOpenCodeOverlay(overlay)
 	if projErr == nil && runtimeUsesMicrosandbox(parsed.runtime, manifestRuntime) {
@@ -1550,6 +1554,24 @@ func lifecycleCmd(d *codebox.Dispatcher, rt codebox.Runtime, action string, foll
 // drive both TTY and non-TTY branches without a real terminal.
 var attachIsTTYFn = isTTY
 
+// confirmStopConflictFn asks whether to stop conflicting running instances
+// before launching the current project (#562). Uses Huh in interactive
+// terminals and falls back to a plain-text prompt when --no-color is set.
+var confirmStopConflictFn = func(title, description string) (bool, error) {
+	if wizardHuhFn() {
+		return huhConfirm(title, description, false)
+	}
+	fmt.Fprintln(os.Stderr, description)
+	fmt.Fprintf(os.Stderr, "%s (o/N) ", title)
+	reply, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	switch strings.ToLower(strings.TrimSpace(reply)) {
+	case "o", "oui", "y", "yes":
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
 // confirmLaunchRecreateFn asks one yes/no confirmation before recreating a
 // sandbox during `codebox` launch (#507). Tests replace this seam.
 var confirmLaunchRecreateFn = func(reason string) (bool, error) {
@@ -1809,6 +1831,7 @@ Commandes :
   trust      Approuver les entrées de projet liées à l'exécution (status,
              approve)
   mcp        Vérifier les points d'accès MCP distants configurés (status)
+  ports      Gérer les ports d'aperçu publiés à la demande (list, add, remove)
   init       Configurer ce projet : mode de partage, modèle, ressources de la
              sandbox, MCP distants et référence d'identifiant.
              Interactif par défaut ; voir 'codebox init --help' pour les options.

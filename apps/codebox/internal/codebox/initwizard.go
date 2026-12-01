@@ -1377,6 +1377,10 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 		MCPConnectors:   append([]string(nil), plan.Answers.MCPConnectors...),
 		DependencySetID: dependencySetID,
 	}
+	if readErr == nil && (existingManifest.PortsConfigured || existingManifest.Ports != nil) {
+		pm.Ports = append([]PortMapping(nil), existingManifest.Ports...)
+		pm.PortsConfigured = true
+	}
 	if !plan.Answers.SkillsLocalOnly {
 		pm.Skills = append([]string(nil), plan.Answers.Skills...)
 	}

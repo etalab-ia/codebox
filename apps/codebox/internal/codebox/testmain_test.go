@@ -9,7 +9,12 @@ import (
 	"testing"
 )
 
+const msbAttachHelperSandboxEnv = "CODEBOX_MSB_ATTACH_HELPER_SANDBOX"
+
 func TestMain(m *testing.M) {
+	if sandbox := os.Getenv(msbAttachHelperSandboxEnv); sandbox != "" {
+		os.Exit(runMSBAttachHelper(sandbox))
+	}
 	stateDir, err := os.MkdirTemp("", "codebox-test-state-")
 	if err != nil {
 		panic(err)

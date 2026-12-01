@@ -1,0 +1,237 @@
+# Detects newer cooldown-eligible upstream Microsandbox runtime
+# (superradcompany/microsandbox), OpenCode (@opencode/cli), and Pi
+# (@earendil-works/pi-coding-agent) releases, verifies Sigstore provenance,
+# opens a tracking issue, prepares one coordinated signed draft PR per target,
+# and supersedes older unmerged bot draft PRs and tracking issues.
+#
+# Trust boundary: enforce a 7-day release cooldown by default (overridable via
+# workflow_dispatch for urgent security fixes), verify Microsandbox release
+# attestations via `gh release verify` and npm SLSA v1 Sigstore bundles via
+# `gh attestation verify` (`--digest-alg sha512`, GitHub-hosted Actions OIDC),
+# and never provision paid hardware infrastructure from this workflow.
+#
+# GITHUB_TOKEN-created commits are verified by GitHub through
+# create-pull-request's sign-commits mode. Drafts avoid automatic PR CI on every
+# scheduled run; marking one ready for review triggers the required checks.
+
+name: Watch upstream versions
+
+on:
+  schedule:
+    # Mondays 09:00 UTC, same cadence as Dependabot.
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Upstream dependency to check"
+        type: choice
+        default: all
+        options:
+          - all
+          - microsandbox
+          - opencode
+          - pi
+      min_age_days:
+        description: "Minimum release age in days (cooldown)"
+        type: string
+        default: "7"
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: upstream-versions-watch
+  cancel-in-progress: false
+
+env:
+  MSB_UPSTREAM_REPO: superradcompany/microsandbox
+  # Must stay in sync with msbRuntimeArtifactFor and msb_runtime_update.py.
+  EXPECTED_ASSETS: >-
+    microsandbox-darwin-aarch64.tar.gz
+    microsandbox-linux-aarch64.tar.gz
+    microsandbox-linux-x86_64.tar.gz
+    microsandbox-windows-aarch64.tar.gz
+    microsandbox-windows-x86_64.tar.gz
+
+jobs:
+  watch:
+    name: Watch ${{ (matrix.target == 'microsandbox' && 'Microsandbox') || (matrix.target == 'opencode' && 'OpenCode') || 'Pi' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.target == 'microsandbox' && '["microsandbox"]') || (github.event_name == 'workflow_dispatch' && inputs.target == 'opencode' && '["opencode"]') || (github.event_name == 'workflow_dispatch' && inputs.target == 'pi' && '["pi"]') || '["microsandbox", "opencode", "pi"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: apps/codebox/go.mod
+          cache: true
+          cache-dependency-path: apps/codebox/go.sum
+
+      - if: matrix.target != 'microsandbox'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Resolve pinned and eligible upstream version
+        id: versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ matrix.target }}
+          MIN_AGE_DAYS: ${{ inputs.min_age_days || '7' }}
+        run: |
+          set -euo pipefail
+          if [ "$TARGET" = "microsandbox" ]; then
+            sdk_version="$(go -C apps/codebox run ./cmd/codebox -print-msb-sdk-version)"
+            python3 .github/scripts/agent_versions_watch.py resolve-github-release \
+              --pinned-version "$sdk_version" \
+              --upstream-repo "$MSB_UPSTREAM_REPO" \
+              --min-age-days "$MIN_AGE_DAYS" \
+              --metadata-path "${{ runner.temp }}/release-metadata.json" \
+              --github-output "$GITHUB_OUTPUT"
+          else
+            python3 .github/scripts/agent_versions_watch.py resolve \
+              --agent "$TARGET" \
+              --min-age-days "$MIN_AGE_DAYS" \
+              --metadata-path "${{ runner.temp }}/release-metadata.json" \
+              --github-output "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check open update PRs
+        if: steps.versions.outputs.update_available == 'true'
+        id: existing-pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: ${{ matrix.target }}
+          CANDIDATE_VERSION: ${{ steps.versions.outputs.candidate_version }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/agent_versions_watch.py check-open-prs \
+            --target "$TARGET" \
+            --candidate-version "$CANDIDATE_VERSION" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Verify provenance and open or find tracking issue
+        if: steps.versions.outputs.update_available == 'true' && steps.existing-pr.outputs.newer_pr_open != 'true'
+        id: issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: ${{ matrix.target }}
+          UPSTREAM_REPO: ${{ env.MSB_UPSTREAM_REPO }}
+          SDK_VERSION: ${{ steps.versions.outputs.pinned_version }}
+          UPSTREAM_VERSION: ${{ steps.versions.outputs.candidate_version }}
+          LATEST_VERSION: ${{ steps.versions.outputs.latest_version }}
+          LATEST_PUBLISHED_AT: ${{ steps.versions.outputs.latest_published_at }}
+          MIN_AGE_DAYS: ${{ steps.versions.outputs.min_age_days }}
+          MSB_ATTESTATION_PATH: ${{ runner.temp }}/msb-attestation.json
+          MSB_ISSUE_BODY_PATH: ${{ runner.temp }}/msb-runtime-issue.md
+        run: |
+          set -euo pipefail
+          if [ "$TARGET" = "microsandbox" ]; then
+            bash .github/scripts/msb_runtime_watch_issue.sh
+          else
+            python3 .github/scripts/agent_versions_watch.py verify-and-issue \
+              --agent "$TARGET" \
+              --metadata-path "${{ runner.temp }}/release-metadata.json" \
+              --verified-path "${{ runner.temp }}/agent-verified.json" \
+              --issue-body-path "${{ runner.temp }}/agent-issue.md" \
+              --github-output "$GITHUB_OUTPUT"
+          fi
+
+      - name: Prepare the coordinated update
+        if: steps.versions.outputs.update_available == 'true' && steps.existing-pr.outputs.newer_pr_open != 'true' && steps.existing-pr.outputs.pr_number == ''
+        env:
+          TARGET: ${{ matrix.target }}
+          UPSTREAM_REPO: ${{ env.MSB_UPSTREAM_REPO }}
+          CANDIDATE_VERSION: ${{ steps.versions.outputs.candidate_version }}
+          PINNED_VERSION: ${{ steps.versions.outputs.pinned_version }}
+          LATEST_VERSION: ${{ steps.versions.outputs.latest_version }}
+          LATEST_PUBLISHED_AT: ${{ steps.versions.outputs.latest_published_at }}
+          MIN_AGE_DAYS: ${{ steps.versions.outputs.min_age_days }}
+          ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
+        run: |
+          set -euo pipefail
+          if [ "$TARGET" = "microsandbox" ]; then
+            python3 .github/scripts/msb_runtime_update.py \
+              --attestation "${{ runner.temp }}/msb-attestation.json" \
+              --body-path "${{ runner.temp }}/update-pr.md" \
+              --version "$CANDIDATE_VERSION" \
+              --sdk-version "$PINNED_VERSION" \
+              --issue-number "$ISSUE_NUMBER" \
+              --upstream-repo "$UPSTREAM_REPO" \
+              --latest-version "$LATEST_VERSION" \
+              --latest-published-at "$LATEST_PUBLISHED_AT" \
+              --min-age-days "$MIN_AGE_DAYS"
+          else
+            python3 .github/scripts/agent_versions_watch.py update \
+              --agent "$TARGET" \
+              --metadata-path "${{ runner.temp }}/release-metadata.json" \
+              --verified-path "${{ runner.temp }}/agent-verified.json" \
+              --issue-number "$ISSUE_NUMBER" \
+              --body-path "${{ runner.temp }}/update-pr.md"
+          fi
+
+      - name: Test the coordinated update on hosted CI
+        if: steps.versions.outputs.update_available == 'true' && steps.existing-pr.outputs.newer_pr_open != 'true' && steps.existing-pr.outputs.pr_number == ''
+        env:
+          TARGET: ${{ matrix.target }}
+          CANDIDATE_VERSION: ${{ steps.versions.outputs.candidate_version }}
+          NPM_PACKAGE: ${{ steps.versions.outputs.npm_package }}
+        run: |
+          set -euo pipefail
+          go -C apps/codebox test ./...
+          if [ "$TARGET" = "microsandbox" ]; then
+            GOWORK=off go -C apps/codebox/tests/integration/project-secrets/native test ./...
+          elif [ "$TARGET" = "opencode" ]; then
+            apps/codebox/tests/integration/opencode/run.sh
+          elif [ "$TARGET" = "pi" ]; then
+            smoke_dir="${{ runner.temp }}/pi-smoke"
+            rm -rf "$smoke_dir"
+            mkdir -p "$smoke_dir"
+            npm install --prefix "$smoke_dir" --no-audit --no-fund "${NPM_PACKAGE}@${CANDIDATE_VERSION}"
+            actual_version="$("$smoke_dir/node_modules/.bin/pi" --version 2>&1)"
+            test "$actual_version" = "$CANDIDATE_VERSION"
+            "$smoke_dir/node_modules/.bin/pi" --help >/dev/null
+          fi
+
+      - name: Create the signed draft PR
+        if: steps.versions.outputs.update_available == 'true' && steps.existing-pr.outputs.newer_pr_open != 'true' && steps.existing-pr.outputs.pr_number == ''
+        id: create-pr
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          token: ${{ github.token }}
+          sign-commits: true
+          branch: ${{ steps.versions.outputs.branch }}
+          base: main
+          title: ${{ steps.versions.outputs.commit_title }}
+          commit-message: ${{ steps.versions.outputs.commit_title }}
+          body-path: ${{ runner.temp }}/update-pr.md
+          labels: enhancement
+          draft: always-true
+          delete-branch: true
+
+      - name: Supersede older update PRs and tracking issues
+        if: steps.versions.outputs.update_available == 'true' && steps.existing-pr.outputs.newer_pr_open != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: ${{ matrix.target }}
+          CANDIDATE_VERSION: ${{ steps.versions.outputs.candidate_version }}
+          NEW_PR_NUMBER: ${{ steps.existing-pr.outputs.pr_number || steps.create-pr.outputs.pull-request-number }}
+          NEW_ISSUE_NUMBER: ${{ steps.issue.outputs.issue_number }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/agent_versions_watch.py supersede \
+            --target "$TARGET" \
+            --candidate-version "$CANDIDATE_VERSION" \
+            --new-pr-number "${NEW_PR_NUMBER:-0}" \
+            --new-issue-number "$NEW_ISSUE_NUMBER"

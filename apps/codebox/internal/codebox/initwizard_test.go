@@ -1793,3 +1793,38 @@ func TestInitReviewWarnsHonestRecreateForCreationFixedChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestInitApplyReplacePreservesProjectPorts(t *testing.T) {
+	root := t.TempDir()
+	manifestPath := ProjectManifestPath(root)
+	if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
+		Runtime:         string(RuntimeMicrosandbox),
+		Isolation:       string(IsolationFull),
+		Ports:           []PortMapping{{Host: 3000, Guest: 3000}, {Host: 8080, Guest: 80}},
+		PortsConfigured: true,
+	}); err != nil {
+		t.Fatalf("seed manifest: %v", err)
+	}
+	w := InitWizard{
+		FS:            DefaultFS,
+		HostResources: &HostResources{CPUs: 4, MemoryMB: 8192},
+	}
+	plan, err := w.Plan(InitAnswers{
+		Root:      root,
+		Runtime:   RuntimeMicrosandbox,
+		Isolation: IsolationFull,
+	})
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	if err := w.Apply(plan, true); err != nil {
+		t.Fatalf("Apply(replace=true): %v", err)
+	}
+	got, err := ReadProjectManifest(DefaultFS, manifestPath)
+	if err != nil {
+		t.Fatalf("ReadProjectManifest: %v", err)
+	}
+	if !got.PortsConfigured || len(got.Ports) != 2 || got.Ports[0] != (PortMapping{Host: 3000, Guest: 3000}) || got.Ports[1] != (PortMapping{Host: 8080, Guest: 80}) {
+		t.Fatalf("init --replace lost configured ports: PortsConfigured=%v Ports=%+v", got.PortsConfigured, got.Ports)
+	}
+}

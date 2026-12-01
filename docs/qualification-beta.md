@@ -2,8 +2,13 @@
 
 Ce protocole complète les workflows GitHub Actions. Les runners hébergés
 qualifient les compilations natives, les tests unitaires, les installateurs,
-le contrat OpenCode hôte et les fixtures. Ils ne constituent pas une preuve
-de démarrage d'une microVM sur l'hyperviseur natif.
+le contrat OpenCode hôte et les fixtures. Le workflow dédié `msb-kvm-smoke.yml`
+exécute également `TestMSBHardwareQualification` sur `/dev/kvm` imbriqué
+(`ubuntu-24.04` `x86_64`) pour prouver le démarrage `libkrun`, l'exclusion `.env`
+de l'espace scellé, l'attachement PTY `AttachInteractive` et la persistance après
+redémarrage sous Linux `x86_64` uniquement ; il ne remplace pas la qualification
+native sur macOS Apple Silicon (`Hypervisor.framework`/`kqueue`), Linux `arm64`
+ou Windows WHP.
 
 ## Prérequis
 

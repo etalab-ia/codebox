@@ -387,7 +387,8 @@ func LoadLockedSkillPackages(ids []string, locks map[string]SkillLock) ([]SkillP
 // guest-side 127.0.0.1 bind is unreachable from the host, while the host side
 // of a Microsandbox forward binds loopback only, so a guest-side 0.0.0.0 bind
 // exposes nothing on the network.
-const webPreviewGuidance = "Web preview: a dev server must listen on 0.0.0.0 inside this workspace; " +
+const webPreviewGuidance = "Web preview: preview ports are published on demand with `codebox ports add <port>` " +
+	"(none are published by default). A dev server must listen on 0.0.0.0 inside this workspace; " +
 	"binding 127.0.0.1 makes it unreachable through the host port forward. " +
 	"Only the host's 127.0.0.1 can reach the forwarded port, so a 0.0.0.0 bind here does not expose anything on the network. " +
 	"A request from inside this workspace proves nothing about host reachability; " +
