@@ -61,7 +61,7 @@ func TestLifecycleLaunchWaitsForBackendReadiness(t *testing.T) {
 				defer srv.Close()
 				b := &lifecycleLaunchBackend{endpoint: srv.URL}
 				d := codebox.NewDispatcherWith(codebox.Config{Isolation: codebox.IsolationBackend, StartTimeout: time.Nanosecond}, map[codebox.Runtime]codebox.Backend{
-					codebox.RuntimeMicrosandbox: b, codebox.RuntimeTart: b, codebox.RuntimeAgentVM: b,
+					codebox.RuntimeMicrosandbox: b, codebox.RuntimeAgentVM: b,
 				})
 				d.Runner = noLegacyLaunchRunner{}
 				d.Launch = &codebox.LaunchUX{Terminal: true}
@@ -440,7 +440,6 @@ func TestHandleInteractiveRecreateOnLaunchChecksDesiredPortsBeforeDestroy(t *tes
 				"cb-proj-b": {{Host: 8080, Guest: 8080}}, // collides with A's desired port
 			},
 		},
-		codebox.RuntimeTart:    &fakeRecreateConflictBackend{id: codebox.RuntimeTart, own: "opencode-cb-proj-a"},
 		codebox.RuntimeAgentVM: &fakeRecreateConflictBackend{id: codebox.RuntimeAgentVM, own: "opencode-cb-proj-a"},
 	})
 	recreateErr := &codebox.ErrRecreateNeeded{
@@ -475,7 +474,6 @@ func TestAttachCmdFailsFastOnRevokedAlbertKey(t *testing.T) {
 	b := &fakeRecreateConflictBackend{id: codebox.RuntimeMicrosandbox, own: "cb-proj-a"}
 	d := codebox.NewDispatcherWith(codebox.Config{Isolation: codebox.IsolationFull}, map[codebox.Runtime]codebox.Backend{
 		codebox.RuntimeMicrosandbox: &startTrackingBackend{fakeRecreateConflictBackend: b, started: &started, agentRan: &agentRan},
-		codebox.RuntimeTart:         &fakeRecreateConflictBackend{id: codebox.RuntimeTart, own: "opencode-cb-proj-a"},
 		codebox.RuntimeAgentVM:      &fakeRecreateConflictBackend{id: codebox.RuntimeAgentVM, own: "opencode-cb-proj-a"},
 	})
 	code, err := attachCmd(d, codebox.Config{Isolation: codebox.IsolationFull}, codebox.RuntimeMicrosandbox, "cb-proj-a", t.TempDir(), codebox.ManagedOverlay{Model: "albert/deepseek-v4-flash"})
@@ -535,7 +533,6 @@ func TestAttachCmdPassesEffectiveOverlayModelToAlbertKeyCheck(t *testing.T) {
 	}
 	d := codebox.NewDispatcherWith(cfg, map[codebox.Runtime]codebox.Backend{
 		codebox.RuntimeMicrosandbox: &startTrackingBackend{fakeRecreateConflictBackend: b, started: &started, agentRan: &agentRan},
-		codebox.RuntimeTart:         &fakeRecreateConflictBackend{id: codebox.RuntimeTart, own: "opencode-cb-proj-a"},
 		codebox.RuntimeAgentVM:      &fakeRecreateConflictBackend{id: codebox.RuntimeAgentVM, own: "opencode-cb-proj-a"},
 	})
 	code, err := attachCmd(d, cfg, codebox.RuntimeMicrosandbox, "cb-proj-a", t.TempDir(), overlay)

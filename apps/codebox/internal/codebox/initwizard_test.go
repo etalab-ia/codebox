@@ -548,9 +548,9 @@ func TestInitReviewWarnsAboutAnUnversionedManifest(t *testing.T) {
 		t.Fatal("a Microsandbox project must be told the guest gets a filtered copy")
 	}
 	// The mounting-runtime wording only applies where such a runtime is
-	// selectable: Tart is macOS-only, so this is skipped on Windows rather
-	// than asserting a choice the platform refuses.
-	mounting := RuntimeTart
+	// selectable: agent-vm is macOS/Linux only, so this is skipped on Windows
+	// rather than asserting a choice the platform refuses.
+	mounting := RuntimeAgentVM
 	if _, err := parseRuntimeName(string(mounting)); err != nil {
 		t.Skipf("%s is not selectable on this platform (%v)", mounting, err)
 	}
@@ -1017,19 +1017,19 @@ func TestInitApplyRemovesStaleInstructionsForEmptyVersionedSelection(t *testing.
 	}
 }
 
-func TestInitApplyLeavesTartSelectionWithoutPinsZoneless(t *testing.T) {
-	// The standing zone describes the Microsandbox port forward. A tart
+func TestInitApplyLeavesAgentVMSelectionWithoutPinsZoneless(t *testing.T) {
+	// The standing zone describes the Microsandbox port forward. An agent-vm
 	// project without pinned skills has nothing runtime-neutral to say, so
 	// its AGENTS.md must stay untouched.
-	// Tart is macOS-only, so this is skipped on Windows rather than
+	// agent-vm is macOS/Linux only, so this is skipped on Windows rather than
 	// asserting a choice the platform refuses (same as the mounting test).
-	if _, err := parseRuntimeName(string(RuntimeTart)); err != nil {
-		t.Skipf("%s is not selectable on this platform (%v)", RuntimeTart, err)
+	if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
+		t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
 	}
 	root := initTestRoot(t)
 	manifestPath, lockPath := ProjectManifestPath(root), ProjectLockPath(root)
 	if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
-		Runtime: string(RuntimeTart), Isolation: string(IsolationFull),
+		Runtime: string(RuntimeAgentVM), Isolation: string(IsolationFull),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1042,19 +1042,19 @@ func TestInitApplyLeavesTartSelectionWithoutPinsZoneless(t *testing.T) {
 	}
 	wizard := InitWizard{}
 	// The runtime comes from the invocation: a rerun without --runtime
-	// re-plans the project as Microsandbox, so a tart plan is explicit.
-	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeTart})
+	// re-plans the project as Microsandbox, so an agent-vm plan is explicit.
+	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeAgentVM})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if plan.InstructionsChanged || strings.Contains(plan.InstructionsAfter, "CODEBOX MANAGED SKILLS") {
-		t.Fatalf("pin-less tart selection must leave instructions untouched: changed=%v after=%q", plan.InstructionsChanged, plan.InstructionsAfter)
+		t.Fatalf("pin-less agent-vm selection must leave instructions untouched: changed=%v after=%q", plan.InstructionsChanged, plan.InstructionsAfter)
 	}
 	if err := wizard.Apply(plan, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := readFileForTest(t, filepath.Join(root, "AGENTS.md")); string(got) != userInstructions {
-		t.Fatalf("tart AGENTS.md was modified: %q", got)
+		t.Fatalf("agent-vm AGENTS.md was modified: %q", got)
 	}
 }
 
@@ -1190,17 +1190,17 @@ func TestMergeManagedInstructionsRefusesSymlink(t *testing.T) {
 }
 
 func TestInitZonelessPlanLeavesSymlinkedAgentsUntouched(t *testing.T) {
-	// A pin-less tart project has nothing to write into AGENTS.md, so a
+	// A pin-less agent-vm project has nothing to write into AGENTS.md, so a
 	// symlinked AGENTS.md must not block init: the plan claims the file
 	// only when pins, Microsandbox standing guidance, or a stale managed
 	// zone require changing it.
-	if _, err := parseRuntimeName(string(RuntimeTart)); err != nil {
-		t.Skipf("%s is not selectable on this platform (%v)", RuntimeTart, err)
+	if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
+		t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
 	}
 	root := initTestRoot(t)
 	manifestPath, lockPath := ProjectManifestPath(root), ProjectLockPath(root)
 	if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
-		Runtime: string(RuntimeTart), Isolation: string(IsolationFull),
+		Runtime: string(RuntimeAgentVM), Isolation: string(IsolationFull),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1215,7 +1215,7 @@ func TestInitZonelessPlanLeavesSymlinkedAgentsUntouched(t *testing.T) {
 		t.Skipf("cannot create symlink: %v", err)
 	}
 	wizard := InitWizard{}
-	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeTart})
+	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeAgentVM})
 	if err != nil {
 		t.Fatalf("a zoneless plan must not validate an AGENTS.md it will not touch: %v", err)
 	}
@@ -1233,13 +1233,13 @@ func TestInitZonelessPlanLeavesSymlinkedAgentsUntouched(t *testing.T) {
 func TestInitLocalOnlyZonelessPlanLeavesSymlinkedAgentsUntouched(t *testing.T) {
 	// A local-only strip with no managed zone is a no-op: the plan must
 	// not claim (and refuse) a symlinked AGENTS.md it would not change.
-	if _, err := parseRuntimeName(string(RuntimeTart)); err != nil {
-		t.Skipf("%s is not selectable on this platform (%v)", RuntimeTart, err)
+	if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
+		t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
 	}
 	root := initTestRoot(t)
 	manifestPath, lockPath := ProjectManifestPath(root), ProjectLockPath(root)
 	if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
-		Runtime: string(RuntimeTart), Isolation: string(IsolationFull),
+		Runtime: string(RuntimeAgentVM), Isolation: string(IsolationFull),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1254,7 +1254,7 @@ func TestInitLocalOnlyZonelessPlanLeavesSymlinkedAgentsUntouched(t *testing.T) {
 		t.Skipf("cannot create symlink: %v", err)
 	}
 	wizard := InitWizard{StateDir: t.TempDir()}
-	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeTart, SkillsLocalOnly: true, SkillsLocalOnlySet: true})
+	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeAgentVM, SkillsLocalOnly: true, SkillsLocalOnlySet: true})
 	if err != nil {
 		t.Fatalf("a zoneless local-only plan must not validate an AGENTS.md it will not touch: %v", err)
 	}
@@ -1271,15 +1271,15 @@ func TestInitLocalOnlyZonelessPlanLeavesSymlinkedAgentsUntouched(t *testing.T) {
 
 func TestInitLocalOnlyStripsStaleZoneOnOtherRuntimes(t *testing.T) {
 	// The zone-presence check must not swallow the strip it exists for: a
-	// stale managed zone on a pin-less tart project is still removed by a
+	// stale managed zone on a pin-less agent-vm project is still removed by a
 	// local-only init.
-	if _, err := parseRuntimeName(string(RuntimeTart)); err != nil {
-		t.Skipf("%s is not selectable on this platform (%v)", RuntimeTart, err)
+	if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
+		t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
 	}
 	root := initTestRoot(t)
 	manifestPath, lockPath := ProjectManifestPath(root), ProjectLockPath(root)
 	if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
-		Runtime: string(RuntimeTart), Isolation: string(IsolationFull),
+		Runtime: string(RuntimeAgentVM), Isolation: string(IsolationFull),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1287,7 +1287,7 @@ func TestInitLocalOnlyStripsStaleZoneOnOtherRuntimes(t *testing.T) {
 		t.Fatal(err)
 	}
 	lock := SkillLock{Repository: projectSkillsRepository, Revision: strings.Repeat("a", 40), SHA256: strings.Repeat("b", 64)}
-	zoned, err := MergeManagedInstructions("User rules.\n", []string{"official/rgaa"}, map[string]SkillLock{"official/rgaa": lock}, RuntimeTart)
+	zoned, err := MergeManagedInstructions("User rules.\n", []string{"official/rgaa"}, map[string]SkillLock{"official/rgaa": lock}, RuntimeAgentVM)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1295,7 +1295,7 @@ func TestInitLocalOnlyStripsStaleZoneOnOtherRuntimes(t *testing.T) {
 		t.Fatal(err)
 	}
 	wizard := InitWizard{StateDir: t.TempDir()}
-	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeTart, SkillsLocalOnly: true, SkillsLocalOnlySet: true})
+	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeAgentVM, SkillsLocalOnly: true, SkillsLocalOnlySet: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1392,8 +1392,8 @@ func TestInitApplyStripsZoneAddedAfterPlanning(t *testing.T) {
 	// A managed zone can appear between Plan and Apply; the apply-time
 	// recheck must strip it so the committed manifest never contradicts
 	// the instructions on disk.
-	if _, err := parseRuntimeName(string(RuntimeTart)); err != nil {
-		t.Skipf("%s is not selectable on this platform (%v)", RuntimeTart, err)
+	if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
+		t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
 	}
 	cases := []struct {
 		name      string
@@ -1407,7 +1407,7 @@ func TestInitApplyStripsZoneAddedAfterPlanning(t *testing.T) {
 			root := initTestRoot(t)
 			manifestPath, lockPath := ProjectManifestPath(root), ProjectLockPath(root)
 			if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
-				Runtime: string(RuntimeTart), Isolation: string(IsolationFull),
+				Runtime: string(RuntimeAgentVM), Isolation: string(IsolationFull),
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -1418,7 +1418,7 @@ func TestInitApplyStripsZoneAddedAfterPlanning(t *testing.T) {
 				t.Fatal(err)
 			}
 			wizard := InitWizard{StateDir: t.TempDir()}
-			answers := InitAnswers{Root: root, Runtime: RuntimeTart}
+			answers := InitAnswers{Root: root, Runtime: RuntimeAgentVM}
 			if tc.localOnly {
 				answers.SkillsLocalOnly = true
 				answers.SkillsLocalOnlySet = true
@@ -1431,7 +1431,7 @@ func TestInitApplyStripsZoneAddedAfterPlanning(t *testing.T) {
 				t.Fatal("a zone-less plan must not claim AGENTS.md")
 			}
 			lock := SkillLock{Repository: projectSkillsRepository, Revision: strings.Repeat("a", 40), SHA256: strings.Repeat("b", 64)}
-			zoned, err := MergeManagedInstructions("User rules.\n", []string{"official/rgaa"}, map[string]SkillLock{"official/rgaa": lock}, RuntimeTart)
+			zoned, err := MergeManagedInstructions("User rules.\n", []string{"official/rgaa"}, map[string]SkillLock{"official/rgaa": lock}, RuntimeAgentVM)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1455,13 +1455,13 @@ func TestInitApplyStripsZoneAddedAfterPlanning(t *testing.T) {
 func TestInitApplyRefusesZoneAddedBehindSymlinkAfterPlanning(t *testing.T) {
 	// A zone appearing behind a symlinked AGENTS.md must abort the apply
 	// instead of writing through the link.
-	if _, err := parseRuntimeName(string(RuntimeTart)); err != nil {
-		t.Skipf("%s is not selectable on this platform (%v)", RuntimeTart, err)
+	if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
+		t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
 	}
 	root := initTestRoot(t)
 	manifestPath, lockPath := ProjectManifestPath(root), ProjectLockPath(root)
 	if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
-		Runtime: string(RuntimeTart), Isolation: string(IsolationFull),
+		Runtime: string(RuntimeAgentVM), Isolation: string(IsolationFull),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1476,7 +1476,7 @@ func TestInitApplyRefusesZoneAddedBehindSymlinkAfterPlanning(t *testing.T) {
 		t.Skipf("cannot create symlink: %v", err)
 	}
 	wizard := InitWizard{StateDir: t.TempDir()}
-	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeTart, SkillsLocalOnly: true, SkillsLocalOnlySet: true})
+	plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeAgentVM, SkillsLocalOnly: true, SkillsLocalOnlySet: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1484,7 +1484,7 @@ func TestInitApplyRefusesZoneAddedBehindSymlinkAfterPlanning(t *testing.T) {
 		t.Fatal("a zone-less plan must not claim AGENTS.md")
 	}
 	lock := SkillLock{Repository: projectSkillsRepository, Revision: strings.Repeat("a", 40), SHA256: strings.Repeat("b", 64)}
-	zoned, err := MergeManagedInstructions("keep me\n", []string{"official/rgaa"}, map[string]SkillLock{"official/rgaa": lock}, RuntimeTart)
+	zoned, err := MergeManagedInstructions("keep me\n", []string{"official/rgaa"}, map[string]SkillLock{"official/rgaa": lock}, RuntimeAgentVM)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1538,8 +1538,8 @@ func TestInitPlanScansOversizedAgentsWithoutClaiming(t *testing.T) {
 	// The zone probe scans for markers in bounded memory: an oversized
 	// zone-less AGENTS.md is not claimed (so a symlink to one stays
 	// untouched), while an oversized file carrying a marker is.
-	if _, err := parseRuntimeName(string(RuntimeTart)); err != nil {
-		t.Skipf("%s is not selectable on this platform (%v)", RuntimeTart, err)
+	if _, err := parseRuntimeName(string(RuntimeAgentVM)); err != nil {
+		t.Skipf("%s is not selectable on this platform (%v)", RuntimeAgentVM, err)
 	}
 	const start = "<!-- BEGIN CODEBOX MANAGED SKILLS -->"
 	const end = "<!-- END CODEBOX MANAGED SKILLS -->"
@@ -1558,7 +1558,7 @@ func TestInitPlanScansOversizedAgentsWithoutClaiming(t *testing.T) {
 			root := initTestRoot(t)
 			manifestPath, lockPath := ProjectManifestPath(root), ProjectLockPath(root)
 			if err := WriteProjectManifest(DefaultFS, manifestPath, ProjectManifest{
-				Runtime: string(RuntimeTart), Isolation: string(IsolationFull),
+				Runtime: string(RuntimeAgentVM), Isolation: string(IsolationFull),
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -1582,7 +1582,7 @@ func TestInitPlanScansOversizedAgentsWithoutClaiming(t *testing.T) {
 				t.Fatal(err)
 			}
 			wizard := InitWizard{StateDir: t.TempDir()}
-			plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeTart})
+			plan, err := wizard.Plan(InitAnswers{Root: root, Runtime: RuntimeAgentVM})
 			if err != nil {
 				t.Fatal(err)
 			}

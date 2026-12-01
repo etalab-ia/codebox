@@ -931,7 +931,7 @@ func effectiveInitRuntime(answers codebox.InitAnswers) codebox.Runtime {
 
 func initRuntimeNotice(rt codebox.Runtime) string {
 	var notice string
-	if rt == codebox.RuntimeTart || rt == codebox.RuntimeAgentVM {
+	if rt == codebox.RuntimeAgentVM {
 		notice = "Avec un dossier partagé, l'agent voit tous les fichiers du projet, y compris .env.\n"
 	}
 	if installed, hint := runtimeInstallHintFn(rt); !installed && hint != "" {
@@ -997,9 +997,6 @@ func initHarnessValue(answers codebox.InitAnswers) codebox.Harness {
 
 func initRuntimeOptionsForOS(goos string) []huh.Option[string] {
 	options := []huh.Option[string]{huh.NewOption("Microsandbox (recommandé)", string(codebox.RuntimeMicrosandbox))}
-	if goos == "darwin" {
-		options = append(options, huh.NewOption("Tart : VM macOS complète (expérimental)", string(codebox.RuntimeTart)))
-	}
 	if goos == "darwin" || goos == "linux" {
 		options = append(options, huh.NewOption("agent-vm : VM Lima (expérimental)", string(codebox.RuntimeAgentVM)))
 	}
@@ -1008,16 +1005,20 @@ func initRuntimeOptionsForOS(goos string) []huh.Option[string] {
 
 // askVMStepHuh asks which isolated machine runs the agent (#333). It is
 // skipped when --runtime came from the command line. Microsandbox is
-// recommended: it copies the project with .env and secrets excluded; Tart and
-// agent-vm share the whole project folder with the VM. The GitHub step adapts
+// recommended: it copies the project with .env and secrets excluded;
+// agent-vm shares the whole project folder with the VM. The GitHub step adapts
 // to the choice at runtime, so no cross-step validation runs here.
 func askVMStepHuh(opts initOptions, answers codebox.InitAnswers) (codebox.InitAnswers, error) {
 	if opts.Set["runtime"] {
 		return answers, nil
 	}
-	runtime := string(effectiveInitRuntime(answers))
+	current := effectiveInitRuntime(answers)
+	if _, err := codebox.ResolveRuntime("", string(current)); err != nil {
+		current = codebox.RuntimeMicrosandbox
+	}
+	runtime := string(current)
 	description := "Microsandbox : copie filtrée du projet, démarrage rapide. Détails : https://github.com/etalab-ia/codebox#sandbox"
-	if notice := initRuntimeNotice(codebox.Runtime(runtime)); notice != "" {
+	if notice := initRuntimeNotice(current); notice != "" {
 		description += "\n" + notice
 	}
 	field := huh.NewSelect[string]().
@@ -1114,7 +1115,7 @@ func huhDiagnosticsDescription(report codebox.DiagnosticsReport) string {
 
 // askInitQuestionsHuh renders the init wizard as one huh form. Groups the
 // command line did not supply are omitted structurally (never added to the
-// form), so a partial `codebox init --runtime tart` form shows only the
+// form), so a partial `codebox init --runtime agent-vm` form shows only the
 // unanswered questions, matching the line path's skip semantics — and the
 // omission also holds in huh's accessible runner, which ignores hide
 // predicates.
@@ -1378,8 +1379,6 @@ func initHarnessDisplayName(harness string) string {
 
 func initRuntimeDisplayName(rt codebox.Runtime) string {
 	switch rt {
-	case codebox.RuntimeTart:
-		return "Tart"
 	case codebox.RuntimeAgentVM:
 		return "agent-vm"
 	default:
@@ -1451,7 +1450,7 @@ func askGitHubStepHuh(answers codebox.InitAnswers, title string) (codebox.InitAn
 				huh.NewGroup(
 					huh.NewNote().
 						Title(title).
-						Description(fmt.Sprintf("Le partage de modifications par GitHub n'est pas disponible avec %s.\nIl fonctionne avec Microsandbox, qui travaille sur une copie isolée du projet. Avec Tart et agent-vm, le dossier du projet est monté dans la sandbox : vous récupérez les modifications directement dans votre dossier.", string(answers.Runtime))),
+						Description(fmt.Sprintf("Le partage de modifications par GitHub n'est pas disponible avec %s.\nIl fonctionne avec Microsandbox, qui travaille sur une copie isolée du projet. Avec agent-vm, le dossier du projet est monté dans la sandbox : vous récupérez les modifications directement dans votre dossier.", string(answers.Runtime))),
 					huh.NewSelect[string]().
 						Title("GitHub").
 						Options(

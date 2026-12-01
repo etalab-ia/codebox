@@ -205,8 +205,8 @@ func relTo(root, path string) string {
 	return filepath.ToSlash(rel)
 }
 
-// CheckWorkspaceGate is the startup gate for the runtimes that still MOUNT the
-// host checkout: Tart and agent-vm. There the scan is a real boundary — the
+// CheckWorkspaceGate is the startup gate for the runtime that still MOUNTS the
+// host checkout: agent-vm. There the scan is a real boundary — the
 // guest reads whatever is in the mounted directory — so a finding refuses the
 // start. When the bundled scanner could not be prepared it warns that the scan
 // did not run, without asking the user to install anything.

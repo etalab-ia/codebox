@@ -322,7 +322,7 @@ func authRemoveCmd(args []string) (int, error) {
 	}
 	// P09: revoke the access before deleting the credential. Microsandbox
 	// instances bound through the proxy are revoked in place (live when
-	// running, persisted when stopped); Tart/agent-vm instances hold the
+	// running, persisted when stopped); agent-vm instances hold the
 	// plaintext credential, so removal while one runs is refused rather than
 	// reported as a revocation it cannot be.
 	// Revocation is scoped to the store being edited: the native and
@@ -335,7 +335,7 @@ func authRemoveCmd(args []string) (int, error) {
 	// The project's credentialRef decides which store entry feeds the Albert
 	// binding here. auth runs before project/config resolution in main, so it
 	// is read explicitly: without it, removing a differently-named entry that
-	// feeds Albert would look harmless while a Tart/agent-vm guest still
+	// feeds Albert would look harmless while an agent-vm guest still
 	// holds the readable credential.
 	report, err := codebox.RevokeCredential(context.Background(), string(kind), storeName, resolveCredentialRefForAuth())
 	if err != nil {

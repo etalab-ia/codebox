@@ -17,9 +17,9 @@ func TestResolveRuntimeOnWindows(t *testing.T) {
 	if got != RuntimeMicrosandbox {
 		t.Errorf("resolveRuntimeOn(\"\", \"\", windows) = %q, want microsandbox", got)
 	}
-	// Tart is macOS-only and agent-vm is macOS/Linux: on Windows both must
-	// fail with a platform message that points at the runtime that does work
-	// there, not a raw exec lookup error.
+	// agent-vm is macOS/Linux only: on Windows it must fail with a platform
+	// message that points at the runtime that does work there, not a raw exec
+	// lookup error. Tart was removed and is rejected on every platform.
 	for _, arg := range []struct{ flag, pref string }{
 		{"--tart", ""},
 		{"", "tart"},
@@ -44,11 +44,11 @@ func TestResolveRuntimeFlag(t *testing.T) {
 		flag, pref string
 		want       Runtime
 	}{
-		{"--tart", "", RuntimeTart},
 		{"--microsandbox", "", RuntimeMicrosandbox},
 		{"--agent-vm", "", RuntimeAgentVM},
-		{"--tart", "microsandbox", RuntimeTart}, // explicit flag wins
-		{"--microsandbox", "tart", RuntimeMicrosandbox},
+		{"--agent-vm", "microsandbox", RuntimeAgentVM}, // explicit flag wins
+		{"--microsandbox", "agent-vm", RuntimeMicrosandbox},
+		{"--microsandbox", "tart", RuntimeMicrosandbox}, // explicit flag overrides stale preference
 		{"--agent-vm", "tart", RuntimeAgentVM},
 	}
 	for _, c := range cases {
@@ -63,7 +63,7 @@ func TestResolveRuntimeFlag(t *testing.T) {
 }
 
 func TestResolveRuntimePreference(t *testing.T) {
-	for _, name := range []string{"microsandbox", "tart", "agent-vm"} {
+	for _, name := range []string{"microsandbox", "agent-vm"} {
 		got, err := resolveRuntimeOn("", name, "linux")
 		if err != nil {
 			t.Fatalf("resolveRuntimeOn(\"\", %q, linux): %v", name, err)
@@ -72,10 +72,26 @@ func TestResolveRuntimePreference(t *testing.T) {
 			t.Errorf("resolveRuntimeOn(\"\", %q, linux) = %q", name, got)
 		}
 	}
-	// Docker was removed: RUNTIME=docker must be rejected like any other
-	// unknown runtime, on every platform.
-	if _, err := resolveRuntimeOn("", "docker", "linux"); err == nil {
-		t.Errorf("resolveRuntimeOn(\"\", \"docker\", linux): expected error")
+	// Docker and Tart were removed: both must be rejected on every platform,
+	// with an error that names only the supported runtimes.
+	for _, goos := range []string{"linux", "darwin", "windows"} {
+		for _, arg := range []struct{ flag, pref string }{
+			{"--tart", ""},
+			{"", "tart"},
+			{"", "docker"},
+		} {
+			_, err := resolveRuntimeOn(arg.flag, arg.pref, goos)
+			if err == nil {
+				t.Errorf("resolveRuntimeOn(%q, %q, %s): expected error", arg.flag, arg.pref, goos)
+				continue
+			}
+			if !strings.Contains(err.Error(), "microsandbox") || !strings.Contains(err.Error(), "agent-vm") {
+				t.Errorf("resolveRuntimeOn(%q, %q, %s) = %v, want supported runtimes listed", arg.flag, arg.pref, goos, err)
+			}
+			if strings.Contains(err.Error(), "--tart") {
+				t.Errorf("resolveRuntimeOn(%q, %q, %s) = %v, must not advertise --tart", arg.flag, arg.pref, goos, err)
+			}
+		}
 	}
 }
 
@@ -83,6 +99,8 @@ func TestResolveRuntimeErrors(t *testing.T) {
 	cases := []struct{ flag, pref string }{
 		{"--podman", ""},
 		{"", "podman"},
+		{"--tart", ""},
+		{"", "tart"},
 		{"--", ""},
 	}
 	for _, c := range cases {
@@ -107,10 +125,10 @@ func TestSupportedRuntimesOn(t *testing.T) {
 	if got := supportedRuntimesOn("windows"); len(got) != 1 || got[0] != RuntimeMicrosandbox {
 		t.Errorf("supportedRuntimesOn(windows) = %v, want [microsandbox]", got)
 	}
-	if got := supportedRuntimesOn("linux"); len(got) != 3 || got[0] != RuntimeMicrosandbox || got[1] != RuntimeTart || got[2] != RuntimeAgentVM {
-		t.Errorf("supportedRuntimesOn(linux) = %v, want [microsandbox tart agent-vm]", got)
+	if got := supportedRuntimesOn("linux"); len(got) != 2 || got[0] != RuntimeMicrosandbox || got[1] != RuntimeAgentVM {
+		t.Errorf("supportedRuntimesOn(linux) = %v, want [microsandbox agent-vm]", got)
 	}
-	if got := supportedRuntimesOn("darwin"); len(got) != 3 || got[0] != RuntimeMicrosandbox || got[1] != RuntimeTart || got[2] != RuntimeAgentVM {
-		t.Errorf("supportedRuntimesOn(darwin) = %v, want [microsandbox tart agent-vm]", got)
+	if got := supportedRuntimesOn("darwin"); len(got) != 2 || got[0] != RuntimeMicrosandbox || got[1] != RuntimeAgentVM {
+		t.Errorf("supportedRuntimesOn(darwin) = %v, want [microsandbox agent-vm]", got)
 	}
 }

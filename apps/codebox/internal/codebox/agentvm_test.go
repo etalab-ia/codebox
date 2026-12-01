@@ -599,7 +599,7 @@ func TestAgentVMStatus(t *testing.T) {
 
 func TestAgentVMStartPreflightsWorkspace(t *testing.T) {
 	// The workspace is mounted read-write into the Lima VM, so Start must
-	// refuse it before anything touches the VM, exactly like Tart.
+	// refuse it before anything touches the VM.
 	runner := &fakeRunner{}
 	a := newTestAgentVM(t, runner)
 	if err := os.WriteFile(filepath.Join(a.Config.WorkspaceDir, ".env"), []byte("X=1\n"), 0o644); err != nil {

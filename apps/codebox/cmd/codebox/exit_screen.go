@@ -193,6 +193,9 @@ func reservedMemoryPhrase(cfg codebox.Config, rt codebox.Runtime) string {
 	case codebox.RuntimeMicrosandbox:
 		return formatMemoryMB(cfg.MemoryMB)
 	case codebox.RuntimeAgentVM:
+		if cfg.AgentVMMemoryGB <= 0 {
+			return ""
+		}
 		return fmt.Sprintf("%d Go", cfg.AgentVMMemoryGB)
 	}
 	return ""

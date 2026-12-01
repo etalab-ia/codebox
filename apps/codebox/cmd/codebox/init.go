@@ -20,8 +20,8 @@ import (
 // decisions and the files they produce live in internal/codebox/initwizard.go;
 // this file renders the questions and owns the non-TTY contract.
 //
-//	init                                  # interactive, every question defaulted
-//	init --root <dir> --runtime tart ...  # non-interactive, all inputs on the command line
+//	init                                      # interactive, every question defaulted
+//	init --root <dir> --runtime agent-vm ...  # non-interactive, all inputs on the command line
 //	init --replace                        # allow replacing an existing manifest
 //	init --yes                            # accept the review without asking
 //
@@ -1456,7 +1456,7 @@ func askHarnessStepLine(in *bufio.Reader, opts initOptions, answers codebox.Init
 }
 
 // askVMStepLine is the line-mode twin of askVMStepHuh (#333): Microsandbox is
-// recommended, Tart and agent-vm share the project folder with the VM. It is
+// recommended, agent-vm shares the project folder with the VM. It is
 // skipped when --runtime came from the command line, and a blank answer keeps
 // the current choice.
 func askVMStepLine(in *bufio.Reader, opts initOptions, answers codebox.InitAnswers) (codebox.InitAnswers, error) {
@@ -1464,13 +1464,16 @@ func askVMStepLine(in *bufio.Reader, opts initOptions, answers codebox.InitAnswe
 		return answers, nil
 	}
 	fmt.Printf("\n%s\n", initVMStepTitle(opts))
-	fmt.Println("Microsandbox : copie filtrée du projet (.env et secrets exclus), démarrage rapide. Tart et agent-vm : votre dossier est partagé avec la VM.")
+	fmt.Println("Microsandbox : copie filtrée du projet (.env et secrets exclus), démarrage rapide. agent-vm : votre dossier est partagé avec la VM.")
 	current := effectiveInitRuntime(answers)
+	if _, err := codebox.ResolveRuntime("", string(current)); err != nil {
+		current = codebox.RuntimeMicrosandbox
+	}
 	if notice := initRuntimeNotice(current); notice != "" {
 		fmt.Println(notice)
 	}
 	for {
-		answer, ok := promptLine(in, "  sandbox ["+string(current)+"] (microsandbox/tart/agent-vm) : ")
+		answer, ok := promptLine(in, "  sandbox ["+string(current)+"] (microsandbox/agent-vm) : ")
 		if !ok {
 			return answers, errInitNoAnswer
 		}
@@ -1710,7 +1713,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 			switch {
 			case !gitHubAvailableForRuntime(answers.Runtime):
 				// The Guest GitHub workflow is Microsandbox-only. Offering the
-				// approval under Tart or agent-vm would only fail at the end,
+				// approval under agent-vm would only fail at the end,
 				// after every other answer, which is the #155 symptom. Say so
 				// on this screen and keep the run going.
 				fmt.Println(gitHubRuntimeScreen(answers.Runtime, initGitHubStepTitle(opts)))
@@ -2153,7 +2156,7 @@ dans votre dossier, vous les relirez puis les appliquerez avec : codebox workspa
 
 // gitHubAvailableForRuntime reports whether the chosen runtime can support the
 // GitHub workflow at all. Only Microsandbox seals the workspace and hands the
-// guest a proxied credential; Tart and agent-vm mount the project, so there is
+// guest a proxied credential; agent-vm mounts the project, so there is
 // no branch to push from a sealed copy.
 func gitHubAvailableForRuntime(runtime codebox.Runtime) bool {
 	if runtime == "" {
@@ -2171,7 +2174,7 @@ func gitHubRuntimeScreen(runtime codebox.Runtime, title string) string {
 
 Le partage de modifications par GitHub n'est pas disponible avec %s.
 Il fonctionne avec Microsandbox, qui travaille sur une copie isolée du projet.
-Avec Tart et agent-vm, le dossier du projet est monté dans la sandbox : vous
+Avec agent-vm, le dossier du projet est monté dans la sandbox : vous
 récupérez les modifications directement dans votre dossier.
 
   > Continuer sans GitHub
@@ -2461,7 +2464,7 @@ Options :
   --root <dir>            dossier du projet (par défaut : le dossier courant ;
                           la racine d'un worktree Git est utilisée quand le
                           dossier se trouve à l'intérieur d'un worktree)
-  --runtime <name>        microsandbox (par défaut), tart ou agent-vm
+  --runtime <name>        microsandbox (par défaut) ou agent-vm
   --isolation <level>     full (par défaut) ou backend
   --harness <name>        opencode (par défaut) ou pi ; pi exige l'isolation complète
   --model <id>            modèle de l'agent (ex. albert/deepseek-v4-flash ou local/<modèle>) ;
@@ -2535,7 +2538,7 @@ func offerProjectInitWithReader(projectRoot string, parsed parsedArgs, given *bu
 	}
 	// An explicit flag or variable means the caller already made the choices
 	// this offer would collect, so there is nothing to ask about.
-	// The environment counts: `RUNTIME=tart codebox start` in CI is a caller
+	// The environment counts: `RUNTIME=agent-vm codebox start` in CI is a caller
 	// who has answered, and prompting someone who cannot answer would turn a
 	// working launch into a failure. An empty exported value is not a choice
 	// (it selects nothing), which mirrors how the isolation resolution treats

@@ -424,8 +424,8 @@ func RemoveManagedInstructions(existing string) (string, error) {
 
 // managedInstructionRuntime resolves a manifest's runtime name for managed
 // instruction rendering. The stored name is parsed without host compatibility
-// checks: a manifest written on macOS (tart) or Linux (agent-vm) must keep
-// its runtime-specific rendering when its instructions are regenerated on a
+// checks: a manifest written on Linux/macOS (agent-vm) must keep its
+// runtime-specific rendering when its instructions are regenerated on a
 // host where that runtime cannot execute — those checks belong to runtime
 // execution, not instruction rendering. An unparsable name falls back to the
 // wizard default (Microsandbox): these paths run during rollback and
@@ -433,8 +433,6 @@ func RemoveManagedInstructions(existing string) (string, error) {
 // hard failure.
 func managedInstructionRuntime(name string) Runtime {
 	switch name {
-	case string(RuntimeTart):
-		return RuntimeTart
 	case string(RuntimeAgentVM):
 		return RuntimeAgentVM
 	default:

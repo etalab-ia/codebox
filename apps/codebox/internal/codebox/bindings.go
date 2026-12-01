@@ -791,8 +791,8 @@ func resolveProviderWith(read credentialReader, ctx context.Context, cfg Config,
 }
 
 // ResolveProviderKeysWith resolves the key of every configured platform, in
-// the guest-variable form the runtimes consume. It is used by the runtimes
-// without a secret proxy (Tart, agent-vm), where every provider key must be
+// the guest-variable form the runtimes consume. It is used by runtimes
+// without a secret proxy (agent-vm), where every provider key must be
 // present in the guest environment; Microsandbox resolves per binding instead.
 func ResolveProviderKeysWith(read credentialReader, ctx context.Context, cfg Config, from string) (map[string]string, error) {
 	providers := cfg.Providers
