@@ -102,7 +102,10 @@ func TestMSBHardwareQualification(t *testing.T) {
 		MemoryMB:        512,
 		PortsConfigured: true,
 		SealedWorkspace: true,
-		StartScript:     "exec sleep 600\n",
+		// The minimal Alpine image installs git via apk at startup; opt into
+		// the curated registries egress policy rather than strict-empty deny.
+		NetworkMode: NetworkModeRegistries,
+		StartScript: "exec sleep 600\n",
 	}
 	if err := client.Create(ctx, spec); err != nil {
 		t.Fatalf("create real Microsandbox VM: %v", err)

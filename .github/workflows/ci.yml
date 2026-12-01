@@ -69,6 +69,10 @@ jobs:
         run: python3 .github/scripts/test_publish_server_release.py
       - name: Test UI-only codebox-server deployment reconciliation
         run: python3 .github/scripts/test_deploy_codebox_server.py
+      - name: Test workflow Action SHA and container digest pins
+        run: python3 .github/scripts/test_workflow_pins.py
+      - name: Test prebaked guest image Dockerfiles and lockfiles
+        run: python3 .github/scripts/test_guest_images.py
 
   check:
     needs: platform-scope
@@ -296,7 +300,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     container:
-      image: ubuntu:20.04
+      image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
       # Explicit resolvers: the runner's embedded container DNS intermittently
       # fails to resolve archive.ubuntu.com (observed 2026-11-11 across several
       # runners), which kills the apt step before any code runs.

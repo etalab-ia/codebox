@@ -45,6 +45,9 @@ type ManagedOverlay struct {
 	// MCPConnectors selects managed remote and guest-local entries. User-owned
 	// entries with other names remain untouched.
 	MCPConnectors []string
+	// AllowWebTools enables OpenCode's webfetch and websearch permissions for
+	// temporary elevated --network=open sessions (#552). False keeps both denied.
+	AllowWebTools bool
 }
 
 // ProviderModelConfig is one model exposed by a managed non-Albert provider.
@@ -158,12 +161,56 @@ func ComposeConfigContent(o ManagedOverlay) (string, error) {
 		}
 	}
 	merged := deepMergeMaps(base, overlay)
+	merged["permissions"] = applyWebToolsPermissions(merged["permissions"], effective.AllowWebTools)
 	merged["policies"] = managedProviderPolicies(merged["providers"])
 	out, err := json.Marshal(merged)
 	if err != nil {
 		return "", err
 	}
 	return string(out), nil
+}
+
+// applyWebToolsPermissions enforces webfetch and websearch permission effects
+// according to the active network mode: denied by default (#552), allowed only
+// when explicitly running in an elevated open-network session.
+func applyWebToolsPermissions(raw any, allow bool) any {
+	effect := "deny"
+	if allow {
+		effect = "allow"
+	}
+	list, ok := raw.([]any)
+	if !ok {
+		return raw
+	}
+	out := make([]any, 0, len(list)+2)
+	sawFetch, sawSearch := false, false
+	for _, item := range list {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			out = append(out, item)
+			continue
+		}
+		cloned := make(map[string]any, len(entry))
+		for k, v := range entry {
+			cloned[k] = v
+		}
+		switch cloned["action"] {
+		case "webfetch":
+			cloned["effect"] = effect
+			sawFetch = true
+		case "websearch":
+			cloned["effect"] = effect
+			sawSearch = true
+		}
+		out = append(out, cloned)
+	}
+	if !sawFetch {
+		out = append(out, map[string]any{"action": "webfetch", "resource": "*", "effect": effect})
+	}
+	if !sawSearch {
+		out = append(out, map[string]any{"action": "websearch", "resource": "*", "effect": effect})
+	}
+	return out
 }
 
 // managedProviderPolicies restricts OpenCode to the providers configured by

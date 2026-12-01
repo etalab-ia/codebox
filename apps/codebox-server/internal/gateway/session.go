@@ -184,8 +184,15 @@ func (r *RateLimiter) Allow(key string) (bool, time.Duration) {
 		if !ok && len(r.buckets) >= r.maxKeys {
 			r.sweepLocked(now)
 			if len(r.buckets) >= r.maxKeys {
-				// Fail closed: refuse to grow the map without bound.
-				return false, r.window
+				// Evict one unthrottled bucket (lowest count, then earliest reset)
+				// so high-churn one-shot traffic cannot lock out legitimate callers,
+				// while preserving active rate-limit bans and strictly bounding memory.
+				if victim, found := r.evictableVictimLocked(); found {
+					delete(r.buckets, victim)
+				} else {
+					// Every slot holds an actively throttled key: fail closed.
+					return false, r.earliestRetryLocked(now)
+				}
 			}
 		}
 		r.buckets[key] = &rateBucket{count: 1, resetAt: now.Add(r.window)}
@@ -196,6 +203,40 @@ func (r *RateLimiter) Allow(key string) (bool, time.Duration) {
 	}
 	bucket.count++
 	return true, 0
+}
+
+func (r *RateLimiter) evictableVictimLocked() (string, bool) {
+	var (
+		victimKey   string
+		victimCount int
+		victimReset time.Time
+		found       bool
+	)
+	for key, bucket := range r.buckets {
+		if bucket.count >= r.limit {
+			continue
+		}
+		if !found ||
+			bucket.count < victimCount ||
+			(bucket.count == victimCount && bucket.resetAt.Before(victimReset)) ||
+			(bucket.count == victimCount && bucket.resetAt.Equal(victimReset) && key < victimKey) {
+			victimKey = key
+			victimCount = bucket.count
+			victimReset = bucket.resetAt
+			found = true
+		}
+	}
+	return victimKey, found
+}
+
+func (r *RateLimiter) earliestRetryLocked(now time.Time) time.Duration {
+	minRetry := r.window
+	for _, bucket := range r.buckets {
+		if d := bucket.resetAt.Sub(now); d > 0 && d < minRetry {
+			minRetry = d
+		}
+	}
+	return minRetry
 }
 
 func (r *RateLimiter) sweepLocked(now time.Time) {

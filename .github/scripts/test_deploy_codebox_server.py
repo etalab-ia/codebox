@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the scw deployment reconciler against a stateful fake CLI."""
+"""Exercise the codebox-server deployment reconciler against stateful fake CLIs."""
 
 import json
 import os
@@ -20,12 +20,18 @@ ORGANIZATION_ID = "22222222-2222-4222-8222-222222222222"
 DOMAIN = "codeboxsecretsgateway.functions.fnc.fr-par.scw.cloud"
 IMAGE_DIGEST = "sha256:" + "a" * 64
 OTHER_IMAGE_DIGEST = "sha256:" + "b" * 64
+SANDBOX_ISSUER = "https://fca.integ01.dev-agentconnect.fr/api/v2"
 
 FAKE_SCW = r'''#!/usr/bin/env python3
 import json
 import os
 from pathlib import Path
 import sys
+
+log_path = os.environ.get("FAKE_SCW_LOG")
+if log_path:
+    with Path(log_path).open("a") as stream:
+        stream.write(json.dumps(sys.argv[1:]) + "\n")
 
 state_path = Path(os.environ["FAKE_SCW_STATE"])
 if state_path.exists():
@@ -35,6 +41,7 @@ else:
         "namespaces": [], "containers": [], "secrets": [], "versions": {},
         "namespace_creations": 0, "container_creations": 0,
         "container_updates": 0, "secret_creations": 0, "version_creations": 0,
+        "pending_polls": 0, "terminal_status": None,
     }
 
 args = sys.argv[1:]
@@ -100,12 +107,7 @@ def filtered_resources(items, options):
 
 def apply_options(item, options):
     for key, value in options.items():
-        if key.startswith("environment-variables."):
-            item.setdefault("environment_variables", {})[key.split(".", 1)[1]] = value
-        elif key.startswith("secret-environment-variables."):
-            item.setdefault("secret_environment_variables", {})[key.split(".", 1)[1]] = value
-        else:
-            item[key.replace("-", "_")] = value
+        item[key.replace("-", "_")] = value
 
 
 if len(args) < 3:
@@ -163,45 +165,20 @@ elif command == ("secret", "version", "access"):
         emit({"data": data})
 elif command == ("container", "container", "list"):
     emit(filtered_resources(state["containers"], options))
-elif command == ("container", "container", "create"):
-    if not wait:
-        fail("container create did not wait")
-    if options.get("https-connections-only") is not True:
-        fail("create requires plural https-connections-only=true")
-    state["container_creations"] += 1
-    namespace_id = options["namespace-id"]
-    namespaces = [item for item in state["namespaces"] if item["id"] == namespace_id]
-    if len(namespaces) != 1:
-        fail("namespace not found")
-    item = {
-        "id": "container-1", "status": "ready",
-        "domain_name": "codeboxsecretsgateway.functions.fnc.fr-par.scw.cloud",
-        "project_id": namespaces[0]["project_id"],
-    }
-    apply_options(item, options)
-    state["containers"].append(item)
-    emit(item)
-elif command == ("container", "container", "update"):
-    if "name" in options:
-        fail("unknown argument 'name'")
-    if not wait:
-        fail("container update did not wait")
-    if options.get("https-connection-only") is not True or "https-connections-only" in options:
-        fail("update requires singular https-connection-only=true")
-    container_id = positional[0]
-    matches = [item for item in state["containers"] if item["id"] == container_id]
-    if len(matches) != 1:
-        fail("container not found")
-    apply_options(matches[0], options)
-    matches[0]["status"] = "ready"
-    state["container_updates"] += 1
-    emit(matches[0])
 elif command == ("container", "container", "get"):
     container_id = positional[0]
     matches = [item for item in state["containers"] if item["id"] == container_id]
     if len(matches) != 1:
         fail("container not found")
-    emit(matches[0])
+    item = matches[0]
+    if state.get("pending_polls", 0) > 0:
+        state["pending_polls"] -= 1
+        item["status"] = "pending"
+    elif state.get("terminal_status"):
+        item["status"] = state["terminal_status"]
+    else:
+        item["status"] = "ready"
+    emit(item)
 else:
     fail("unsupported fake command: " + " ".join(command))
 '''
@@ -212,10 +189,99 @@ import os
 from pathlib import Path
 import sys
 
+args = sys.argv[1:]
 log = os.environ.get("FAKE_CURL_LOG")
 if log:
     with Path(log).open("a") as stream:
-        stream.write(json.dumps(sys.argv[1:]) + "\n")
+        stream.write(json.dumps(args) + "\n")
+
+url = args[-1]
+if "/containers/v1/regions/" in url:
+    method = "GET"
+    cfg_path = None
+    data_path = None
+    i = 0
+    while i < len(args):
+        if args[i] == "-X":
+            method = args[i + 1]
+            i += 2
+        elif args[i] == "--config":
+            cfg_path = Path(args[i + 1])
+            i += 2
+        elif args[i] == "--data-binary":
+            val = args[i + 1]
+            if not val.startswith("@"):
+                print("payload must be passed via @file", file=sys.stderr)
+                sys.exit(2)
+            data_path = Path(val[1:])
+            i += 2
+        else:
+            i += 1
+    if not cfg_path or not cfg_path.exists():
+        print("missing --config auth file", file=sys.stderr)
+        sys.exit(2)
+    cfg_mode = cfg_path.stat().st_mode & 0o777
+    if cfg_mode & 0o077:
+        print(f"insecure curl config permissions: {oct(cfg_mode)}", file=sys.stderr)
+        sys.exit(2)
+    cfg_text = cfg_path.read_text()
+    if f'header = "X-Auth-Token: {os.environ["SCW_SECRET_KEY"]}"' not in cfg_text:
+        print("missing X-Auth-Token header in curl config", file=sys.stderr)
+        sys.exit(2)
+    if not data_path or not data_path.exists():
+        print("missing payload file", file=sys.stderr)
+        sys.exit(2)
+    payload_mode = data_path.stat().st_mode & 0o777
+    if payload_mode & 0o077:
+        print(f"insecure payload permissions: {oct(payload_mode)}", file=sys.stderr)
+        sys.exit(2)
+    payload = json.loads(data_path.read_text())
+
+    state_path = Path(os.environ["FAKE_SCW_STATE"])
+    state = json.loads(state_path.read_text())
+    if method == "POST":
+        if payload.get("https_connections_only") is not True:
+            print("create requires https_connections_only=true", file=sys.stderr)
+            sys.exit(2)
+        ns_id = payload["namespace_id"]
+        namespaces = [n for n in state["namespaces"] if n["id"] == ns_id]
+        if len(namespaces) != 1:
+            print("namespace not found", file=sys.stderr)
+            sys.exit(2)
+        item = {
+            "id": "container-1",
+            "status": "pending",
+            "domain_name": "codeboxsecretsgateway.functions.fnc.fr-par.scw.cloud",
+            "project_id": namespaces[0]["project_id"],
+        }
+        item.update(payload)
+        state["containers"].append(item)
+        state["container_creations"] += 1
+        state_path.write_text(json.dumps(state))
+        print(json.dumps(item))
+        sys.exit(0)
+    elif method == "PATCH":
+        if "name" in payload or "namespace_id" in payload:
+            print("update must not include name or namespace_id", file=sys.stderr)
+            sys.exit(2)
+        if payload.get("https_connection_only") is not True or "https_connections_only" in payload:
+            print("update requires singular https_connection_only=true", file=sys.stderr)
+            sys.exit(2)
+        container_id = url.rstrip("/").split("/")[-1]
+        matches = [c for c in state["containers"] if c["id"] == container_id]
+        if len(matches) != 1:
+            print("container not found", file=sys.stderr)
+            sys.exit(2)
+        matches[0].update(payload)
+        matches[0]["status"] = "pending"
+        state["container_updates"] += 1
+        state_path.write_text(json.dumps(state))
+        print(json.dumps(matches[0]))
+        sys.exit(0)
+    else:
+        print("unexpected API method: " + method, file=sys.stderr)
+        sys.exit(2)
+
 if os.environ.get("FAKE_CURL_FAIL") == "1":
     sys.exit(22)
 print(os.environ.get("FAKE_HEALTH_JSON", '{"status":"ok","store":"scaleway"}'))
@@ -251,6 +317,8 @@ def empty_state():
         "container_updates": 0,
         "secret_creations": 0,
         "version_creations": 0,
+        "pending_polls": 0,
+        "terminal_status": None,
     }
 
 
@@ -314,6 +382,7 @@ class DeploymentTest(unittest.TestCase):
         self.fake_path = self.directory / "scw"
         self.fake_path.write_text(FAKE_SCW)
         self.fake_path.chmod(0o755)
+        self.scw_log = self.directory / "scw-log"
         self.fake_curl = self.directory / "curl"
         self.fake_curl.write_text(FAKE_CURL)
         self.fake_curl.chmod(0o755)
@@ -322,10 +391,13 @@ class DeploymentTest(unittest.TestCase):
         self.env.update({
             "PATH": str(self.directory) + os.pathsep + self.env["PATH"],
             "FAKE_SCW_STATE": str(self.state_path),
+            "FAKE_SCW_LOG": str(self.scw_log),
             "GITHUB_OUTPUT": str(self.output_path),
             "SCW_CLI": "scw",
             "CURL_CLI": str(self.fake_curl),
             "FAKE_CURL_LOG": str(self.curl_log),
+            "DEPLOY_WAIT_ATTEMPTS": "3",
+            "DEPLOY_WAIT_INTERVAL_SECONDS": "0",
             "HEALTHCHECK_ATTEMPTS": "2",
             "HEALTHCHECK_INTERVAL_SECONDS": "0",
             "SCW_ACCESS_KEY": "test-access-key",
@@ -334,9 +406,11 @@ class DeploymentTest(unittest.TestCase):
             "SCW_DEFAULT_PROJECT_ID": PROJECT_ID,
             "SCW_DEFAULT_REGION": "fr-par",
             "SCW_REGISTRY_NAMESPACE": "codebox",
+            "PROCONNECT_ISSUER": SANDBOX_ISSUER,
             "PROCONNECT_CLIENT_ID": "test-proconnect-id",
             "PROCONNECT_CLIENT_SECRET": "test-proconnect-secret",
             "IMAGE_TAG": "codebox-server-v0.2.0",
+            "IMAGE_DIGEST": IMAGE_DIGEST,
         })
         self.env.pop("CODEBOX_SERVER_URL", None)
 
@@ -359,8 +433,14 @@ class DeploymentTest(unittest.TestCase):
 
     def assert_no_unmasked_secrets(self, result, seed):
         output = re.sub(r"::add-mask::[^\n]*", "", result.stdout + result.stderr)
-        for value in ("test-access-key", "test-scw-secret", "test-proconnect-id", "test-proconnect-secret", seed):
+        secrets_list = ("test-access-key", "test-scw-secret", "test-proconnect-id", "test-proconnect-secret", seed)
+        for value in secrets_list:
             self.assertNotIn(value, output)
+        for log_file in (self.scw_log, self.curl_log):
+            if log_file.exists():
+                argv_text = log_file.read_text()
+                for value in secrets_list:
+                    self.assertNotIn(value, argv_text, f"secret leaked into process argv log {log_file.name}")
 
     def test_bootstrap_rerun_and_final_url_converge(self):
         first = self.run_deploy()
@@ -373,11 +453,18 @@ class DeploymentTest(unittest.TestCase):
         self.assertEqual(1, initial["secret_creations"])
         self.assertEqual(1, initial["version_creations"])
         self.assertEqual("https://bootstrap.invalid", initial["containers"][0]["environment_variables"]["GATEWAY_PUBLIC_URL"])
+        self.assertEqual(SANDBOX_ISSUER, initial["containers"][0]["environment_variables"]["PROCONNECT_ISSUER"])
+        self.assertEqual("1", initial["containers"][0]["environment_variables"]["TRUSTED_PROXY_HOPS"])
+        self.assertEqual(seed, initial["containers"][0]["secret_environment_variables"]["GATEWAY_TOKEN_SEED"])
         self.assertTrue(initial["containers"][0]["https_connections_only"])
         self.assertEqual(512, initial["containers"][0]["mvcpu_limit"])
-        self.assertEqual("1GB", initial["containers"][0]["memory_limit_bytes"])
+        self.assertEqual(1000000000, initial["containers"][0]["memory_limit_bytes"])
+        self.assertEqual(
+            f"rg.fr-par.scw.cloud/codebox/codebox-server@{IMAGE_DIGEST}",
+            initial["containers"][0]["image"],
+        )
         self.assertIn("native endpoint: https://" + DOMAIN, first.stdout)
-        health_args = json.loads(self.curl_log.read_text().splitlines()[0])
+        health_args = json.loads(self.curl_log.read_text().splitlines()[-1])
         self.assertEqual("https://" + DOMAIN + "/healthz", health_args[-1])
         self.assert_no_unmasked_secrets(first, seed)
 
@@ -397,6 +484,7 @@ class DeploymentTest(unittest.TestCase):
         third = self.run_deploy({
             "CODEBOX_SERVER_URL": final_url,
             "IMAGE_TAG": "codebox-server-v0.2.1",
+            "IMAGE_DIGEST": OTHER_IMAGE_DIGEST,
         })
         final = self.state()
         self.assertEqual(1, len(final["namespaces"]))
@@ -405,11 +493,24 @@ class DeploymentTest(unittest.TestCase):
         self.assertEqual(seed, final["versions"]["seed-secret-1"][0]["data"])
         self.assertEqual(final_url, final["containers"][0]["environment_variables"]["GATEWAY_PUBLIC_URL"])
         self.assertEqual(
-            "rg.fr-par.scw.cloud/codebox/codebox-server:codebox-server-v0.2.1",
+            f"rg.fr-par.scw.cloud/codebox/codebox-server@{OTHER_IMAGE_DIGEST}",
             final["containers"][0]["image"],
         )
         self.assertEqual(2, final["container_updates"])
         self.assert_no_unmasked_secrets(third, seed)
+
+    def test_waits_for_pending_container_and_fails_fast_on_error(self):
+        state = empty_state()
+        state["pending_polls"] = 2
+        self.state_path.write_text(json.dumps(state))
+        self.run_deploy()
+        self.assertEqual("ready", self.state()["containers"][0]["status"])
+
+        state = self.state()
+        state["terminal_status"] = "error"
+        self.state_path.write_text(json.dumps(state))
+        failed = self.run_deploy(expected=1)
+        self.assertIn("deployment failed (status: error)", failed.stderr)
 
     def test_recovers_secret_metadata_without_a_version(self):
         state = empty_state()
@@ -425,13 +526,39 @@ class DeploymentTest(unittest.TestCase):
         self.assertEqual(1, len(recovered["versions"]["seed-secret-1"]))
         self.assert_no_unmasked_secrets(result, recovered["versions"]["seed-secret-1"][0]["data"])
 
-    def test_current_release_tag_uses_server_image(self):
-        self.run_deploy({"IMAGE_TAG": "codebox-server-v0.2.0"})
+    def test_current_release_tag_deploys_by_immutable_digest(self):
+        self.run_deploy({"IMAGE_TAG": "codebox-server-v0.2.0", "IMAGE_DIGEST": IMAGE_DIGEST})
         state = self.state()
         self.assertEqual(
-            "rg.fr-par.scw.cloud/codebox/codebox-server:codebox-server-v0.2.0",
+            f"rg.fr-par.scw.cloud/codebox/codebox-server@{IMAGE_DIGEST}",
             state["containers"][0]["image"],
         )
+
+    def test_missing_proconnect_issuer_fails_before_any_cli_call(self):
+        env = self.env.copy()
+        env.pop("PROCONNECT_ISSUER")
+        result = subprocess.run(
+            ["bash", str(DEPLOY_SCRIPT)], env=env, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+        )
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Missing required environment variable: PROCONNECT_ISSUER", result.stderr)
+        self.assertFalse(self.state_path.exists())
+
+    def test_missing_or_invalid_image_digest_fails_before_any_cli_call(self):
+        env = self.env.copy()
+        env.pop("IMAGE_DIGEST")
+        result = subprocess.run(
+            ["bash", str(DEPLOY_SCRIPT)], env=env, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+        )
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("Missing required environment variable: IMAGE_DIGEST", result.stderr)
+        self.assertFalse(self.state_path.exists())
+
+        bad = self.run_deploy({"IMAGE_DIGEST": "not-a-digest"}, expected=1)
+        self.assertIn("must be a lowercase sha256 digest", bad.stderr)
+        self.assertFalse(self.state_path.exists())
 
     def test_missing_organization_id_fails_before_any_cli_call(self):
         env = self.env.copy()
@@ -508,7 +635,8 @@ class DeploymentTest(unittest.TestCase):
             expected=1,
         )
         self.assertIn("did not return a healthy Scaleway response", result.stderr)
-        self.assertEqual(2, len(self.curl_log.read_text().splitlines()))
+        # 1 API POST create + 2 healthcheck GET attempts
+        self.assertEqual(3, len(self.curl_log.read_text().splitlines()))
         self.assertEqual(1, self.state()["container_creations"])
 
     def test_release_component_and_image_are_renamed(self):
@@ -523,7 +651,10 @@ class DeploymentTest(unittest.TestCase):
     def test_release_deploys_only_new_server_images(self):
         workflow = RELEASE_WORKFLOW.read_text()
         self.assertIn("image_digest: ${{ steps.image.outputs.digest }}", workflow)
-        self.assertIn("- id: image\n        uses: docker/build-push-action@v7", workflow)
+        self.assertRegex(
+            workflow,
+            r"- id: image\n\s+uses: docker/build-push-action@[0-9a-f]{40}\b",
+        )
         deploy = workflow.split("  deploy-codebox-server:\n", 1)[1].split(
             "\n  notify-codebox-server-deployment-failure:", 1
         )[0]
@@ -564,14 +695,17 @@ class DeploymentTest(unittest.TestCase):
         self.assertIn("SCW_ACCESS_KEY: ${{ secrets.SCW_ACCESS_KEY }}", workflow)
         self.assertIn("SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}", workflow)
         self.assertIn("SCW_DEFAULT_PROJECT_ID: ${{ vars.SCW_PROJECT_ID }}", workflow)
+        self.assertIn("PROCONNECT_ISSUER: ${{ vars.PROCONNECT_ISSUER }}", workflow)
         self.assertIn("PROCONNECT_CLIENT_ID: ${{ secrets.PROCONNECT_CLIENT_ID }}", workflow)
         self.assertIn("PROCONNECT_CLIENT_SECRET: ${{ secrets.PROCONNECT_CLIENT_SECRET }}", workflow)
+        self.assertIn("TRUSTED_PROXY_HOPS: \"1\"", workflow)
+        self.assertIn("IMAGE_DIGEST: ${{ inputs.image_digest }}", workflow)
         self.assertIn("uses: scaleway/action-scw@2e34a1eb35cf3cac627f24643a101fea269cbd83", workflow)
         self.assertIn("version: v2.66.0", workflow)
         self.assertIn('description: "Immutable codebox-server release tag"', workflow)
-        self.assertIn('description: "Optional expected sha256 image digest"', workflow)
-        self.assertIn("if: github.event_name == 'push' && inputs.image_digest == ''", workflow)
-        self.assertEqual(3, workflow.count("if: inputs.image_digest != ''"))
+        self.assertIn('description: "Expected sha256 image digest"', workflow)
+        self.assertNotIn("Optional expected sha256 image digest", workflow)
+        self.assertNotIn("if: inputs.image_digest != ''", workflow)
         self.assertIn("bash .github/scripts/verify-codebox-server-image.sh", workflow)
         self.assertNotIn("secrets: inherit", workflow)
         self.assertNotIn('default: "codebox-server-v', workflow)
@@ -580,4 +714,4 @@ class DeploymentTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    unittest.main()

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -31,6 +32,13 @@ type Config struct {
 	TokenLifetime time.Duration
 	// TicketLifetime bounds the terminal paste-the-code flow.
 	TicketLifetime time.Duration
+	// TrustedProxyHops is the number of trusted reverse-proxy hops appending
+	// the connecting client IP to the right of X-Forwarded-For. Zero ignores
+	// X-Forwarded-For and uses RemoteAddr directly.
+	TrustedProxyHops int
+	// TrustedProxyCIDRs optionally restricts X-Forwarded-For parsing to
+	// requests whose direct RemoteAddr peer falls in one of these prefixes.
+	TrustedProxyCIDRs []netip.Prefix
 	// OIDC is the ProConnect client configuration.
 	OIDC OIDCConfig
 	// AuditLogger receives structured, value-free audit events.
@@ -40,20 +48,30 @@ type Config struct {
 // Server wires the gateway's HTTP surface to its collaborators. Every field is
 // injectable so tests exercise the real handlers without network or clocks.
 type Server struct {
-	cfg      Config
-	identity IdentityProvider
-	store    SecretStore
-	tokens   *TokenIssuer
-	attempts *AttemptStore
-	limiter  *RateLimiter
-	logger   *slog.Logger
-	now      func() time.Time
+	cfg         Config
+	identity    IdentityProvider
+	store       SecretStore
+	tokens      *TokenIssuer
+	attempts    *AttemptStore
+	authLimiter *RateLimiter
+	apiLimiter  *RateLimiter
+	logger      *slog.Logger
+	now         func() time.Time
 }
 
 // NewServer validates configuration and returns a Server.
-func NewServer(cfg Config, identity IdentityProvider, store SecretStore, tokens *TokenIssuer, attempts *AttemptStore, limiter *RateLimiter, now func() time.Time) (*Server, error) {
-	if identity == nil || store == nil || tokens == nil || attempts == nil || limiter == nil {
-		return nil, errors.New("la passerelle exige un provider d'identité, un magasin de secrets, un émetteur de tokens, un magasin de tentatives et un limiteur de débit")
+// authLimiter throttles unauthenticated IP-keyed auth endpoints; apiLimiter
+// throttles authenticated subject-keyed /v1/* endpoints. They must be distinct
+// instances so unauthenticated key churn can never affect authenticated callers.
+func NewServer(cfg Config, identity IdentityProvider, store SecretStore, tokens *TokenIssuer, attempts *AttemptStore, authLimiter, apiLimiter *RateLimiter, now func() time.Time) (*Server, error) {
+	if identity == nil || store == nil || tokens == nil || attempts == nil || authLimiter == nil || apiLimiter == nil {
+		return nil, errors.New("la passerelle exige un provider d'identité, un magasin de secrets, un émetteur de tokens, un magasin de tentatives et deux limiteurs de débit")
+	}
+	if authLimiter == apiLimiter {
+		return nil, errors.New("les limiteurs de débit d'authentification et d'API doivent être distincts")
+	}
+	if cfg.TrustedProxyHops < 0 {
+		return nil, errors.New("TRUSTED_PROXY_HOPS doit être un entier positif ou nul")
 	}
 	if _, err := url.ParseRequestURI(cfg.PublicURL); err != nil {
 		return nil, fmt.Errorf("l'URL publique n'est pas une URL absolue valide : %w", err)
@@ -65,7 +83,17 @@ func NewServer(cfg Config, identity IdentityProvider, store SecretStore, tokens 
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{cfg: cfg, identity: identity, store: store, tokens: tokens, attempts: attempts, limiter: limiter, logger: logger, now: now}, nil
+	return &Server{
+		cfg:         cfg,
+		identity:    identity,
+		store:       store,
+		tokens:      tokens,
+		attempts:    attempts,
+		authLimiter: authLimiter,
+		apiLimiter:  apiLimiter,
+		logger:      logger,
+		now:         now,
+	}, nil
 }
 
 // Handler returns the routed HTTP handler.
@@ -142,7 +170,7 @@ func parseLoginParams(q url.Values) (loginParams, error) {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if ok, retry := s.limiter.Allow("login:" + ClientIP(r)); !ok {
+	if ok, retry := s.authLimiter.Allow("login:" + rateLimitIPKey(s.clientIP(r))); !ok {
 		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "trop de tentatives de connexion, réessayez dans "+retry.Round(time.Second).String())
 		return
 	}
@@ -286,7 +314,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 
 // handleDeviceToken exchanges a terminal-flow code for a session token.
 func (s *Server) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
-	if ok, retry := s.limiter.Allow("device:" + ClientIP(r)); !ok {
+	if ok, retry := s.authLimiter.Allow("device:" + rateLimitIPKey(s.clientIP(r))); !ok {
 		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "trop de tentatives, réessayez dans "+retry.Round(time.Second).String())
 		return
 	}
@@ -332,7 +360,7 @@ func (s *Server) handleDeviceToken(w http.ResponseWriter, r *http.Request) {
 // prevent provider logout. The public endpoint is rate-limited and returns only
 // an opaque gateway URL, never the provider URL containing the token.
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if ok, retry := s.limiter.Allow("logout:" + ClientIP(r)); !ok {
+	if ok, retry := s.authLimiter.Allow("logout:" + rateLimitIPKey(s.clientIP(r))); !ok {
 		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "trop de tentatives de déconnexion, réessayez dans "+retry.Round(time.Second).String())
 		return
 	}
@@ -412,7 +440,7 @@ func (s *Server) handleWhoAmI(w http.ResponseWriter, r *http.Request, claims Tok
 }
 
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request, claims TokenClaims) {
-	if ok, retry := s.limiter.Allow("create:" + SubjectKey(claims)); !ok {
+	if ok, retry := s.apiLimiter.Allow("create:" + SubjectKey(claims)); !ok {
 		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "trop de créations de projet, réessayez dans "+retry.Round(time.Second).String())
 		return
 	}
@@ -564,7 +592,7 @@ func (s *Server) handleResolve(w http.ResponseWriter, r *http.Request, claims To
 		s.writeAuthorizeError(w, r, err)
 		return
 	}
-	if ok, retry := s.limiter.Allow("resolve:" + SubjectKey(claims)); !ok {
+	if ok, retry := s.apiLimiter.Allow("resolve:" + SubjectKey(claims)); !ok {
 		writeError(w, http.StatusTooManyRequests, secrets.ErrCodeRateLimited, "trop de résolutions, réessayez dans "+retry.Round(time.Second).String())
 		return
 	}
@@ -634,7 +662,7 @@ func (s *Server) writeStoreError(w http.ResponseWriter, err error) {
 func (s *Server) audit(r *http.Request, event string, attrs ...slog.Attr) {
 	base := []slog.Attr{
 		slog.String("event", event),
-		slog.String("ip", ClientIP(r)),
+		slog.String("ip", s.clientIP(r)),
 	}
 	s.logger.LogAttrs(r.Context(), slog.LevelInfo, "codebox-server", append(base, attrs...)...)
 }
@@ -697,22 +725,97 @@ func upstreamErrorClass(err error) string {
 	}
 }
 
-// ClientIP derives the caller's address for rate limiting and audit. The
-// gateway runs behind a managed load balancer, so the left-most
-// X-Forwarded-For entry is a bucketing hint only — never an authorization
-// input.
+func (s *Server) clientIP(r *http.Request) string {
+	return ClientIPWithProxy(r, s.cfg.TrustedProxyHops, s.cfg.TrustedProxyCIDRs)
+}
+
+// ClientIP returns the direct peer IP from RemoteAddr without trusting
+// client-supplied forwarding headers. Use ClientIPWithProxy when running
+// behind a configured reverse proxy.
 func ClientIP(r *http.Request) string {
-	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-		first := strings.TrimSpace(strings.Split(fwd, ",")[0])
-		if first != "" {
-			return first
+	return ClientIPWithProxy(r, 0, nil)
+}
+
+// ClientIPWithProxy derives the caller's address for rate limiting and audit.
+// When trustedProxyHops <= 0, X-Forwarded-For is ignored and RemoteAddr is
+// used directly. When trustedProxyHops > 0 (and, if trustedProxyCIDRs is
+// non-empty, RemoteAddr matches one of those prefixes), it selects the
+// right-most untrusted entry (len(chain) - trustedProxyHops) across all
+// X-Forwarded-For header values rather than the client-controlled left-most
+// prefix. Invalid or incomplete forwarding headers fall back to RemoteAddr.
+func ClientIPWithProxy(r *http.Request, trustedProxyHops int, trustedProxyCIDRs []netip.Prefix) string {
+	peerHost := remoteAddrHost(r.RemoteAddr)
+	peerAddr, peerValid := parseNormalizedIP(peerHost)
+	fallback := peerHost
+	if peerValid {
+		fallback = peerAddr.String()
+	}
+	if trustedProxyHops <= 0 {
+		return fallback
+	}
+	if len(trustedProxyCIDRs) > 0 && (!peerValid || !ipInPrefixes(peerAddr, trustedProxyCIDRs)) {
+		return fallback
+	}
+	var chain []string
+	for _, header := range r.Header.Values("X-Forwarded-For") {
+		for _, part := range strings.Split(header, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				chain = append(chain, trimmed)
+			}
 		}
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
+	if len(chain) < trustedProxyHops {
+		return fallback
 	}
-	return host
+	candidate := chain[len(chain)-trustedProxyHops]
+	if addr, ok := parseNormalizedIP(candidate); ok {
+		return addr.String()
+	}
+	return fallback
+}
+
+func remoteAddrHost(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return strings.TrimSpace(remoteAddr)
+	}
+	return strings.TrimSpace(host)
+}
+
+func parseNormalizedIP(raw string) (netip.Addr, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return netip.Addr{}, false
+	}
+	addr, err := netip.ParseAddr(trimmed)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return addr.WithZone("").Unmap(), true
+}
+
+func ipInPrefixes(addr netip.Addr, prefixes []netip.Prefix) bool {
+	for _, prefix := range prefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+// rateLimitIPKey normalizes IP addresses for unauthenticated rate-limit
+// bucketing: IPv4 addresses keep their /32 host key, while IPv6 addresses are
+// grouped by /48 prefix so rotating low-order interface bits within one
+// allocation cannot bypass IP throttling or churn bucket slots.
+func rateLimitIPKey(ip string) string {
+	addr, ok := parseNormalizedIP(ip)
+	if !ok {
+		return ip
+	}
+	if addr.Is6() {
+		return netip.PrefixFrom(addr, 48).Masked().String()
+	}
+	return addr.String()
 }
 
 func randomURLToken(bytesLen int) (string, error) {

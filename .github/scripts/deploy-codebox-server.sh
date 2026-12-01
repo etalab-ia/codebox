@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# Reconcile the public codebox-server with the Scaleway CLI.
+# Reconcile the public codebox-server with Scaleway.
 # Required credentials and configuration arrive through the environment.
+# Container creation/update uses the Scaleway Containers v1 HTTPS API with
+# mode-0600 temporary config/body files so secret values never appear in
+# process command-line arguments.
 set -euo pipefail
 set +x
 umask 077
 
 SCW_CLI=${SCW_CLI:-scw}
 CURL_CLI=${CURL_CLI:-curl}
+SCW_API_URL=${SCW_API_URL:-https://api.scaleway.com}
+DEPLOY_WAIT_ATTEMPTS=${DEPLOY_WAIT_ATTEMPTS:-60}
+DEPLOY_WAIT_INTERVAL_SECONDS=${DEPLOY_WAIT_INTERVAL_SECONDS:-5}
 HEALTHCHECK_ATTEMPTS=${HEALTHCHECK_ATTEMPTS:-12}
 HEALTHCHECK_INTERVAL_SECONDS=${HEALTHCHECK_INTERVAL_SECONDS:-5}
 REGION=${SCW_DEFAULT_REGION:-fr-par}
@@ -14,8 +20,8 @@ NAMESPACE_NAME=codebox-server
 CONTAINER_NAME=codebox-server
 SEED_SECRET_NAME=gateway-token-seed
 SEED_SECRET_PATH=/gateway
-PROCONNECT_ISSUER=${PROCONNECT_ISSUER:-https://fca.integ01.dev-agentconnect.fr/api/v2}
 GATEWAY_ALLOWED_SIRETS=${GATEWAY_ALLOWED_SIRETS:-}
+TRUSTED_PROXY_HOPS=${TRUSTED_PROXY_HOPS:-1}
 PUBLIC_URL=${CODEBOX_SERVER_URL:-https://bootstrap.invalid}
 
 fail() {
@@ -38,9 +44,11 @@ require_env \
   SCW_DEFAULT_ORGANIZATION_ID \
   SCW_DEFAULT_PROJECT_ID \
   SCW_REGISTRY_NAMESPACE \
+  PROCONNECT_ISSUER \
   PROCONNECT_CLIENT_ID \
   PROCONNECT_CLIENT_SECRET \
-  IMAGE_TAG
+  IMAGE_TAG \
+  IMAGE_DIGEST
 
 for tool in "$SCW_CLI" "$CURL_CLI" jq openssl; do
   command -v "$tool" >/dev/null 2>&1 || fail "Required tool is not installed: $tool"
@@ -56,16 +64,30 @@ esac
   fail 'SCW_DEFAULT_PROJECT_ID must be the project UUID, not its name'
 [[ "$SCW_REGISTRY_NAMESPACE" =~ ^[a-z0-9][a-z0-9-]*$ ]] || \
   fail 'SCW_REGISTRY_NAMESPACE must be the registry namespace name'
+[[ "$PROCONNECT_ISSUER" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/api/v2$ ]] || \
+  fail 'PROCONNECT_ISSUER must be an HTTPS ProConnect issuer URL ending in /api/v2'
 [[ "$IMAGE_TAG" =~ ^(codebox-server)-v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || \
   fail 'IMAGE_TAG must be an immutable codebox-server release tag'
+[[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || \
+  fail 'IMAGE_DIGEST must be a lowercase sha256 digest (sha256:<64 hex>)'
 [[ "$PUBLIC_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || \
   fail 'CODEBOX_SERVER_URL must be an HTTPS origin without a path or trailing slash'
+[[ "$SCW_API_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || \
+  fail 'SCW_API_URL must be an HTTPS origin without a path or trailing slash'
+[[ "$TRUSTED_PROXY_HOPS" =~ ^[0-9]+$ ]] || \
+  fail 'TRUSTED_PROXY_HOPS must be a non-negative integer'
+[[ "$DEPLOY_WAIT_ATTEMPTS" =~ ^[1-9][0-9]*$ ]] || \
+  fail 'DEPLOY_WAIT_ATTEMPTS must be a positive integer'
+[[ "$DEPLOY_WAIT_INTERVAL_SECONDS" =~ ^[0-9]+$ ]] || \
+  fail 'DEPLOY_WAIT_INTERVAL_SECONDS must be a non-negative integer'
 [[ "$HEALTHCHECK_ATTEMPTS" =~ ^[1-9][0-9]*$ ]] || \
   fail 'HEALTHCHECK_ATTEMPTS must be a positive integer'
 [[ "$HEALTHCHECK_INTERVAL_SECONDS" =~ ^[0-9]+$ ]] || \
   fail 'HEALTHCHECK_INTERVAL_SECONDS must be a non-negative integer'
+[[ "$SCW_SECRET_KEY" != *[$'\r\n"\\']* ]] || \
+  fail 'SCW_SECRET_KEY contains disallowed control or quote characters'
 
-IMAGE_REFERENCE="rg.$REGION.scw.cloud/$SCW_REGISTRY_NAMESPACE/codebox-server:$IMAGE_TAG"
+IMAGE_REFERENCE="rg.$REGION.scw.cloud/$SCW_REGISTRY_NAMESPACE/codebox-server@$IMAGE_DIGEST"
 WORK_DIR=$(mktemp -d)
 trap 'rm -rf "$WORK_DIR"' EXIT
 
@@ -125,6 +147,7 @@ GATEWAY_TOKEN_SEED=$("$SCW_CLI" secret version access "$SEED_SECRET_ID" \
 [[ "$GATEWAY_TOKEN_SEED" =~ ^[A-Za-z0-9_-]{43}$ ]] || \
   fail 'The stored gateway token seed has an unexpected format'
 printf '::add-mask::%s\n' "$GATEWAY_TOKEN_SEED"
+export GATEWAY_TOKEN_SEED
 
 CONTAINERS_JSON=$("$SCW_CLI" container container list \
   "project-id=$SCW_DEFAULT_PROJECT_ID" "namespace-id=$NAMESPACE_ID" \
@@ -132,47 +155,128 @@ CONTAINERS_JSON=$("$SCW_CLI" container container list \
 CONTAINER_COUNT=$(jq 'length' <<<"$CONTAINERS_JSON") || fail 'Could not parse the container list'
 [[ "$CONTAINER_COUNT" -le 1 ]] || fail 'Multiple containers match the deployment name'
 
-CONTAINER_ARGS=(
-  'description=Stateless development-secrets server for codebox'
-  "image=$IMAGE_REFERENCE"
-  'port=8080'
-  'mvcpu-limit=512'
-  # The API requires 512-2048 MB for 512 mvCPU (deployment run 44034337838).
-  'memory-limit-bytes=1GB'
-  'min-scale=1'
-  'max-scale=1'
-  'privacy=public'
-  'protocol=http1'
-  "environment-variables.GATEWAY_PUBLIC_URL=$PUBLIC_URL"
-  "environment-variables.PROCONNECT_ISSUER=$PROCONNECT_ISSUER"
-  "environment-variables.SCW_PROJECT_ID=$SCW_DEFAULT_PROJECT_ID"
-  "environment-variables.SCW_REGION=$REGION"
-  "environment-variables.GATEWAY_ALLOWED_SIRETS=$GATEWAY_ALLOWED_SIRETS"
-  "secret-environment-variables.GATEWAY_TOKEN_SEED=$GATEWAY_TOKEN_SEED"
-  "secret-environment-variables.PROCONNECT_CLIENT_ID=$PROCONNECT_CLIENT_ID"
-  "secret-environment-variables.PROCONNECT_CLIENT_SECRET=$PROCONNECT_CLIENT_SECRET"
-  "secret-environment-variables.SCW_SECRET_KEY=$SCW_SECRET_KEY"
-)
+PAYLOAD_FILE="$WORK_DIR/container-payload.json"
+CURL_CFG_FILE="$WORK_DIR/scw-curl.cfg"
+printf 'header = "X-Auth-Token: %s"\n' "$SCW_SECRET_KEY" >"$CURL_CFG_FILE"
 
 if [[ "$CONTAINER_COUNT" -eq 0 ]]; then
-  CONTAINER_JSON=$("$SCW_CLI" container container create \
-    "namespace-id=$NAMESPACE_ID" \
-    "name=$CONTAINER_NAME" \
-    "${CONTAINER_ARGS[@]}" \
-    'https-connections-only=true' "region=$REGION" --wait -o json)
+  # Build the JSON body reading secrets strictly from env.* so no secret value
+  # is ever placed on jq or curl command-line arguments.
+  jq -n \
+    --arg namespace_id "$NAMESPACE_ID" \
+    --arg name "$CONTAINER_NAME" \
+    --arg image "$IMAGE_REFERENCE" \
+    --arg public_url "$PUBLIC_URL" \
+    --arg proconnect_issuer "$PROCONNECT_ISSUER" \
+    --arg scw_project_id "$SCW_DEFAULT_PROJECT_ID" \
+    --arg scw_region "$REGION" \
+    --arg allowed_sirets "$GATEWAY_ALLOWED_SIRETS" \
+    --arg trusted_proxy_hops "$TRUSTED_PROXY_HOPS" \
+    '{
+      namespace_id: $namespace_id,
+      name: $name,
+      description: "Stateless development-secrets server for codebox",
+      image: $image,
+      port: 8080,
+      mvcpu_limit: 512,
+      memory_limit_bytes: 1000000000,
+      min_scale: 1,
+      max_scale: 1,
+      privacy: "public",
+      protocol: "http1",
+      https_connections_only: true,
+      environment_variables: {
+        GATEWAY_PUBLIC_URL: $public_url,
+        PROCONNECT_ISSUER: $proconnect_issuer,
+        SCW_PROJECT_ID: $scw_project_id,
+        SCW_REGION: $scw_region,
+        GATEWAY_ALLOWED_SIRETS: $allowed_sirets,
+        TRUSTED_PROXY_HOPS: $trusted_proxy_hops
+      },
+      secret_environment_variables: {
+        GATEWAY_TOKEN_SEED: env.GATEWAY_TOKEN_SEED,
+        PROCONNECT_CLIENT_ID: env.PROCONNECT_CLIENT_ID,
+        PROCONNECT_CLIENT_SECRET: env.PROCONNECT_CLIENT_SECRET,
+        SCW_SECRET_KEY: env.SCW_SECRET_KEY
+      }
+    }' >"$PAYLOAD_FILE"
+
+  CONTAINER_JSON=$("$CURL_CLI" --fail --silent --show-error \
+    --connect-timeout 10 --max-time 60 \
+    --config "$CURL_CFG_FILE" \
+    -H 'Content-Type: application/json' \
+    -X POST \
+    --data-binary "@$PAYLOAD_FILE" \
+    "$SCW_API_URL/containers/v1/regions/$REGION/containers")
   CONTAINER_ID=$(jq -r '.id // empty' <<<"$CONTAINER_JSON")
 else
   CONTAINER_ID=$(jq -r '.[0].id // empty' <<<"$CONTAINERS_JSON")
   [[ -n "$CONTAINER_ID" ]] || fail 'Scaleway returned no existing container ID'
-  CONTAINER_JSON=$("$SCW_CLI" container container update "$CONTAINER_ID" \
-    "${CONTAINER_ARGS[@]}" \
-    'https-connection-only=true' "region=$REGION" --wait -o json)
+
+  jq -n \
+    --arg image "$IMAGE_REFERENCE" \
+    --arg public_url "$PUBLIC_URL" \
+    --arg proconnect_issuer "$PROCONNECT_ISSUER" \
+    --arg scw_project_id "$SCW_DEFAULT_PROJECT_ID" \
+    --arg scw_region "$REGION" \
+    --arg allowed_sirets "$GATEWAY_ALLOWED_SIRETS" \
+    --arg trusted_proxy_hops "$TRUSTED_PROXY_HOPS" \
+    '{
+      description: "Stateless development-secrets server for codebox",
+      image: $image,
+      port: 8080,
+      mvcpu_limit: 512,
+      memory_limit_bytes: 1000000000,
+      min_scale: 1,
+      max_scale: 1,
+      privacy: "public",
+      protocol: "http1",
+      https_connection_only: true,
+      environment_variables: {
+        GATEWAY_PUBLIC_URL: $public_url,
+        PROCONNECT_ISSUER: $proconnect_issuer,
+        SCW_PROJECT_ID: $scw_project_id,
+        SCW_REGION: $scw_region,
+        GATEWAY_ALLOWED_SIRETS: $allowed_sirets,
+        TRUSTED_PROXY_HOPS: $trusted_proxy_hops
+      },
+      secret_environment_variables: {
+        GATEWAY_TOKEN_SEED: env.GATEWAY_TOKEN_SEED,
+        PROCONNECT_CLIENT_ID: env.PROCONNECT_CLIENT_ID,
+        PROCONNECT_CLIENT_SECRET: env.PROCONNECT_CLIENT_SECRET,
+        SCW_SECRET_KEY: env.SCW_SECRET_KEY
+      }
+    }' >"$PAYLOAD_FILE"
+
+  CONTAINER_JSON=$("$CURL_CLI" --fail --silent --show-error \
+    --connect-timeout 10 --max-time 60 \
+    --config "$CURL_CFG_FILE" \
+    -H 'Content-Type: application/json' \
+    -X PATCH \
+    --data-binary "@$PAYLOAD_FILE" \
+    "$SCW_API_URL/containers/v1/regions/$REGION/containers/$CONTAINER_ID")
 fi
+rm -f "$PAYLOAD_FILE" "$CURL_CFG_FILE"
 [[ -n "$CONTAINER_ID" ]] || fail 'Scaleway returned no deployed container ID'
 
-CONTAINER_JSON=$("$SCW_CLI" container container get "$CONTAINER_ID" "region=$REGION" -o json)
-CONTAINER_STATUS=$(jq -r '.status // empty' <<<"$CONTAINER_JSON")
-CONTAINER_DOMAIN=$(jq -r '.domain_name // .public_endpoint // empty' <<<"$CONTAINER_JSON")
+CONTAINER_STATUS=
+CONTAINER_DOMAIN=
+for ((attempt = 1; attempt <= DEPLOY_WAIT_ATTEMPTS; attempt++)); do
+  CONTAINER_JSON=$("$SCW_CLI" container container get "$CONTAINER_ID" "region=$REGION" -o json)
+  CONTAINER_STATUS=$(jq -r '.status // empty' <<<"$CONTAINER_JSON")
+  CONTAINER_DOMAIN=$(jq -r '.domain_name // .public_endpoint // empty' <<<"$CONTAINER_JSON")
+  case "$CONTAINER_STATUS" in
+    ready)
+      break
+      ;;
+    error | locked)
+      fail "Gateway container deployment failed (status: $CONTAINER_STATUS)"
+      ;;
+  esac
+  if (( attempt < DEPLOY_WAIT_ATTEMPTS )); then
+    sleep "$DEPLOY_WAIT_INTERVAL_SECONDS"
+  fi
+done
 [[ "$CONTAINER_STATUS" == ready ]] || fail "Gateway container is not ready (status: $CONTAINER_STATUS)"
 [[ -n "$CONTAINER_DOMAIN" ]] || fail 'Scaleway returned no public container domain'
 case "$CONTAINER_DOMAIN" in

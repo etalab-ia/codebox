@@ -56,10 +56,6 @@ if [ ! -f "$toolchain_marker" ]; then
 
   test "$(node --version)" = "v${CODEBOX_NODE_VERSION}"
   test "$(npm --version)" = "$CODEBOX_NODE_NPM_VERSION"
-  printf '%s\n' "codebox : installation d'OpenCode ${CODEBOX_OPENCODE_VERSION} avec npm…"
-  npm install --global --prefix /opt/codebox/opencode "@opencode/cli@${CODEBOX_OPENCODE_VERSION}"
-  ln -sf /opt/codebox/opencode/bin/opencode /usr/local/bin/opencode
-  test "$(opencode --version)" = "opencode v$CODEBOX_OPENCODE_VERSION"
   test "$(dpkg-query -W -f='${Version}' chromium)" = "$chromium_package_version"
   test "$(dpkg-query -W -f='${Version}' fonts-liberation)" = "$CODEBOX_FONTS_LIBERATION_VERSION"
   test "$(chromium --version | sed 's/^Chromium //; s/ .*//')" = "$chromium_version"
@@ -68,15 +64,48 @@ if [ ! -f "$toolchain_marker" ]; then
   mv "${toolchain_marker}.tmp" "$toolchain_marker"
 fi
 
+if [ "$(opencode --version 2>/dev/null || true)" != "opencode v${CODEBOX_OPENCODE_VERSION}" ]; then
+  printf '%s\n' "codebox : installation d'OpenCode ${CODEBOX_OPENCODE_VERSION} avec npm…"
+  npm install --global --prefix /opt/codebox/opencode "@opencode/cli@${CODEBOX_OPENCODE_VERSION}"
+  ln -sf /opt/codebox/opencode/bin/opencode /usr/local/bin/opencode
+fi
+test "$(opencode --version)" = "opencode v$CODEBOX_OPENCODE_VERSION"
+
 current_fingerprint=
 if [ -f "$browser_marker" ]; then
   current_fingerprint=$(cat "$browser_marker")
 fi
 if [ -n "${CODEBOX_BROWSER_MCP_FINGERPRINT:-}" ] && [ "$current_fingerprint" != "$CODEBOX_BROWSER_MCP_FINGERPRINT" ]; then
-  printf '%s\n' 'codebox : installation des MCP navigateur avec npm…'
-  for package in ${CODEBOX_BROWSER_MCP_PACKAGES:-}; do
-    npm install --global "$package"
-  done
+  prebaked_list=/var/lib/codebox/prebaked-browser-mcps
+  all_prebaked=0
+  if [ -f "$prebaked_list" ] && [ -n "${CODEBOX_BROWSER_MCP_PACKAGES:-}" ]; then
+    all_prebaked=1
+    for package in ${CODEBOX_BROWSER_MCP_PACKAGES:-}; do
+      if ! grep -Fxq "$package" "$prebaked_list"; then
+        all_prebaked=0
+        break
+      fi
+    done
+    if [ "$all_prebaked" -eq 1 ]; then
+      for binary in ${CODEBOX_BROWSER_MCP_BINARIES:-}; do
+        if ! command -v "$binary" >/dev/null 2>&1; then
+          all_prebaked=0
+          break
+        fi
+      done
+    fi
+  fi
+  if [ "$all_prebaked" -ne 1 ]; then
+    printf '%s\n' 'codebox : installation des MCP navigateur avec npm…'
+    for package in ${CODEBOX_BROWSER_MCP_PACKAGES:-}; do
+      npm install --global --prefix /opt/codebox/browser-mcps-npm --ignore-scripts "$package"
+    done
+    for binary in ${CODEBOX_BROWSER_MCP_BINARIES:-}; do
+      if [ -x "/opt/codebox/browser-mcps-npm/bin/$binary" ]; then
+        ln -sf "/opt/codebox/browser-mcps-npm/bin/$binary" "/usr/local/bin/$binary"
+      fi
+    done
+  fi
   for binary in ${CODEBOX_BROWSER_MCP_BINARIES:-}; do
     command -v "$binary" >/dev/null
   done
