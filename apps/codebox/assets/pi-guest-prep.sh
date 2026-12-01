@@ -18,7 +18,7 @@ fi
 # own template might ship under the default npm prefix.
 if [ "$(pi --version 2>&1 || true)" != "${CODEBOX_PI_VERSION}" ]; then
   printf '%s\n' "codebox : installation de Pi ${CODEBOX_PI_VERSION} avec npm…"
-  npm install --global --prefix /opt/codebox/pi "@earendil-works/pi-coding-agent@${CODEBOX_PI_VERSION}"
+  npm install --global --prefix /opt/codebox/pi --ignore-scripts "@earendil-works/pi-coding-agent@${CODEBOX_PI_VERSION}"
   ln -sf /opt/codebox/pi/bin/pi /usr/local/bin/pi
 fi
 test "$(pi --version 2>&1)" = "${CODEBOX_PI_VERSION}"

@@ -143,7 +143,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     container:
-      image: ubuntu:20.04
+      image: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
       # Explicit resolvers: the runner's embedded container DNS intermittently
       # fails to resolve archive.ubuntu.com (observed 2026-11-11 across several
       # runners), which kills the apt step before any code runs.
@@ -443,16 +443,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release-please.outputs.codebox_server_tag_name }}
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # Scaleway Container Registry login uses the fixed username `nologin`
       # and an API secret key as the password (verified in Scaleway docs).
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: rg.fr-par.scw.cloud/${{ vars.SCW_REGISTRY_NAMESPACE }}
           username: nologin
           password: ${{ secrets.SCW_REGISTRY_SECRET_KEY }}
       - id: image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/codebox-server/Dockerfile

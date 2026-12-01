@@ -56,7 +56,17 @@ type Config struct {
 	// DNSNameserversErr records an invalid CODEBOX_DNS_NAMESERVERS value with
 	// the same deferred-validation contract as StartTimeoutErr.
 	DNSNameserversErr error
-	Username          string
+	// GuestImage and BrowserImage carry optional digest-pinned OCI image
+	// overrides from CODEBOX_GUEST_IMAGE and CODEBOX_BROWSER_IMAGE (#549).
+	GuestImage    string
+	BrowserImage  string
+	GuestImageErr error
+	// NetworkMode selects Microsandbox outbound egress policy (#552):
+	// strict (default allowlist), registries (temporary package-install
+	// allowlist), or open (temporary public internet + webfetch/websearch).
+	NetworkMode    NetworkMode
+	NetworkModeErr error
+	Username       string
 	// Password is the HTTP basic-auth password. It is empty when
 	// OPENCODE_SERVER_PASSWORD was explicitly set to an empty value, which
 	// means "no auth". PasswordSet records whether the variable was present,
@@ -377,6 +387,34 @@ func LoadConfig(lookup EnvLookup) Config {
 			cfg.DNSNameserversErr = err
 		} else {
 			cfg.DNSNameservers = servers
+		}
+	}
+	for _, img := range []struct {
+		key string
+		dst *string
+	}{
+		{"CODEBOX_GUEST_IMAGE", &cfg.GuestImage},
+		{"CODEBOX_BROWSER_IMAGE", &cfg.BrowserImage},
+	} {
+		v, ok := lookup(img.key)
+		if !ok || strings.TrimSpace(v) == "" {
+			continue
+		}
+		trimmed := strings.TrimSpace(v)
+		if err := ValidatePinnedImageRef(trimmed); err != nil {
+			if cfg.GuestImageErr == nil {
+				cfg.GuestImageErr = fmt.Errorf("%s %w", img.key, err)
+			}
+			continue
+		}
+		*img.dst = trimmed
+	}
+	cfg.NetworkMode = NetworkModeStrict
+	if v, ok := lookup("CODEBOX_NETWORK_MODE"); ok && strings.TrimSpace(v) != "" {
+		if mode, err := ParseNetworkMode(v); err != nil {
+			cfg.NetworkModeErr = fmt.Errorf("CODEBOX_NETWORK_MODE : %w", err)
+		} else {
+			cfg.NetworkMode = mode
 		}
 	}
 	if iso, err := ResolveIsolation("", envDefault(lookup, "ISOLATION", string(IsolationFull))); err != nil {

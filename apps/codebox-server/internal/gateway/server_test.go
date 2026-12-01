@@ -777,7 +777,10 @@ func TestTwoTicketsForSameIdentityInSameSecondAreIndependent(t *testing.T) {
 	server, err := NewServer(
 		Config{PublicURL: "https://gateway.test", TicketLifetime: time.Minute, AuditLogger: slog.New(slog.NewJSONHandler(io.Discard, nil))},
 		&fakeProvider{}, store, tokens,
-		NewAttemptStore(time.Minute, 128, time.Now), NewRateLimiter(100, time.Minute, 128, time.Now), time.Now,
+		NewAttemptStore(time.Minute, 128, time.Now),
+		NewRateLimiter(100, time.Minute, 128, time.Now),
+		NewRateLimiter(100, time.Minute, 128, time.Now),
+		time.Now,
 	)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)

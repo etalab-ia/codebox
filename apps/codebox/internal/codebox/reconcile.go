@@ -172,6 +172,11 @@ type InstanceState struct {
 	PortsConfigured bool          `json:"portsConfigured,omitempty"`
 	Ports           []PortMapping `json:"ports,omitempty"`
 	LocalModelPort  int           `json:"localModelPort,omitempty"`
+	// NetworkMode and NetworkAllowedDestinations record the creation-fixed
+	// Microsandbox outbound egress policy (#552). Empty in legacy state files
+	// predating #552.
+	NetworkMode                string   `json:"networkMode,omitempty"`
+	NetworkAllowedDestinations []string `json:"networkAllowedDestinations,omitempty"`
 	// ConfigRevision is the hash of the non-secret desired config that was
 	// applied. Identical revision + healthy guest = no-op.
 	ConfigRevision string `json:"configRevision"`
@@ -223,6 +228,11 @@ type DesiredState struct {
 	PortsConfigured bool
 	Ports           []PortMapping
 	LocalModelPort  int
+	// NetworkMode and NetworkAllowedDestinations are creation-fixed Microsandbox
+	// egress attributes (#552): changing the mode or adding a destination not
+	// allowed at creation requires recreating the sandbox.
+	NetworkMode                NetworkMode
+	NetworkAllowedDestinations []string
 	// CredentialRev is the hash of the desired binding-set descriptor (P09).
 	CredentialRev string
 	// CredentialGeneration is the non-secret rotation marker of the stored
@@ -539,6 +549,15 @@ func (m *MicrosandboxRuntime) Reconcile(ctx context.Context) error {
 	}
 	plan := PlanReconcile(applied, desired, facts)
 	if plan.NeedsRecreate() {
+		// Reconcile revoked bindings before refusing with ErrRecreateNeeded so
+		// withdrawing approval never leaves a revoked proxy registration or
+		// guest-readable secret file active in an existing guest (#552,
+		// docs/engineering-playbook.md §4).
+		if facts.Exists && resolved {
+			if err := m.reconcileRevocationsBeforeRecreate(ctx, bindings, applied, desired, path, facts.Running); err != nil {
+				return err
+			}
+		}
 		return &ErrRecreateNeeded{
 			Instance: m.InstanceName(),
 			Reason:   plan.Reason,
@@ -638,6 +657,8 @@ func (m *MicrosandboxRuntime) Reconcile(ctx context.Context) error {
 	// invisible forever — and the state file would attest it was applied.
 	if !plan.CreatesInstance() && applied != nil {
 		st.CPUs, st.MemoryMB = applied.CPUs, applied.MemoryMB
+		st.NetworkMode = applied.NetworkMode
+		st.NetworkAllowedDestinations = append([]string(nil), applied.NetworkAllowedDestinations...)
 	}
 	if err := WriteInstanceState(DefaultFS, path, st); err != nil {
 		return fmt.Errorf("enregistrement du journal de mise à jour de %s : %w", m.InstanceName(), err)
@@ -692,18 +713,29 @@ func (m *MicrosandboxRuntime) desiredState(resolved bool, bindings []resolvedBin
 	// remote servers but not the OpenCode-only browser profile, so the image and
 	// guest profile must be derived from that same selection.
 	applicableMCPs := m.msbApplicableMCPs()
+	image := msbImageForConfig(m.cfg, applicableMCPs)
+	netMode := m.cfg.NetworkMode.Effective()
+	var netAllowed []string
+	if netMode != NetworkModeOpen {
+		netAllowed = msbAllowedDestinationKeys(msbStrictAllowedDestinations(image, m.cfg.Providers, bindingsMetadata(bindings), applicableMCPs))
+		if !resolved && applied != nil && applied.NetworkMode == string(netMode) && len(applied.NetworkAllowedDestinations) > 0 {
+			netAllowed = append([]string(nil), applied.NetworkAllowedDestinations...)
+		}
+	}
 	d := DesiredState{
-		Instance:        m.InstanceName(),
-		Isolation:       m.cfg.Isolation,
-		Harness:         m.cfg.EffectiveHarness(),
-		Image:           msbImageForMCPs(applicableMCPs),
-		Username:        m.cfg.Username,
-		CPUs:            m.cfg.CPUs,
-		MemoryMB:        m.cfg.MemoryMB,
-		Ports:           append([]PortMapping(nil), m.cfg.Ports...),
-		PortsConfigured: m.cfg.PortsConfigured,
-		LocalModelPort:  localModelPortFor(m.cfg.Providers),
-		MCPConnectors:   append([]string(nil), m.OpenCodeOverlay.MCPConnectors...),
+		Instance:                   m.InstanceName(),
+		Isolation:                  m.cfg.Isolation,
+		Harness:                    m.cfg.EffectiveHarness(),
+		Image:                      image,
+		Username:                   m.cfg.Username,
+		CPUs:                       m.cfg.CPUs,
+		MemoryMB:                   m.cfg.MemoryMB,
+		Ports:                      append([]PortMapping(nil), m.cfg.Ports...),
+		PortsConfigured:            m.cfg.PortsConfigured,
+		LocalModelPort:             localModelPortFor(m.cfg.Providers),
+		NetworkMode:                netMode,
+		NetworkAllowedDestinations: netAllowed,
+		MCPConnectors:              append([]string(nil), m.OpenCodeOverlay.MCPConnectors...),
 	}
 	if m.cfg.Isolation == IsolationFull {
 		d.StatusBarDigest = statusBarDigest(m.cfg.EffectiveHarness(), m.cfg)
@@ -748,23 +780,25 @@ func (m *MicrosandboxRuntime) desiredState(resolved bool, bindings []resolvedBin
 
 func (d DesiredState) toState() InstanceState {
 	return InstanceState{
-		SchemaVersion:    instanceStateSchemaVersion,
-		Instance:         d.Instance,
-		Isolation:        string(d.Isolation),
-		Image:            d.Image,
-		GuestProfile:     d.GuestProfile,
-		Harness:          string(d.Harness),
-		CPUs:             d.CPUs,
-		MemoryMB:         d.MemoryMB,
-		PortsConfigured:  d.PortsConfigured,
-		Ports:            append([]PortMapping(nil), d.Ports...),
-		LocalModelPort:   d.LocalModelPort,
-		ConfigRevision:   d.ConfigRevision(),
-		GitHubOrigin:     d.GitHubOrigin,
-		CredentialRev:    d.CredentialRev,
-		CredentialGen:    credentialGenJSON(d.CredentialGeneration),
-		BoundCredentials: append([]string(nil), d.BoundCredentials...),
-		StatusBarDigest:  d.StatusBarDigest,
+		SchemaVersion:              instanceStateSchemaVersion,
+		Instance:                   d.Instance,
+		Isolation:                  string(d.Isolation),
+		Image:                      d.Image,
+		GuestProfile:               d.GuestProfile,
+		Harness:                    string(d.Harness),
+		CPUs:                       d.CPUs,
+		MemoryMB:                   d.MemoryMB,
+		PortsConfigured:            d.PortsConfigured,
+		Ports:                      append([]PortMapping(nil), d.Ports...),
+		LocalModelPort:             d.LocalModelPort,
+		NetworkMode:                string(d.NetworkMode),
+		NetworkAllowedDestinations: append([]string(nil), d.NetworkAllowedDestinations...),
+		ConfigRevision:             d.ConfigRevision(),
+		GitHubOrigin:               d.GitHubOrigin,
+		CredentialRev:              d.CredentialRev,
+		CredentialGen:              credentialGenJSON(d.CredentialGeneration),
+		BoundCredentials:           append([]string(nil), d.BoundCredentials...),
+		StatusBarDigest:            d.StatusBarDigest,
 	}
 }
 
@@ -823,7 +857,54 @@ func creationFixedReasons(applied *InstanceState, desired DesiredState) []string
 	if portMappingsChanged(applied.PortsConfigured, applied.Ports, desired.Ports, desired.PortsConfigured) {
 		reasons = append(reasons, "les ports publiés Microsandbox ont changé")
 	}
+	reasons = append(reasons, networkPolicyCreationFixedReasons(applied, desired)...)
 	return reasons
+}
+
+func networkPolicyCreationFixedReasons(applied *InstanceState, desired DesiredState) []string {
+	if applied == nil || applied.NetworkMode == "" {
+		return nil
+	}
+	desiredMode := desired.NetworkMode.Effective()
+	if applied.NetworkMode != string(desiredMode) {
+		return []string{fmt.Sprintf("le mode réseau de la sandbox a changé (%s -> %s)", applied.NetworkMode, desiredMode)}
+	}
+	if desiredMode != NetworkModeOpen && hasAddedDestinations(applied.NetworkAllowedDestinations, desired.NetworkAllowedDestinations) {
+		return []string{"une nouvelle destination réseau autorisée a été ajoutée à la sandbox"}
+	}
+	return nil
+}
+
+// reconcileRevocationsBeforeRecreate applies revoked proxy registrations and
+// guest-readable secret file removals before a fail-closed ErrRecreateNeeded
+// gate returns (docs/engineering-playbook.md §4). Proxy metadata refresh runs
+// when CredentialRev changed; guest-readable file reconciliation runs
+// independently whenever the guest is running because
+// resolveProjectSecretBindings excludes guest-readable deliveries from proxy
+// bindings (so their revocation does not change CredentialRev).
+func (m *MicrosandboxRuntime) reconcileRevocationsBeforeRecreate(ctx context.Context, bindings []resolvedBinding, applied *InstanceState, desired DesiredState, statePath string, running bool) error {
+	if applied == nil || applied.CredentialRev != desired.CredentialRev {
+		if err := withHostSecrets(bindings, func() error {
+			return m.applyReconcileOp(ctx, OpRefreshCredentials, bindings)
+		}); err != nil {
+			return err
+		}
+		if applied != nil {
+			updated := *applied
+			updated.CredentialRev = desired.CredentialRev
+			updated.CredentialGen = credentialGenJSON(desired.CredentialGeneration)
+			updated.BoundCredentials = append([]string(nil), desired.BoundCredentials...)
+			if err := WriteInstanceState(DefaultFS, statePath, updated); err != nil {
+				return fmt.Errorf("enregistrement de la révocation des identifiants de %s : %w", m.InstanceName(), err)
+			}
+		}
+	}
+	if running {
+		if err := m.syncProjectSecretDelivery(ctx, bindings); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // creationFixedChanged reports whether the instance was created with an
@@ -1034,14 +1115,23 @@ func (m *MicrosandboxRuntime) Recreate(ctx context.Context) error {
 	if err := os.Remove(ApplyRecordPath(m.stateDirOrDefault(), m.InstanceName())); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("nettoyage de l'historique de récupération de %s : %w", m.InstanceName(), err)
 	}
+	statePath := instanceStatePath(DefaultStateDir(), m.InstanceName())
+	state := m.desiredState(true, bindings, nil).toState()
+	// Record the creation-fixed attributes before Start creates the sandbox so
+	// even a post-create failure cannot leave an untracked --network open
+	// instance behind (#552).
+	pendingState := state
+	pendingState.Pending = opsToJournal([]ReconcileOp{OpCreate})
+	if err := WriteInstanceState(DefaultFS, statePath, pendingState); err != nil {
+		return fmt.Errorf("enregistrement du journal de recréation de %s : %w", m.InstanceName(), err)
+	}
 	if err := m.Start(ctx); err != nil {
 		return err
 	}
 	// The recreated instance has the requested creation-fixed settings. Store
 	// them as applied state so the next reconcile compares against this build,
 	// rather than treating the running guest as an untracked legacy instance.
-	state := m.desiredState(true, bindings, nil).toState()
-	if err := WriteInstanceState(DefaultFS, instanceStatePath(DefaultStateDir(), m.InstanceName()), state); err != nil {
+	if err := WriteInstanceState(DefaultFS, statePath, state); err != nil {
 		return fmt.Errorf("enregistrement de l'état recréé de %s : %w", m.InstanceName(), err)
 	}
 	fmt.Printf("%s recréée.\n", m.InstanceName())

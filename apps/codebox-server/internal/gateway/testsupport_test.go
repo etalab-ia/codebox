@@ -175,6 +175,7 @@ func newTestServer(t *testing.T, identity Identity) *testServer {
 		provider, store, tokens,
 		NewAttemptStore(10*time.Minute, 128, time.Now),
 		NewRateLimiter(1000, time.Minute, 1024, time.Now),
+		NewRateLimiter(1000, time.Minute, 1024, time.Now),
 		time.Now,
 	)
 	if err != nil {
