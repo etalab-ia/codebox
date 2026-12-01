@@ -1,0 +1,64 @@
+name: msb-kvm-smoke
+
+# Hosted Linux x86_64 libkrun microVM smoke test using GitHub-hosted
+# ubuntu-24.04 nested KVM (/dev/kvm). Exercises managed Microsandbox runtime
+# download, real microVM boot, sealed workspace .env exclusion, real
+# AttachInteractive PTY roundtrip, and stop/restart persistence.
+#
+# Note: Linux KVM smoke proves Linux x86_64/KVM behavior only; it does not
+# qualify macOS Hypervisor.framework/kqueue, Linux arm64, or Windows WHP.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * *'
+  pull_request:
+    paths:
+      - '.github/workflows/msb-kvm-smoke.yml'
+      - 'apps/codebox/internal/codebox/msb_hardware_*'
+      - 'apps/codebox/internal/codebox/msb_runtime_*'
+      - 'apps/codebox/internal/codebox/microsandbox*'
+      - 'apps/codebox/internal/codebox/workspace_sealed.go'
+      - 'apps/codebox/go.mod'
+      - 'apps/codebox/go.sum'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: msb-kvm-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kvm-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Enable /dev/kvm access on hosted ubuntu-24.04
+        run: |
+          set -euo pipefail
+          if [ ! -e /dev/kvm ]; then
+            printf '::error::/dev/kvm is absent on runner %s (%s)\n' "${RUNNER_NAME:-unknown}" "$(uname -m)"
+            exit 1
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm -a -w /dev/kvm
+          ls -la /dev/kvm
+          printf 'Hosted KVM smoke runner: %s / %s\n' "$(uname -m)" "$(uname -r)"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: apps/codebox/go.mod
+          cache: true
+          cache-dependency-path: apps/codebox/go.sum
+
+      - name: Run real Microsandbox libkrun KVM smoke test
+        env:
+          CODEBOX_MSB_HARDWARE_QUALIFICATION: "1"
+          MSB_BACKEND: local
+        run: go -C apps/codebox test ./internal/codebox -run '^TestMSBHardwareQualification$' -count=1 -v -timeout=10m
