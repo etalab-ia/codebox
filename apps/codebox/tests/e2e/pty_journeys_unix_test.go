@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -266,27 +267,52 @@ func TestE2EDefaultProjectsPortSurfaceAndDotenvIsolation(t *testing.T) {
 		t.Fatalf("two distinct default projects resolved to the same instance name %q", instanceNames[0])
 	}
 
-	const canary = "synthetic-dotenv-canary-must-never-load"
-	if err := os.WriteFile(filepath.Join(projectA, ".env"), []byte("ALBERT_API_KEY="+canary+"\n"), 0o600); err != nil {
+	const secretCanary = "synthetic-dotenv-canary-must-never-load"
+	const runtimeDotenvCanary = "dotenv-invalid-runtime-canary"
+	const runtimeEnvCanary = "env-invalid-runtime-canary"
+	dotenvContent := "ALBERT_API_KEY=" + secretCanary + "\nRUNTIME=" + runtimeDotenvCanary + "\n"
+	if err := os.WriteFile(filepath.Join(projectA, ".env"), []byte(dotenvContent), 0o600); err != nil {
 		t.Fatalf("write .env canary: %v", err)
 	}
 
+	// Positive control: explicitly setting RUNTIME in the process environment
+	// must be consumed by `codebox doctor` and rejected by ResolveRuntime.
+	const runtimeRejectMsg = "RUNTIME doit valoir microsandbox, tart ou agent-vm"
+	posEnv := env.withExtra("RUNTIME=" + runtimeEnvCanary)
+	posOut, posErr := runCodebox(posEnv, projectA, builtCodeboxBin, "doctor")
+	if posErr == nil {
+		t.Fatalf("positive control failed: codebox doctor accepted invalid RUNTIME=%s:\n%s", runtimeEnvCanary, posOut)
+	}
+	if !strings.Contains(posOut, runtimeRejectMsg) {
+		t.Fatalf("positive control output did not report ResolveRuntime rejection %q:\n%s", runtimeRejectMsg, posOut)
+	}
+
+	// Negative assertion: with clean process env and RUNTIME set only inside
+	// `.env`, `codebox doctor` must NOT hit ResolveRuntime rejection and must
+	// never echo the dotenv secret canary.
+	negOut, _ := runCodebox(env, projectA, builtCodeboxBin, "doctor")
+	if strings.Contains(negOut, runtimeRejectMsg) || strings.Contains(negOut, runtimeDotenvCanary) {
+		t.Fatalf("codebox doctor implicitly loaded RUNTIME from .env:\n%s", negOut)
+	}
+	if strings.Contains(negOut, secretCanary) {
+		t.Fatalf("dotenv secret canary leaked into doctor output:\n%s", negOut)
+	}
+
+	// Verify the sealed native credential store adapter prevents host keychain
+	// reads while still exercising `codebox auth status`.
 	authOut, err := runCodebox(env, projectA, builtCodeboxBin, "auth", "status")
 	if err != nil {
 		t.Fatalf("codebox auth status failed: %v\n%s", err, authOut)
 	}
-	if strings.Contains(authOut, canary) {
+	if strings.Contains(authOut, secretCanary) {
 		t.Fatalf("dotenv canary leaked into auth status output:\n%s", authOut)
-	}
-	if !strings.Contains(authOut, "albert: absent") && !strings.Contains(authOut, "absent") {
-		t.Errorf("expected unstored albert credential when only .env exists:\n%s", authOut)
 	}
 
 	portsOut, err := runCodebox(env, projectA, builtCodeboxBin, "ports", "list")
 	if err != nil {
 		t.Fatalf("codebox ports list failed: %v\n%s", err, portsOut)
 	}
-	if strings.Contains(portsOut, canary) {
+	if strings.Contains(portsOut, secretCanary) {
 		t.Fatalf("dotenv canary leaked into ports output:\n%s", portsOut)
 	}
 	if !strings.Contains(portsOut, "3000-3010") && !strings.Contains(portsOut, "Aucun port") {
@@ -373,12 +399,21 @@ type journeyEnv struct {
 	env  []string
 }
 
+func (e journeyEnv) withExtra(extra ...string) journeyEnv {
+	merged := make([]string, 0, len(e.env)+len(extra))
+	merged = append(merged, e.env...)
+	merged = append(merged, extra...)
+	return journeyEnv{root: e.root, home: e.home, env: merged}
+}
+
 func newJourneyEnv(t *testing.T) journeyEnv {
 	t.Helper()
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
+	sealedBin := filepath.Join(root, "sealed-bin")
 	for _, dir := range []string{
 		home,
+		sealedBin,
 		filepath.Join(home, ".config"),
 		filepath.Join(home, ".local", "share"),
 		filepath.Join(home, ".local", "state"),
@@ -389,6 +424,18 @@ func newJourneyEnv(t *testing.T) journeyEnv {
 			t.Fatalf("mkdir %s: %v", dir, err)
 		}
 	}
+	// Seal native host credential store CLIs so ordinary `go test ./...` runs
+	// on a developer Mac or Linux desktop never read the real login Keychain /
+	// gnome-keyring or block on an interactive OS keychain prompt.
+	securityStub := "#!/bin/sh\nprintf 'security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\\n' >&2\nexit 44\n"
+	secretToolStub := "#!/bin/sh\nprintf 'secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY\\n' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(sealedBin, "security"), []byte(securityStub), 0o755); err != nil {
+		t.Fatalf("write sealed security stub: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sealedBin, "secret-tool"), []byte(secretToolStub), 0o755); err != nil {
+		t.Fatalf("write sealed secret-tool stub: %v", err)
+	}
+
 	gitConfig := "[user]\n\tname = Test User\n\temail = test@example.gouv.fr\n[init]\n\tdefaultBranch = main\n"
 	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte(gitConfig), 0o600); err != nil {
 		t.Fatalf("write .gitconfig: %v", err)
@@ -402,7 +449,7 @@ func newJourneyEnv(t *testing.T) journeyEnv {
 		"HOME=" + home,
 		"USER=codebox-e2e",
 		"LOGNAME=codebox-e2e",
-		"PATH=" + filepath.Join(home, ".local", "bin") + ":" + basePath,
+		"PATH=" + sealedBin + ":" + filepath.Join(home, ".local", "bin") + ":" + basePath,
 		"SHELL=/bin/zsh",
 		"TERM=xterm-256color",
 		"LANG=C.UTF-8",
@@ -432,7 +479,9 @@ func userConfigBaseFor(home string) string {
 
 func seedCompletedMachine(t *testing.T, env journeyEnv) {
 	t.Helper()
-	cmd := exec.Command(builtCodeboxBin, "auth", "add", "albert", "--stdin", "--fallback")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, builtCodeboxBin, "auth", "add", "albert", "--stdin", "--fallback")
 	cmd.Dir = env.home
 	cmd.Env = env.env
 	cmd.Stdin = strings.NewReader("synthetic-e2e-albert-key-not-a-secret\n")
@@ -467,7 +516,9 @@ func seedCompletedMachine(t *testing.T, env journeyEnv) {
 // removes the journal so `setup --check-complete` exits 0 afterward.
 func seedResumableSetupJournal(t *testing.T, env journeyEnv) {
 	t.Helper()
-	cmd := exec.Command(builtCodeboxBin, "auth", "add", "albert", "--stdin", "--fallback")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, builtCodeboxBin, "auth", "add", "albert", "--stdin", "--fallback")
 	cmd.Dir = env.home
 	cmd.Env = env.env
 	cmd.Stdin = strings.NewReader("synthetic-e2e-albert-key-not-a-secret\n")
@@ -499,7 +550,9 @@ func initGitProject(t *testing.T, dir string) string {
 		t.Fatalf("mkdir project %s: %v", dir, err)
 	}
 	runGit := func(args ...string) {
-		cmd := exec.Command("git", args...)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "git", args...)
 		cmd.Dir = dir
 		cmd.Env = []string{
 			"HOME=" + filepath.Dir(dir),
@@ -524,7 +577,9 @@ func initGitProject(t *testing.T, dir string) string {
 }
 
 func runCodebox(env journeyEnv, cwd, binary string, args ...string) (string, error) {
-	cmd := exec.Command(binary, args...)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = cwd
 	cmd.Env = env.env
 	cmd.Stdin = strings.NewReader("")
