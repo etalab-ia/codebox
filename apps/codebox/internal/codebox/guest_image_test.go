@@ -1,6 +1,7 @@
 package codebox
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -173,5 +174,139 @@ func TestGuestPrepSkipsNetworkInstallsOnPrebakedImage(t *testing.T) {
 	}
 	if strings.TrimSpace(string(gotMarker)) != "fp-browser" {
 		t.Fatalf("browser-mcps-ready = %q, want %q", strings.TrimSpace(string(gotMarker)), "fp-browser")
+	}
+}
+
+func TestBrowserGuestPrepReconcilesStalePrebakedOpenCodeAndMCPs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX guest prep script runs inside Linux microVMs")
+	}
+	tmp := t.TempDir()
+	stateDir := filepath.Join(tmp, "var-lib-codebox")
+	optDir := filepath.Join(tmp, "opt-codebox")
+	usrLocalBin := filepath.Join(tmp, "usr-local-bin")
+	toolBin := filepath.Join(tmp, "tool-bin")
+	homeDir := filepath.Join(tmp, "home")
+	for _, d := range []string{stateDir, filepath.Join(optDir, "opencode-prebaked", "bin"), filepath.Join(optDir, "browser-mcps", "node_modules", ".bin"), usrLocalBin, toolBin, homeDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Prebaked markers with older versions than the CLI requires.
+	if err := os.WriteFile(filepath.Join(stateDir, "toolchain-ready"), []byte("prebaked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDir, "prebaked-browser-mcps"), []byte("chrome-devtools-mcp@1.0.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Stale prebaked OpenCode and browser MCP symlinks under /usr/local/bin.
+	prebakedOC := filepath.Join(optDir, "opencode-prebaked", "bin", "opencode")
+	if err := os.WriteFile(prebakedOC, []byte("#!/bin/sh\necho 'opencode v0.0.1-stale'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(prebakedOC, filepath.Join(usrLocalBin, "opencode")); err != nil {
+		t.Fatal(err)
+	}
+	prebakedMCP := filepath.Join(optDir, "browser-mcps", "node_modules", ".bin", "chrome-devtools-mcp")
+	if err := os.WriteFile(prebakedMCP, []byte("#!/bin/sh\necho stale-mcp\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(prebakedMCP, filepath.Join(usrLocalBin, "chrome-devtools-mcp")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fake npm enforces private --prefix (fails with EEXIST if called without
+	// --prefix, reproducing npm refusing to overwrite non-npm symlinks in
+	// /usr/local/bin) and installs the requested binary into <prefix>/bin/.
+	npmLog := filepath.Join(tmp, "npm.log")
+	fakeNPM := fmt.Sprintf(`#!/bin/sh
+set -eu
+printf '%%s\n' "$*" >> %q
+prefix=""
+pkg=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --prefix)
+      prefix="$2"
+      shift 2
+      ;;
+    -*)
+      shift
+      ;;
+    install)
+      shift
+      ;;
+    *)
+      pkg="$1"
+      shift
+      ;;
+  esac
+done
+if [ -z "$prefix" ]; then
+  echo "npm ERR! EEXIST: file already exists in /usr/local/bin" >&2
+  exit 1
+fi
+mkdir -p "$prefix/bin"
+case "$pkg" in
+  @opencode/cli@*)
+    ver="${pkg#@opencode/cli@}"
+    printf '#!/bin/sh\necho "opencode v%%s"\n' "$ver" > "$prefix/bin/opencode"
+    chmod 0755 "$prefix/bin/opencode"
+    ;;
+  chrome-devtools-mcp@*)
+    printf '#!/bin/sh\necho upgraded-mcp\n' > "$prefix/bin/chrome-devtools-mcp"
+    chmod 0755 "$prefix/bin/chrome-devtools-mcp"
+    ;;
+esac
+`, npmLog)
+	if err := os.WriteFile(filepath.Join(toolBin, "npm"), []byte(fakeNPM), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(toolBin, "git"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	script := strings.NewReplacer(
+		"/var/lib/codebox", stateDir,
+		"/opt/codebox", optDir,
+		"/usr/local/bin", usrLocalBin,
+	).Replace(browserGuestPrepScript)
+
+	cmd := exec.Command("/bin/sh", "-c", script)
+	cmd.Env = []string{
+		"PATH=" + usrLocalBin + ":" + toolBin + ":/usr/bin:/bin",
+		"HOME=" + homeDir,
+		"CODEBOX_OPENCODE_VERSION=" + OpenCodeVersion,
+		"CODEBOX_BROWSER_MCP_PACKAGES=chrome-devtools-mcp@1.10.1",
+		"CODEBOX_BROWSER_MCP_BINARIES=chrome-devtools-mcp",
+		"CODEBOX_BROWSER_MCP_FINGERPRINT=fp-browser-upgraded",
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("browser-guest-prep.sh failed reconciling stale prebaked image: %v\noutput:\n%s", err, out)
+	}
+
+	// Verify OpenCode was upgraded and now reports the managed version.
+	ocOut, err := exec.Command(filepath.Join(usrLocalBin, "opencode"), "--version").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(ocOut)) != "opencode v"+OpenCodeVersion {
+		t.Fatalf("upgraded opencode --version = %q (err=%v), want %q", strings.TrimSpace(string(ocOut)), err, "opencode v"+OpenCodeVersion)
+	}
+	// Verify chrome-devtools-mcp symlink was atomically pointed at the private npm prefix.
+	mcpOut, err := exec.Command(filepath.Join(usrLocalBin, "chrome-devtools-mcp")).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(mcpOut)) != "upgraded-mcp" {
+		t.Fatalf("upgraded chrome-devtools-mcp = %q (err=%v), want upgraded-mcp", strings.TrimSpace(string(mcpOut)), err)
+	}
+	logBytes, err := os.ReadFile(npmLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logStr := string(logBytes)
+	if !strings.Contains(logStr, "--prefix "+filepath.Join(optDir, "opencode")) {
+		t.Fatalf("expected npm to upgrade OpenCode in private prefix; log:\n%s", logStr)
+	}
+	if !strings.Contains(logStr, "--prefix "+filepath.Join(optDir, "browser-mcps-npm")) {
+		t.Fatalf("expected npm to upgrade browser MCP in private prefix; log:\n%s", logStr)
 	}
 }
