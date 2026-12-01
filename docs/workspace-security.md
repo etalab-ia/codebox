@@ -43,4 +43,4 @@ Le scan de démarrage n'est plus une frontière de sécurité : il reste un **co
 
 **Tart et agent-vm montent toujours le workspace** : le modèle scellé ne s'y applique pas, et le scan y garde son rôle bloquant. Pour un projet qui doit exposer le checkout à l'invité, l'un de ces runtimes reste le choix explicite.
 
-Les serveurs de dev lancés par l'agent sur les ports **3000-3010** sont accessibles depuis le navigateur de l'hôte : `http://localhost:3000`, etc. pour Microsandbox. Avec Tart, la VM macOS est une machine à part entière sur le réseau NAT : les previews et le TUI OpenCode utilisent l'adresse de la VM, par exemple `open "http://$(tart ip opencode-tahoe-base-latest):3000"`.
+Sur Microsandbox, aucun port de preview n'est publié par défaut : ajoutez les ports voulus à la demande avec `codebox ports add <port>` pour joindre les serveurs de dev depuis le navigateur du poste (`http://localhost:3000`, etc.). Avec Tart, la VM macOS est une machine à part entière sur le réseau NAT : les previews et le TUI OpenCode utilisent l'adresse de la VM, par exemple `open "http://$(tart ip opencode-tahoe-base-latest):3000"`.

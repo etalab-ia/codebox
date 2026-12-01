@@ -27,7 +27,7 @@ full (défaut) : terminal hôte ──> TUI OpenCode dans l'invité
                                   aucun port serveur OpenCode hôte (4096)
 
 backend (explicite) : TUI hôte ──> 127.0.0.1:4096 ──> opencode serve dans l'invité
-                                  previews invitées : 127.0.0.1:3000-3010
+                                  previews invitées : à la demande (`codebox ports add`)
 ```
 
 Ce n'est **pas un produit** : c'est un terrain de jeu pour mesurer l'UX (latence, reconnexion, persistance de session, previews web) et comparer les frontières d'isolation.

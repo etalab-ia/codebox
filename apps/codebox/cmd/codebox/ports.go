@@ -24,12 +24,8 @@ func portsCommand(args []string) (int, error) {
 		if err := codebox.ValidatePortMappings(pm.Ports); err != nil {
 			return 1, fmt.Errorf("configuration des ports du projet invalide : %w", err)
 		}
-		if pm.Ports == nil {
-			fmt.Println("Configuré : la redirection d'aperçu par défaut héritée transfère 3000-3010 (TCP, loopback)")
-			return 0, nil
-		}
 		if len(pm.Ports) == 0 {
-			fmt.Println("Aucun port d'aperçu configuré")
+			fmt.Println("Aucun port d'aperçu publié par défaut. Ajoutez-en un à la demande avec 'codebox ports add <port>'.")
 			return 0, nil
 		}
 		for _, p := range pm.Ports {

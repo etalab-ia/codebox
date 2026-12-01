@@ -851,13 +851,15 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 
 func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 	out := captureStdout(t, func() { usage() })
-	for _, hidden := range []string{"\n  secrets ", "\n  import ", "\n  ports ", "\n  models ", "import-env"} {
+	for _, hidden := range []string{"\n  secrets ", "\n  import ", "\n  models ", "import-env"} {
 		if strings.Contains(out, hidden) {
 			t.Errorf("default usage() must hide %q, got:\n%s", hidden, out)
 		}
 	}
-	if !strings.Contains(out, "\n  stats ") {
-		t.Errorf("default usage() should list stats command, got:\n%s", out)
+	for _, visible := range []string{"\n  stats ", "\n  ports "} {
+		if !strings.Contains(out, visible) {
+			t.Errorf("default usage() should list %q, got:\n%s", visible, out)
+		}
 	}
 	// Hidden compatibility commands remain directly invocable.
 	for _, args := range [][]string{
@@ -870,5 +872,51 @@ func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 		if _, err := parseArgs(args); err != nil {
 			t.Errorf("hidden compatibility command %v failed to parse: %v", args, err)
 		}
+	}
+}
+
+func TestPortsListDefaultShowsOnDemandMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		manifest codebox.ProjectManifest
+	}{
+		{
+			name:     "unset ports",
+			manifest: codebox.ProjectManifest{Runtime: "microsandbox", Isolation: "full"},
+		},
+		{
+			name:     "explicitly empty ports",
+			manifest: codebox.ProjectManifest{Runtime: "microsandbox", Isolation: "full", PortsConfigured: true},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(dir), tc.manifest); err != nil {
+				t.Fatal(err)
+			}
+			origWD, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chdir(dir); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+			var code int
+			var cmdErr error
+			out := captureStdout(t, func() {
+				code, cmdErr = portsCommand([]string{"list"})
+			})
+			if code != 0 || cmdErr != nil {
+				t.Fatalf("portsCommand(list) = (%d, %v), want (0, nil)", code, cmdErr)
+			}
+			if strings.Contains(out, "3000-3010") {
+				t.Fatalf("ports list must not claim default 3000-3010 range, got: %q", out)
+			}
+			if !strings.Contains(out, "codebox ports add") {
+				t.Fatalf("ports list should guide user to codebox ports add, got: %q", out)
+			}
+		})
 	}
 }

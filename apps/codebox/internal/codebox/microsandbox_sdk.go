@@ -170,14 +170,12 @@ func mustAsset(name string) string {
 }
 
 func msbPortMappings(isolation Isolation) map[uint16]uint16 {
-	ports := make(map[uint16]uint16, 12)
+	ports := make(map[uint16]uint16, 1)
 	// Full mode runs the TUI in the guest and has no OpenCode HTTP server.
 	// Keep the server port only for backend mode, where the host TUI attaches.
+	// Preview ports are published on demand via `codebox ports add` (#562).
 	if isolation == IsolationBackend {
 		ports[DefaultPort] = DefaultPort
-	}
-	for p := uint16(3000); p <= 3010; p++ {
-		ports[p] = p
 	}
 	return ports
 }
@@ -187,11 +185,7 @@ func msbProjectPortBindings(configured []PortMapping, portsConfigured bool, isol
 	if isolation == IsolationBackend {
 		bindings = append(bindings, msb.PortBinding{Bind: "127.0.0.1", HostPort: uint16(DefaultPort), GuestPort: uint16(DefaultPort)})
 	}
-	if !portsConfigured {
-		for p := uint16(3000); p <= 3010; p++ {
-			bindings = append(bindings, msb.PortBinding{Bind: "127.0.0.1", HostPort: p, GuestPort: p})
-		}
-	} else {
+	if portsConfigured {
 		for _, port := range configured {
 			bindings = append(bindings, msb.PortBinding{Bind: "127.0.0.1", HostPort: port.Host, GuestPort: port.Guest})
 		}

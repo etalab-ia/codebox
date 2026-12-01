@@ -575,10 +575,11 @@ func TestDispatcherCheckDoesNotProbeLegacyPortRange(t *testing.T) {
 
 type fakeConcurrentMSBBackend struct {
 	fakeBackend
-	own        string
-	running    []string
-	portsByIns map[string][]PortMapping
-	portsErr   error
+	own              string
+	running          []string
+	stoppedInstances []string
+	portsByIns       map[string][]PortMapping
+	portsErr         error
 }
 
 func (f *fakeConcurrentMSBBackend) InstanceName() string { return f.own }
@@ -587,7 +588,10 @@ func (f *fakeConcurrentMSBBackend) RunningInstances(context.Context) ([]string, 
 	return append([]string(nil), f.running...), nil
 }
 
-func (f *fakeConcurrentMSBBackend) StopInstance(context.Context, string) error { return nil }
+func (f *fakeConcurrentMSBBackend) StopInstance(_ context.Context, name string) error {
+	f.stoppedInstances = append(f.stoppedInstances, name)
+	return nil
+}
 
 func (f *fakeConcurrentMSBBackend) InstancePortMappings(_ context.Context, name string) ([]PortMapping, error) {
 	if f.portsErr != nil {
@@ -660,30 +664,134 @@ func TestDispatcherPrepareConcurrentMicrosandboxProjects(t *testing.T) {
 		}
 	})
 
-	t.Run("overlapping host ports report conflicting instance and port range", func(t *testing.T) {
+	t.Run("two default full-mode Microsandbox projects run concurrently without port conflict", func(t *testing.T) {
 		legacyPorts := make([]PortMapping, 0, 11)
 		for p := uint16(3000); p <= 3010; p++ {
 			legacyPorts = append(legacyPorts, PortMapping{Host: p, Guest: p})
 		}
 		msb := &fakeConcurrentMSBBackend{
 			fakeBackend: fakeBackend{id: RuntimeMicrosandbox},
+			own:         "cb-proj-b-22222",
 			running:     []string{"cb-proj-a-11111"},
 			portsByIns: map[string][]PortMapping{
 				"cb-proj-a-11111": legacyPorts,
 			},
 		}
-		cfg := Config{Isolation: IsolationFull} // !PortsConfigured -> legacy 3000-3010
+		cfg := Config{Isolation: IsolationFull} // default: no preview ports configured
 		d := NewDispatcherWith(cfg, map[Runtime]Backend{
 			RuntimeMicrosandbox: msb,
 			RuntimeTart:         &fakeBackend{id: RuntimeTart},
 			RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
 		})
+		if err := d.Prepare(context.Background(), RuntimeMicrosandbox); err != nil {
+			t.Fatalf("Prepare for default full-mode Microsandbox project must not collide with another running project, got: %v", err)
+		}
+	})
+
+	t.Run("overlapping host ports report conflicting instance, project name, and port range", func(t *testing.T) {
+		explicitPorts := make([]PortMapping, 0, 11)
+		for p := uint16(3000); p <= 3010; p++ {
+			explicitPorts = append(explicitPorts, PortMapping{Host: p, Guest: p})
+		}
+		msb := &fakeConcurrentMSBBackend{
+			fakeBackend: fakeBackend{id: RuntimeMicrosandbox},
+			own:         "cb-proj-b-22222",
+			running:     []string{"cb-proj-a-11111"},
+			portsByIns: map[string][]PortMapping{
+				"cb-proj-a-11111": explicitPorts,
+			},
+		}
+		cfg := Config{
+			Isolation:       IsolationFull,
+			PortsConfigured: true,
+			Ports:           explicitPorts,
+		}
+		d := NewDispatcherWith(cfg, map[Runtime]Backend{
+			RuntimeMicrosandbox: msb,
+			RuntimeTart:         &fakeBackend{id: RuntimeTart},
+			RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
+		})
+		d.ProjectName = "mon-projet"
 		err := d.Prepare(context.Background(), RuntimeMicrosandbox)
 		if err == nil {
 			t.Fatal("Prepare must reject overlapping host ports")
 		}
 		if !strings.Contains(err.Error(), "cb-proj-a-11111") || !strings.Contains(err.Error(), "3000-3010") || !strings.Contains(err.Error(), "codebox ports") {
 			t.Fatalf("unexpected port conflict message: %v", err)
+		}
+		if !strings.Contains(err.Error(), "mon-projet") || strings.Contains(err.Error(), "démarrer microsandbox") {
+			t.Fatalf("conflict error must name the project instead of microsandbox: %v", err)
+		}
+	})
+
+	t.Run("ConfirmStopConflict uses project name and stops conflicting instance only when confirmed", func(t *testing.T) {
+		msb := &fakeConcurrentMSBBackend{
+			fakeBackend: fakeBackend{id: RuntimeMicrosandbox},
+			own:         "cb-proj-b-22222",
+			running:     []string{"cb-proj-a-11111"},
+			portsByIns: map[string][]PortMapping{
+				"cb-proj-a-11111": {{Host: 3000, Guest: 3000}},
+			},
+		}
+		cfg := Config{
+			Isolation:       IsolationFull,
+			PortsConfigured: true,
+			Ports:           []PortMapping{{Host: 3000, Guest: 3000}},
+		}
+		d := NewDispatcherWith(cfg, map[Runtime]Backend{
+			RuntimeMicrosandbox: msb,
+			RuntimeTart:         &fakeBackend{id: RuntimeTart},
+			RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
+		})
+		d.ProjectName = "mon-app"
+
+		var gotTitle, gotDesc string
+		d.ConfirmStopConflict = func(title, desc string) (bool, error) {
+			gotTitle, gotDesc = title, desc
+			return false, nil
+		}
+		err := d.Prepare(context.Background(), RuntimeMicrosandbox)
+		if err == nil || !strings.Contains(err.Error(), "cb-proj-a-11111") {
+			t.Fatalf("declined confirm must keep conflict running, got: %v", err)
+		}
+		if len(msb.stoppedInstances) != 0 {
+			t.Fatalf("declined confirm must not stop conflicting instance: stopped=%v", msb.stoppedInstances)
+		}
+		if !strings.Contains(gotTitle, "mon-app") || strings.Contains(gotTitle, "microsandbox") {
+			t.Fatalf("confirm title must name project instead of microsandbox, got %q", gotTitle)
+		}
+		if !strings.Contains(gotDesc, "cb-proj-a-11111") || !strings.Contains(gotDesc, "3000") {
+			t.Fatalf("confirm description must name conflicting instance and port, got %q", gotDesc)
+		}
+
+		// Aborting/erroring confirmation propagates the error without stopping anything.
+		abortErr := errors.New("aborted")
+		d.ConfirmStopConflict = func(string, string) (bool, error) { return false, abortErr }
+		if err := d.Prepare(context.Background(), RuntimeMicrosandbox); !errors.Is(err, abortErr) {
+			t.Fatalf("confirm error = %v, want %v", err, abortErr)
+		}
+		if len(msb.stoppedInstances) != 0 {
+			t.Fatalf("errored confirm must not stop conflicting instance: stopped=%v", msb.stoppedInstances)
+		}
+
+		// Confirming stops the conflicting instance and succeeds.
+		d.ConfirmStopConflict = func(string, string) (bool, error) { return true, nil }
+		if err := d.Prepare(context.Background(), RuntimeMicrosandbox); err != nil {
+			t.Fatalf("confirmed stop must succeed, got: %v", err)
+		}
+		if len(msb.stoppedInstances) != 1 || msb.stoppedInstances[0] != "cb-proj-a-11111" {
+			t.Fatalf("confirmed stop must stop cb-proj-a-11111, got stopped=%v", msb.stoppedInstances)
+		}
+	})
+
+	t.Run("isTerminal rejects /dev/null", func(t *testing.T) {
+		devNull, err := os.Open(os.DevNull)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = devNull.Close() })
+		if isTerminal(devNull) {
+			t.Fatal("isTerminal(/dev/null) = true, want false")
 		}
 	})
 
@@ -801,7 +909,7 @@ func TestDispatcherPrepareConcurrentMicrosandboxProjects(t *testing.T) {
 		}
 	})
 
-	t.Run("AgentVM preview port 3000 conflicts with default full-mode Microsandbox", func(t *testing.T) {
+	t.Run("AgentVM preview port 3000 allows default full-mode Microsandbox but conflicts when 3000 is published", func(t *testing.T) {
 		withGOOS(t, "darwin")
 		msb := &fakeConcurrentMSBBackend{
 			fakeBackend: fakeBackend{id: RuntimeMicrosandbox},
@@ -815,15 +923,28 @@ func TestDispatcherPrepareConcurrentMicrosandboxProjects(t *testing.T) {
 				"opencode-cb-proj-b-22222": {{Host: 3000, Guest: 3000}},
 			},
 		}
-		// Full mode with !PortsConfigured -> requests legacy 3000-3010 (not 4096).
-		d := NewDispatcherWith(Config{Isolation: IsolationFull}, map[Runtime]Backend{
+		// Default full mode publishes no preview ports -> no conflict.
+		dDefault := NewDispatcherWith(Config{Isolation: IsolationFull}, map[Runtime]Backend{
 			RuntimeMicrosandbox: msb,
 			RuntimeTart:         &fakeBackend{id: RuntimeTart},
 			RuntimeAgentVM:      previewAgentVM,
 		})
-		err := d.Prepare(context.Background(), RuntimeMicrosandbox)
+		if err := dDefault.Prepare(context.Background(), RuntimeMicrosandbox); err != nil {
+			t.Fatalf("default full-mode Microsandbox (no preview ports) must not conflict with AgentVM on 3000: %v", err)
+		}
+		// When project explicitly publishes port 3000, Prepare must detect the conflict.
+		dExplicit := NewDispatcherWith(Config{
+			Isolation:       IsolationFull,
+			PortsConfigured: true,
+			Ports:           []PortMapping{{Host: 3000, Guest: 3000}},
+		}, map[Runtime]Backend{
+			RuntimeMicrosandbox: msb,
+			RuntimeTart:         &fakeBackend{id: RuntimeTart},
+			RuntimeAgentVM:      previewAgentVM,
+		})
+		err := dExplicit.Prepare(context.Background(), RuntimeMicrosandbox)
 		if err == nil || !strings.Contains(err.Error(), "opencode-cb-proj-b-22222") || !strings.Contains(err.Error(), "3000") {
-			t.Fatalf("AgentVM listening on preview port 3000 must conflict with default full-mode Microsandbox, got %v", err)
+			t.Fatalf("AgentVM listening on preview port 3000 must conflict when Microsandbox publishes 3000, got %v", err)
 		}
 	})
 }
