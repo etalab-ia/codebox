@@ -8,7 +8,7 @@ import (
 )
 
 // OpenCodeVersion is the managed v2 CLI release (npm package @opencode/cli).
-const OpenCodeVersion = "2.2.5"
+const OpenCodeVersion = "2.4.1"
 
 // This file implements the P10 OpenCode configuration composer. Per
 // docs/decisions/2026-09-23-opencode-configuration-contract.md (D-001):
