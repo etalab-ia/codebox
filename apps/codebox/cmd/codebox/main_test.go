@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -219,92 +217,156 @@ func TestResolveModelSelectionCanonicalizesLegacyAlbertReference(t *testing.T) {
 	}
 }
 
-func TestResolveSmallModelSelectionAndComposedOpenCodeConfig(t *testing.T) {
+func TestLocalProviderOverlayFeedsBothOpenCodeAndPi(t *testing.T) {
 	setupTestEnv(t)
 	root := t.TempDir()
+	localPS := codebox.ProviderSettings{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
-		Model: "albert/qwen3-coder", SmallModel: "ministral-3-8b-instruct-2512",
+		SchemaVersion: 8,
+		Model:         "local/qwen2.5:3b",
+		Models:        []string{"local/qwen2.5:3b", "local/llama3.2:3b"},
+		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}, localPS},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := resolveSmallModelSelection(root); got != codebox.MinistralSmallModelRef {
-		t.Fatalf("small-model reference = %q", got)
+	providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}, localPS})
+	if err != nil {
+		t.Fatal(err)
 	}
-	models := resolveEnabledAlbertModels(resolveModelSelection(root), codebox.MinistralSmallModelRef)
-	var minimistral *codebox.AlbertModelConfig
-	for i := range models {
-		if models[i].ID == "ministral-3-8b" {
-			minimistral = &models[i]
+	overlays := resolveProviderOverlaysForProject(root, providers, resolveModelSelection(root))
+	if len(overlays) != 1 || overlays[0].Kind != string(codebox.ProviderLocal) || len(overlays[0].Models) != 2 {
+		t.Fatalf("local provider overlays = %+v", overlays)
+	}
+	managed := codebox.ManagedOverlay{
+		Model:         resolveModelSelection(root),
+		AlbertEnabled: true,
+		Models:        resolveEnabledAlbertModelsForProject(root, resolveModelSelection(root)),
+		Providers:     overlays,
+	}
+	ocContent, err := codebox.ComposeConfigContent(managed)
+	if err != nil {
+		t.Fatalf("ComposeConfigContent: %v", err)
+	}
+	var oc map[string]any
+	if err := json.Unmarshal([]byte(ocContent), &oc); err != nil {
+		t.Fatal(err)
+	}
+	if oc["model"] != "local/qwen2.5:3b" {
+		t.Fatalf("OpenCode model = %v", oc["model"])
+	}
+	if _, hasSmall := oc["small_model"]; hasSmall {
+		t.Fatalf("small_model must not be emitted: %v", oc["small_model"])
+	}
+	piContent, err := codebox.ComposePiModelsConfig(managed)
+	if err != nil {
+		t.Fatalf("ComposePiModelsConfig: %v", err)
+	}
+	if !strings.Contains(piContent, `"local"`) || !strings.Contains(piContent, `"qwen2.5:3b"`) || !strings.Contains(piContent, `"llama3.2:3b"`) {
+		t.Fatalf("Pi models.json missing local provider/models:\n%s", piContent)
+	}
+}
+
+func TestResolveProviderOverlaysProbesLocalServerWhenNoModelsConfigured(t *testing.T) {
+	t.Run("probes when no explicit model selection exists", func(t *testing.T) {
+		setupTestEnv(t)
+		root := t.TempDir()
+		if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
+			SchemaVersion: 8,
+			Model:         "albert/deepseek-v4-flash",
+			Providers: []codebox.ProviderSettings{
+				{Kind: codebox.ProviderAlbert},
+				{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
+			},
+		}); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if minimistral == nil || minimistral.ModelID != "ministral-3-8b-instruct-2512" {
-		t.Fatalf("Ministral must be available even without global selection: %+v", models)
-	}
-	content, err := codebox.ComposeConfigContent(codebox.ManagedOverlay{
-		Model: resolveModelSelection(root), SmallModel: resolveSmallModelSelection(root), Models: models,
+		origProbe := probeLocalModelServerFn
+		t.Cleanup(func() { probeLocalModelServerFn = origProbe })
+		probeLocalModelServerFn = func(context.Context, string) ([]string, error) {
+			return []string{"qwen2.5:3b"}, nil
+		}
+		providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{
+			{Kind: codebox.ProviderAlbert},
+			{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		overlays := resolveProviderOverlaysForProject(root, providers, "albert/deepseek-v4-flash")
+		if len(overlays) != 1 || overlays[0].Kind != string(codebox.ProviderLocal) || len(overlays[0].Models) != 1 || overlays[0].Models[0].ID != "qwen2.5:3b" {
+			t.Fatalf("expected probed Ollama model in overlays, got %+v", overlays)
+		}
+		piContent, err := codebox.ComposePiModelsConfig(codebox.ManagedOverlay{
+			Model:         "albert/deepseek-v4-flash",
+			AlbertEnabled: true,
+			Providers:     overlays,
+		})
+		if err != nil {
+			t.Fatalf("ComposePiModelsConfig: %v", err)
+		}
+		if !strings.Contains(piContent, `"local"`) || !strings.Contains(piContent, `"qwen2.5:3b"`) {
+			t.Fatalf("Pi models.json missing probed Ollama model:\n%s", piContent)
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var config map[string]any
-	if err := json.Unmarshal([]byte(content), &config); err != nil {
-		t.Fatal(err)
-	}
-	if config["small_model"] != codebox.MinistralSmallModelRef {
-		t.Fatalf("small_model = %v", config["small_model"])
-	}
-	if !strings.Contains(content, `"ministral-3-8b"`) {
-		t.Fatalf("Ministral provider definition missing from launch config: %s", content)
-	}
+
+	t.Run("honors explicit remote-only model selection without probing local server", func(t *testing.T) {
+		setupTestEnv(t)
+		root := t.TempDir()
+		if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
+			SchemaVersion: 8,
+			Model:         "albert/deepseek-v4-flash",
+			Models:        []string{"albert/deepseek-v4-flash"},
+			Providers: []codebox.ProviderSettings{
+				{Kind: codebox.ProviderAlbert},
+				{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		origProbe := probeLocalModelServerFn
+		t.Cleanup(func() { probeLocalModelServerFn = origProbe })
+		probeLocalModelServerFn = func(context.Context, string) ([]string, error) {
+			t.Fatal("must not probe local server when an explicit model selection excluded local models")
+			return []string{"qwen2.5:3b"}, nil
+		}
+		providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{
+			{Kind: codebox.ProviderAlbert},
+			{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		overlays := resolveProviderOverlaysForProject(root, providers, "albert/deepseek-v4-flash")
+		if len(overlays) != 0 {
+			t.Fatalf("expected local models to stay excluded when explicit selection omitted them, got %+v", overlays)
+		}
+	})
 }
 
-func TestModelsListAcceptsCuratedSmallModelAPIReference(t *testing.T) {
+func TestModelsListSupportsKeylessLocalServer(t *testing.T) {
 	setupTestEnv(t)
-	root := t.TempDir()
-	t.Chdir(root)
-	t.Setenv("ALBERT_API_KEY", "test-albert-key")
-	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
-		SmallModel: "ministral-3-8b-instruct-2512",
-	}); err != nil {
-		t.Fatal(err)
+	origProbe := probeLocalModelServerFn
+	t.Cleanup(func() { probeLocalModelServerFn = origProbe })
+	probeLocalModelServerFn = func(context.Context, string) ([]string, error) {
+		return []string{"qwen2.5:3b", "llama3.2:3b"}, nil
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"data":[{"id":"ministral-3-8b-instruct-2512","type":"image-text-to-text","max_context_length":262144,"aliases":["openweight-small"]}]}`))
-	}))
-	defer server.Close()
-	originalFetch := catalogueModelFetchFn
-	catalogueModelFetchFn = func(ctx context.Context, client *http.Client, apiKey, _ string) (codebox.Catalogue, error) {
-		return codebox.FetchCatalogue(ctx, client, apiKey, server.URL)
-	}
-	t.Cleanup(func() { catalogueModelFetchFn = originalFetch })
-	var err error
-	stderr := captureStderr(t, func() {
-		err = modelsListProvider(context.Background(), codebox.InferenceProvider{Kind: codebox.ProviderAlbert, Name: "Albert API"}, codebox.UserSettings{}, "")
+	localProv, err := codebox.ResolveProvider(codebox.ProviderSettings{
+		Kind:    codebox.ProviderLocal,
+		Name:    "Ollama",
+		BaseURL: "http://localhost:11434/v1",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(stderr, "small model") || strings.Contains(stderr, "may have been removed") {
-		t.Fatalf("valid small model reported as removed: %s", stderr)
-	}
-}
-
-func TestResolveSmallModelDefaultsToMainModel(t *testing.T) {
-	root := t.TempDir()
-	if got := resolveSmallModelSelection(root); got != "" {
-		t.Fatalf("no explicit small model expected, got %q", got)
-	}
-	content, err := codebox.ComposeConfigContent(codebox.ManagedOverlay{Model: "albert/gpt-oss-120b", SmallModel: resolveSmallModelSelection(root)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var config map[string]any
-	if err := json.Unmarshal([]byte(content), &config); err != nil {
-		t.Fatal(err)
-	}
-	if config["small_model"] != config["model"] {
-		t.Fatalf("small model must inherit main-model changes: %v", config)
+	out := captureStdout(t, func() {
+		if err := modelsListProvider(context.Background(), localProv, codebox.UserSettings{Models: []string{"local/qwen2.5:3b"}}, "local/qwen2.5:3b"); err != nil {
+			t.Fatalf("modelsListProvider(local): %v", err)
+		}
+	})
+	for _, want := range []string{"modèles Ollama (live)", "qwen2.5:3b", "llama3.2:3b"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("models list output missing %q:\n%s", want, out)
+		}
 	}
 }
 

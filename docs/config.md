@@ -413,8 +413,8 @@ résoudre les révisions, y compris lors d'une réimportation.
 
 La configuration OpenCode effective est composée au lancement : l'asset
 embarqué (provider Albert, permissions) fusionné avec la couche gérée
-(`OPENCODE_CONFIG_CONTENT`), qui porte les champs managés : `model`,
-`small_model` et la liste de modèles Albert autorisés. OpenCode fusionne le
+(`OPENCODE_CONFIG_CONTENT`), qui porte les champs managés : `model` et la liste
+des modèles autorisés. OpenCode fusionne le
 contenu inline en dernier
 ([contrat D-001](decisions/2026-09-23-opencode-configuration-contract.md)) ;
 la config projet et la config utilisateur survivent champ par champ en
@@ -422,12 +422,12 @@ dessous. Précédence de la sélection : `CODEBOX_MODEL` > `model` du
 manifeste projet > `defaultModel` des réglages utilisateur > valeur intégrée
 (`albert/deepseek-v4-flash`). `settings.json` conserve le modèle par défaut
 (`defaultModel`) et la liste des modèles autorisés (`models`). Une référence de
-modèle est `plateforme/modèle` pour Mistral AI et une plateforme compatible
-OpenAI ; une valeur sans préfixe géré reste un identifiant Albert (y compris
+modèle est `plateforme/modèle` pour Mistral AI, une plateforme compatible
+OpenAI ou un serveur local (`local/<modèle>`) ; une valeur sans préfixe géré reste un identifiant Albert (y compris
 lorsqu'il contient un `/`, comme `openai/gpt-oss-120b`). Chaque plateforme
 connectée reçoit son propre bloc provider dans `OPENCODE_CONFIG_CONTENT`, avec
 la variable d'environnement qui porte sa clé (`ALBERT_API_KEY`,
-`MISTRAL_API_KEY`, `OPENAI_COMPATIBLE_API_KEY`) ; un bloc Albert embarqué est
+`MISTRAL_API_KEY`, `OPENAI_COMPATIBLE_API_KEY`) ou sans clé pour `local` ; un bloc Albert embarqué est
 retiré quand Albert API n'est pas connectée. Un conflit entre
 un champ managé et la config projet est affiché en diff avant lancement (la
 valeur gérée gagne) : si la config projet définit `model` différemment, les
@@ -449,29 +449,11 @@ Le mode `init --yes` conserve la revue détaillée, notamment les révisions et
 empreintes sha256 des skills.
 
 Les réglages avancés couvrent le type de sandbox, l'isolation, les
-processeurs, la mémoire et les modèles. Ces réglages ne sont pas
+processeurs, la mémoire, le modèle principal et le serveur local. Ces réglages ne sont pas
 demandés dans le parcours par défaut. Chaque
 modification validée est conservée lorsque vous revenez au récapitulatif avec
 Échap. Le modèle principal peut reprendre le défaut de `setup` ou être choisi
-pour ce projet ; `CODEBOX_MODEL` conserve sa priorité au lancement.
-
-Le petit modèle OpenCode sert à générer les titres de session. Sans choix
-explicite, il reste identique au modèle principal, y compris lorsque celui-ci
-change. Les réglages avancés permettent de choisir à la place **Ministral 3
-8B**, qui correspond à `ministral-3-8b-instruct-2512` sur Albert API et à
-`albert/ministral-3-8b` dans la configuration OpenCode. Le choix explicite de
-Ministral exige qu'Albert API soit connectée ; le suivi du modèle principal
-reste disponible avec les autres plateformes. Le récapitulatif
-distingue les deux modèles lorsqu'ils diffèrent.
-
-Le choix est enregistré dans `smallModel` du manifeste projet et transmis à
-`small_model` au lancement. Pour une configuration non interactive :
-
-```bash
-codebox init --root . --small-model ministral-3-8b-instruct-2512 --yes
-```
-
-Utilisez `--small-model default` pour revenir au modèle principal. La référence
+pour ce projet ; `CODEBOX_MODEL` conserve sa priorité au lancement. La référence
 d'identifiant Albert n'est plus demandée dans l'assistant ; `--credential-ref`
 reste disponible.
 
@@ -636,13 +618,13 @@ valeur par défaut dans le fichier : le lancement utilise la racine du projet
 découverte quand rien n'est configuré, et un `WORKSPACE_DIR` explicite est
 honoré tel quel (`Config.WorkspaceDirSet` enregistre cette provenance).
 
-## Serveur de modèles local (`small_model`, Microsandbox uniquement)
+## Serveur de modèles local (Microsandbox uniquement)
 
 Un serveur compatible OpenAI tournant sur le poste (`http://localhost:<port>/v1`,
-sans clé d'API) peut être déclaré avec le type de fournisseur `local` pour
-alimenter le **petit modèle** (`small_model` : titres de session, résumés), le
-modèle principal restant sur une plateforme distante (Albert, Mistral ou
-compatible OpenAI).
+sans clé API) est proposé directement à l'étape `[2/6]` avec le type de
+fournisseur `local`, seul ou aux côtés d'Albert API, Mistral AI ou d'une
+plateforme compatible OpenAI. Ses modèles apparaissent dans la sélection de
+modèles ainsi que dans `/models` (OpenCode) et `/model` (Pi).
 
 Ports détectés par défaut : `11434` (Ollama), `1234` (LM Studio), `8080`
 (`llama-server` / llama.cpp). Dans la microVM Microsandbox, `localhost` est
@@ -652,15 +634,15 @@ réseau n'ouvre que cet hôte et ce port TCP précis (jamais l'ensemble du group
 
 Configuration et retrait :
 
-- **En interactif** : `codebox init --advanced` propose « Serveur de modèles
-  local » (détection des serveurs actifs, saisie d'un port/URL, ou désactivation)
-  et liste les modèles locaux exposés dans « Petit modèle ». Le récapitulatif
-  affiche le serveur configuré et le port hôte ouvert.
-- **En ligne de commande** : `codebox init --replace --local-server auto --small-model local/<modèle> --yes`
+- **En interactif** : à l'étape `[2/6]` de `codebox` / `codebox init` (ou dans
+  `codebox setup`), cochez **Serveur local** ; un serveur actif unique est
+  détecté et sélectionné automatiquement, et ses modèles sont listés juste
+  après. `codebox init --advanced` permet aussi de changer le port/URL ou de le
+  désactiver. Le récapitulatif affiche le serveur configuré et le port hôte ouvert.
+- **En ligne de commande** : `codebox init --replace --local-server auto --model local/<modèle> --yes`
   (ou un port/URL) pour l'activer ; `codebox init --replace --local-server none --yes`
   pour le retirer à la fois de `.codebox/project.json` et de l'approbation locale
-  `~/.config/codebox/settings.json`. Rétablir `--small-model default` retire
-  également le fournisseur `local` orphelin du manifeste projet.
+  `~/.config/codebox/settings.json`.
 - **Vérification de disponibilité** : au lancement et dans `codebox doctor`, un
   avertissement non bloquant signale si le serveur local configuré ne répond pas.
   Ajouter, modifier ou retirer le port du serveur local sur une sandbox

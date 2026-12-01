@@ -39,9 +39,6 @@ type InitAnswers struct {
 	// distinguishes an explicit selection from an untouched default.
 	Models    []string
 	ModelsSet bool
-	// SmallModel is the lightweight model used for titles. Empty follows the
-	// effective main model instead of pinning a duplicate selection.
-	SmallModel string
 	// CPUs and MemoryMB size the guest. Zero means the built-in default.
 	CPUs     int
 	MemoryMB int
@@ -110,9 +107,6 @@ type InitWizard struct {
 	// skips validation; a rejection is an error (the answer must change), an
 	// unreachable catalogue is a warning (the model is still recorded).
 	ValidateModel func(model string) (warning string, err error)
-	// ValidateSmallModel additionally checks that an explicit small model has
-	// a connected provider. Nil uses ValidateModel.
-	ValidateSmallModel func(model string) (warning string, err error)
 	// Print receives the review screen. Nil means stdout.
 	Print func(string)
 	// ResolveSkills pins and caches selected catalogue entries. Nil selects
@@ -377,6 +371,9 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 		return plan, err
 	}
 	plan.Answers.Runtime = rt
+	if rt != RuntimeMicrosandbox && localProviderBaseURL(answers.Providers) != "" {
+		return plan, fmt.Errorf("un serveur de modèles local n'est pris en charge qu'avec Microsandbox")
+	}
 	if answers.GitHubWorkflow {
 		if rt != RuntimeMicrosandbox {
 			return plan, fmt.Errorf("le flux GitHub protégé de la sandbox exige le runtime microsandbox")
@@ -447,22 +444,6 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 		// catalogue check warns rather than refuses, so running it here would
 		// add a warning about a model the user never chose.
 		plan.Answers.Model = resolvedDefault
-	}
-	if model := strings.TrimSpace(answers.SmallModel); model != "" {
-		plan.Answers.SmallModel = model
-		validate := w.ValidateSmallModel
-		if validate == nil {
-			validate = w.ValidateModel
-		}
-		if validate != nil {
-			warning, err := validate(model)
-			if err != nil {
-				return plan, fmt.Errorf("validate small model: %w", err)
-			}
-			if warning != "" {
-				plan.Warnings = append(plan.Warnings, warning)
-			}
-		}
 	}
 
 	if answers.CPUs != 0 {
@@ -855,9 +836,6 @@ func FormatInteractiveInitReview(plan InitPlan) string {
 		harness = resolved
 	}
 	row("Agent", harness.DisplayName()+", modèle "+model)
-	if a.SmallModel != "" {
-		row("Petit modèle", initReviewModelName(a.SmallModel))
-	}
 	if localSummary := formatLocalServerSummary(a.Providers); localSummary != "" {
 		row("Serveur local", localSummary)
 	}
@@ -1090,11 +1068,6 @@ func FormatInitReview(plan InitPlan) string {
 	} else {
 		b.WriteString("  modèle       celui par défaut\n")
 	}
-	if a.SmallModel != "" {
-		fmt.Fprintf(&b, "  petit modèle %s\n", a.SmallModel)
-	} else {
-		b.WriteString("  petit modèle identique au modèle principal\n")
-	}
 	if localSummary := formatLocalServerSummary(a.Providers); localSummary != "" {
 		fmt.Fprintf(&b, "  serveur local %s\n", localSummary)
 	}
@@ -1258,7 +1231,6 @@ func formatManifestSummary(pm ProjectManifest) string {
 	add("runtime", pm.Runtime)
 	add("isolation", pm.Isolation)
 	add("modèle", pm.Model)
-	add("petit modèle", pm.SmallModel)
 	add("serveur local", formatLocalServerSummary(pm.Providers))
 	if pm.CPUs > 0 {
 		add("processeurs", fmt.Sprintf("%d", pm.CPUs))
@@ -1397,7 +1369,6 @@ func (w InitWizard) applyLocked(plan InitPlan, replace bool) error {
 		Model:           plan.Answers.Model,
 		Models:          append([]string(nil), plan.Answers.Models...),
 		Harness:         string(plan.Answers.Harness),
-		SmallModel:      plan.Answers.SmallModel,
 		CPUs:            plan.Answers.CPUs,
 		MemoryMB:        plan.Answers.MemoryMB,
 		CredentialRef:   plan.Answers.CredentialRef,

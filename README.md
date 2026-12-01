@@ -52,7 +52,7 @@ irm https://raw.githubusercontent.com/etalab-ia/codebox/main/scripts/install.ps1
 
 L'installateur choisit une seule release stable, télécharge le binaire et `SHA256SUMS` depuis cette même release, puis compare l'empreinte avant de remplacer l'installation. Il annonce le résultat, traite `PATH` (en demandant l'autorisation avant de modifier un fichier de shell) puis lance l'assistant `codebox` dans le dossier courant.
 
-Prérequis : une **clé d'au moins une plateforme d'inférence** — Albert API par défaut, Mistral AI ou une plateforme compatible OpenAI au choix (`codebox setup`). Le runtime Microsandbox est téléchargé et vérifié automatiquement au premier démarrage. En isolation complète (le défaut), OpenCode est installé dans l'invité : aucune installation sur l'hôte n'est nécessaire. En isolation partielle, l'hôte doit fournir l'OpenCode CLI (`npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.4.1`).
+Prérequis : au moins une **plateforme d'inférence** — Albert API par défaut, Mistral AI, une plateforme compatible OpenAI ou un serveur local (Ollama, LM Studio, llama.cpp, sans clé API, avec Microsandbox). Le runtime Microsandbox est téléchargé et vérifié automatiquement au premier démarrage. En isolation complète (le défaut), OpenCode est installé dans l'invité : aucune installation sur l'hôte n'est nécessaire. En isolation partielle, l'hôte doit fournir l'OpenCode CLI (`npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.4.1`).
 
 Binaires par plateforme, installation manuelle, vérification, compilation depuis les sources : [docs/installation.md](docs/installation.md).
 
@@ -71,11 +71,11 @@ Au premier lancement, un assistant court (accueil, plateforme et clé, agent, sa
 | `codebox` | Premier lancement combiné puis démarrage du projet |
 | `codebox setup` | Connexions du poste, clés enregistrées et valeurs par défaut globales |
 | `codebox init` | Configuration ou reconfiguration d'un projet |
-| `codebox init --advanced` | Modèle, ressources (CPU/mémoire), isolation et stockage des skills |
+| `codebox init --advanced` | Modèle, serveur local, ressources (CPU/mémoire), isolation et stockage des skills |
 
 ### Plateforme et clé
 
-Choisis Albert API (recommandé), Mistral AI ou une plateforme compatible OpenAI. La plateforme est choisie par projet, tandis que les clés sont stockées dans le magasin d'identifiants du poste et liées à leur plateforme et leur hôte — jamais écrites dans le dépôt. Pour gérer les clés globales : `codebox setup` ou [docs/credentials.md](docs/credentials.md).
+Choisis Albert API (recommandé), Mistral AI, une plateforme compatible OpenAI ou un **serveur local** (Ollama, LM Studio, llama.cpp — détecté automatiquement sur `localhost`, sans clé API, avec Microsandbox). Les modèles de chaque plateforme choisie sont proposés dès l'étape 2 puis accessibles via `/models` dans OpenCode et `/model` dans Pi. La plateforme est choisie par projet, tandis que les clés API sont stockées dans le magasin d'identifiants du poste et liées à leur plateforme et leur hôte — jamais écrites dans le dépôt. Pour gérer les clés globales : `codebox setup` ou [docs/credentials.md](docs/credentials.md).
 
 ### Agent
 

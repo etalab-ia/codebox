@@ -31,9 +31,8 @@ func main() {
 	choices := codebox.CuratedAlbertModels()
 	for i, choice := range choices {
 		writeCompose(dir, fmt.Sprintf("02-albert-%d-%s", i, choice.OpenCodeID), codebox.ManagedOverlay{
-			Model:      choice.Ref(),
-			SmallModel: choice.Ref(),
-			Models:     []codebox.AlbertModelConfig{choice.AlbertModelConfig()},
+			Model:  choice.Ref(),
+			Models: []codebox.AlbertModelConfig{choice.AlbertModelConfig()},
 		})
 	}
 
@@ -41,17 +40,15 @@ func main() {
 	for _, choice := range choices {
 		allModels = append(allModels, choice.AlbertModelConfig())
 	}
-	writeCompose(dir, "03-albert-main-and-small", codebox.ManagedOverlay{
-		Model:      choices[1].Ref(),
-		SmallModel: codebox.MinistralSmallModelRef,
-		Models:     allModels,
+	writeCompose(dir, "03-albert-all-models", codebox.ManagedOverlay{
+		Model:  choices[1].Ref(),
+		Models: allModels,
 	})
 
 	writeCompose(dir, "05-managed-mcp", codebox.ManagedOverlay{MCPConnectors: []string{"playwright", "context7"}})
 
 	writeCompose(dir, "04-provider-partial-metadata", codebox.ManagedOverlay{
-		Model:      "openai-compatible/complete",
-		SmallModel: "openai-compatible/context-only",
+		Model: "openai-compatible/complete",
 		Providers: []codebox.ProviderOverlay{{
 			Kind: "openai-compatible", Name: "Metadata test", BaseURL: "https://api.example.com/v1", APIKeyEnv: codebox.OpenAICompatibleAPIKeyEnv,
 			Models: []codebox.ProviderModelConfig{
@@ -60,6 +57,16 @@ func main() {
 				{ID: "output-only", Name: "Output only", Output: 256},
 				{ID: "unknown", Name: "Unknown"},
 			},
+		}},
+	})
+
+	writeCompose(dir, "06-local-only", codebox.ManagedOverlay{
+		Model: "local/qwen2.5:3b",
+		Providers: []codebox.ProviderOverlay{{
+			Kind:    string(codebox.ProviderLocal),
+			Name:    "Ollama",
+			BaseURL: codebox.LocalGuestBaseURL(11434),
+			Models:  []codebox.ProviderModelConfig{{ID: "qwen2.5:3b", Name: "qwen2.5:3b"}},
 		}},
 	})
 }

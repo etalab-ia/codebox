@@ -348,12 +348,11 @@ type guestOverlayWire struct {
 	Models        []AlbertModelConfig `json:"models"`
 	Providers     []ProviderOverlay   `json:"providers,omitempty"`
 	AlbertEnabled bool                `json:"albertEnabled,omitempty"`
-	SmallModel    string              `json:"smallModel,omitempty"`
 }
 
 // encodeGuestOverlay serialises the managed overlay for the guest helpers.
 func encodeGuestOverlay(overlay ManagedOverlay) (string, error) {
-	data, err := json.Marshal(guestOverlayWire{Models: overlay.Models, Providers: overlay.Providers, AlbertEnabled: overlay.AlbertEnabled, SmallModel: overlay.SmallModel})
+	data, err := json.Marshal(guestOverlayWire{Models: overlay.Models, Providers: overlay.Providers, AlbertEnabled: overlay.AlbertEnabled})
 	if err != nil {
 		return "", fmt.Errorf("encodage de la configuration des modèles de la sandbox : %w", err)
 	}
@@ -390,7 +389,7 @@ func DecodeGuestOverlay(raw string) (ManagedOverlay, error) {
 			return ManagedOverlay{}, fmt.Errorf("le type de fournisseur, l'URL de base et la variable de clé d'API doivent être non vides")
 		}
 	}
-	return ManagedOverlay{Models: wire.Models, Providers: wire.Providers, AlbertEnabled: wire.AlbertEnabled, SmallModel: wire.SmallModel}, nil
+	return ManagedOverlay{Models: wire.Models, Providers: wire.Providers, AlbertEnabled: wire.AlbertEnabled}, nil
 }
 
 func validateGuestModels(models []AlbertModelConfig) error {

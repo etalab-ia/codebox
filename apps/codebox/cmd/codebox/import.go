@@ -451,7 +451,7 @@ func importMatchesManifest(expected codebox.InitAnswers, existing codebox.Projec
 	if existing.Runtime != string(expected.Runtime) || existing.Isolation != string(expected.Isolation) {
 		return false
 	}
-	if existing.Model != expected.Model || existing.SmallModel != expected.SmallModel || existing.CPUs != expected.CPUs || existing.MemoryMB != expected.MemoryMB {
+	if existing.Model != expected.Model || existing.CPUs != expected.CPUs || existing.MemoryMB != expected.MemoryMB {
 		return false
 	}
 	// The harness is compared through its resolver: a manifest that says

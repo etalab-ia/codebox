@@ -136,14 +136,13 @@ func DefaultProviderSettings() []ProviderSettings {
 }
 
 // ResolveProviders validates the configured platforms and applies their
-// built-in defaults. At least one remote platform is required.
+// built-in defaults. At least one platform (remote or local) is required.
 func ResolveProviders(settings []ProviderSettings) ([]InferenceProvider, error) {
 	if len(settings) == 0 {
 		settings = DefaultProviderSettings()
 	}
 	seen := map[ProviderKind]bool{}
 	hosts := map[string]ProviderKind{}
-	remoteCount := 0
 	out := make([]InferenceProvider, 0, len(settings))
 	for _, s := range settings {
 		if seen[s.Kind] {
@@ -158,7 +157,6 @@ func ResolveProviders(settings []ProviderSettings) ([]InferenceProvider, error) 
 			return nil, err
 		}
 		if !p.NoKey {
-			remoteCount++
 			if prev, dup := hosts[p.Host]; dup {
 				return nil, fmt.Errorf("les plateformes %s et %s partagent l'hôte %s : un identifiant ne doit avoir qu'une seule destination", prev, p.Kind, p.Host)
 			}
@@ -168,9 +166,6 @@ func ResolveProviders(settings []ProviderSettings) ([]InferenceProvider, error) 
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("au moins une plateforme d'inférence est requise")
-	}
-	if remoteCount == 0 {
-		return nil, fmt.Errorf("un serveur local ne peut pas être la seule plateforme : choisissez au moins une plateforme distante pour le modèle principal")
 	}
 	return out, nil
 }

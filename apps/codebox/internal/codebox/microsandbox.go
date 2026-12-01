@@ -1019,9 +1019,11 @@ func (m *MicrosandboxRuntime) startInstanceWithBackendPreflight(ctx context.Cont
 	// runs: the raw value must never be what the persisted config holds. A
 	// failed rotation removes the incomplete sandbox rather than leaving a
 	// sentinel-bound or value-bound instance behind.
-	if err := m.Client.RotateSecretsLive(ctx, m.InstanceName(), bindingsMetadata(bindings)); err != nil {
-		_ = m.Client.Remove(ctx, m.InstanceName())
-		return fmt.Errorf("la rotation des identifiants de %s vers le proxy de secrets a échoué (%w) ; la sandbox incomplète a été supprimée, relancez le démarrage", m.InstanceName(), err)
+	if len(bindings) > 0 {
+		if err := m.Client.RotateSecretsLive(ctx, m.InstanceName(), bindingsMetadata(bindings)); err != nil {
+			_ = m.Client.Remove(ctx, m.InstanceName())
+			return fmt.Errorf("la rotation des identifiants de %s vers le proxy de secrets a échoué (%w) ; la sandbox incomplète a été supprimée, relancez le démarrage", m.InstanceName(), err)
+		}
 	}
 	// `msb create` boots an idle VM: the Go SDK has no equivalent of the Rust
 	// SDK's transient LaunchIntent::Background, so the persisted start script

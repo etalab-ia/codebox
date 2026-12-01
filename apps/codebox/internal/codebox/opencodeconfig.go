@@ -30,8 +30,6 @@ type ManagedOverlay struct {
 	// Model is the effective model ("provider/model-id"). Empty keeps the
 	// embedded default.
 	Model string
-	// SmallModel is the model for background tasks. Defaults to Model.
-	SmallModel string
 	// Models replaces the managed Albert provider model map when non-empty.
 	Models []AlbertModelConfig
 	// Providers describes the managed non-Albert inference platforms. Albert
@@ -92,17 +90,13 @@ type opencodeManagedField struct {
 // Curated MCP entries are checked separately against the connector catalogue.
 var managedOverlayFields = []opencodeManagedField{
 	{"model", func(o ManagedOverlay) string { return o.Model }},
-	{"small_model", func(o ManagedOverlay) string { return o.SmallModel }},
 }
 
 // EffectiveOverlay returns the overlay with defaults applied: the embedded
-// model when none is chosen, and SmallModel following Model.
+// model (or first configured provider model) when none is chosen.
 func (o ManagedOverlay) EffectiveOverlay() ManagedOverlay {
 	if o.Model == "" {
 		o.Model = o.firstProviderModel()
-	}
-	if o.SmallModel == "" {
-		o.SmallModel = o.Model
 	}
 	return o
 }
@@ -115,9 +109,6 @@ func (o ManagedOverlay) firstProviderModel() string {
 		return defaultOpencodeModel
 	}
 	for _, p := range o.Providers {
-		if p.Kind == string(ProviderLocal) {
-			continue
-		}
 		for _, m := range p.Models {
 			return p.Kind + "/" + m.ID
 		}
@@ -139,9 +130,6 @@ const defaultOpencodeModel = "albert/deepseek-v4-flash"
 // project and user configs still merge underneath at load time.
 func ComposeConfigContent(o ManagedOverlay) (string, error) {
 	effective := o.EffectiveOverlay()
-	if effective.Model != "" && ModelRefProvider(effective.Model) == ProviderLocal {
-		return "", fmt.Errorf("un modèle local (%s) ne peut servir que de petit modèle (small_model), pas de modèle principal", effective.Model)
-	}
 	var base map[string]any
 	if err := json.Unmarshal([]byte(opencodeConfigContent), &base); err != nil {
 		return "", fmt.Errorf("analyse de la configuration OpenCode embarquée : %w", err)

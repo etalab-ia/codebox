@@ -44,14 +44,9 @@ func CuratedAlbertModels() []AlbertModelChoice {
 		{ID: "deepseek-ai/DeepSeek-V4-Flash-0731", OpenCodeID: "deepseek-v4-flash", Name: "DeepSeek V4 Flash", Description: "spécialisé code, raisonnement", Context: 131072, Output: 65536, Default: true, ToolChoiceAuto: true},
 		{ID: "openai/gpt-oss-120b", OpenCodeID: "gpt-oss-120b", Name: "gpt-oss 120b", Description: "généraliste, pour les tâches complexes", Context: 131072},
 		{ID: "google/gemma-4-31B-it", OpenCodeID: "gemma-4", Name: "Gemma 4", Description: "tâches modérées, sait lire des images", Context: 262144, Vision: true},
-		{ID: "ministral-3-8b-instruct-2512", OpenCodeID: "ministral-3-8b", Name: "Ministral 3 8B", Description: "petit modèle généraliste, adapté aux titres de session", Context: 262144, Vision: true},
+		{ID: "ministral-3-8b-instruct-2512", OpenCodeID: "ministral-3-8b", Name: "Ministral 3 8B", Description: "modèle léger généraliste, sait lire des images", Context: 262144, Vision: true},
 	}
 }
-
-// MinistralSmallModelRef is the curated lightweight model offered by project
-// init. An empty project small-model setting still means "follow the main
-// model"; selecting this reference is the explicit lightweight alternative.
-const MinistralSmallModelRef = "albert/ministral-3-8b"
 
 // AlbertModelConfig builds the OpenCode provider definition for a curated
 // choice, mapping its stable OpenCode ID to the API's model ID.

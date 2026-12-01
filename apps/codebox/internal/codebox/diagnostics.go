@@ -488,7 +488,7 @@ func (d Diagnostics) projectSection(ctx context.Context, fs FS, stateDir, projec
 			section.Items = append(section.Items, DiagnosticItem{
 				Name:   "Serveur de modèles local",
 				Value:  label,
-				Detail: "inaccessible ; démarrez-le pour utiliser les modèles locaux (ex. titres de session) ou retirez-le avec 'codebox init --advanced' ou 'codebox init --replace --local-server none --yes'",
+				Detail: "inaccessible ; démarrez-le pour utiliser les modèles locaux ou retirez-le avec 'codebox init --advanced' ou 'codebox init --replace --local-server none --yes'",
 				Status: DiagnosticWarn,
 			})
 		} else {

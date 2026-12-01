@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -646,7 +647,15 @@ func setupTestEnv(t *testing.T) (stateDir, settingsPath string) {
 	t.Setenv("GIT_CONFIG_GLOBAL", gitConfig)
 	previousIdentity := hostGitIdentityFn
 	hostGitIdentityFn = func() (string, string) { return "", "" }
-	t.Cleanup(func() { hostGitIdentityFn = previousIdentity })
+	previousDetect := detectLocalModelServersFn
+	detectLocalModelServersFn = func(context.Context, *http.Client) []codebox.LocalServerCandidate { return nil }
+	previousProbe := probeLocalModelServerFn
+	probeLocalModelServerFn = func(context.Context, string) ([]string, error) { return nil, errors.New("stubbed") }
+	t.Cleanup(func() {
+		hostGitIdentityFn = previousIdentity
+		detectLocalModelServersFn = previousDetect
+		probeLocalModelServerFn = previousProbe
+	})
 	// msbRuntimeHome reads HOME; an empty dir means "not installed", which
 	// keeps the primitive probe path deterministic.
 	return codebox.DefaultStateDir(), ""

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
@@ -637,6 +638,10 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 		if provider.Kind == codebox.ProviderAlbert {
 			continue
 		}
+		if provider.NoKey {
+			fmt.Printf("  %-19s %s (sans clé)\n", provider.Name, provider.BaseURL)
+			continue
+		}
 		status := "vérifiée"
 		if entry, ok := j.Platform(provider.Kind); ok && entry.Verified != nil && !*entry.Verified {
 			status = "non vérifiée"
@@ -791,6 +796,9 @@ func setupPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Re
 				// Only mark a credential as already stored when it actually
 				// exists: a removed key (or an import that never stored one)
 				// must be asked again, not skipped as "already recorded".
+				if provider.NoKey {
+					continue
+				}
 				storeKind := setupProviderStoreKind(provider)
 				if setupCredentialPresentFn(ctx, storeKind) {
 					j.CredentialKinds = addCredentialKind(j.CredentialKinds, string(storeKind))
@@ -843,23 +851,33 @@ func setupSelectedPlatformStage(ctx context.Context, w codebox.SetupWizard, in *
 }
 
 func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, fallback bool, j *codebox.SetupJournal, fs codebox.FS, stateDir string, platforms []codebox.SetupPlatform, header func(codebox.InferenceProvider, bool) string, quietStatus bool) ([]codebox.InferenceProvider, bool, error) {
-	// The OpenAI-compatible platform cannot be defaulted: collect its name and
-	// base URL before the resolver can validate the set.
+	// OpenAI-compatible and local server platforms may need an endpoint before
+	// the resolver can validate the set.
 	for i := range platforms {
-		if platforms[i].Kind != string(codebox.ProviderOpenAICompatible) {
-			continue
+		switch platforms[i].Kind {
+		case string(codebox.ProviderOpenAICompatible):
+			if strings.TrimSpace(platforms[i].Name) != "" && strings.TrimSpace(platforms[i].BaseURL) != "" {
+				continue
+			}
+			resolved, err := promptProviderEndpoint(in, codebox.InferenceProvider{
+				Kind: codebox.ProviderOpenAICompatible, Name: platforms[i].Name, BaseURL: platforms[i].BaseURL,
+			})
+			if err != nil {
+				return nil, false, err
+			}
+			platforms[i].Name = resolved.Name
+			platforms[i].BaseURL = resolved.BaseURL
+		case string(codebox.ProviderLocal):
+			if strings.TrimSpace(platforms[i].BaseURL) != "" {
+				continue
+			}
+			resolved, err := promptSetupLocalServer(ctx, in, platforms[i])
+			if err != nil {
+				return nil, false, err
+			}
+			platforms[i].Name = resolved.Name
+			platforms[i].BaseURL = resolved.BaseURL
 		}
-		if strings.TrimSpace(platforms[i].Name) != "" && strings.TrimSpace(platforms[i].BaseURL) != "" {
-			continue
-		}
-		resolved, err := promptProviderEndpoint(in, codebox.InferenceProvider{
-			Kind: codebox.ProviderOpenAICompatible, Name: platforms[i].Name, BaseURL: platforms[i].BaseURL,
-		})
-		if err != nil {
-			return nil, false, err
-		}
-		platforms[i].Name = resolved.Name
-		platforms[i].BaseURL = resolved.BaseURL
 	}
 	j.Platforms = platforms
 	providers, err := codebox.ResolveProviders(j.PlatformSettings())
@@ -874,6 +892,9 @@ func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupW
 	anyKeyAdded := false
 	for index := range providers {
 		provider := providers[index]
+		if provider.NoKey {
+			continue
+		}
 		stored := codebox.ContainsCredentialKind(j.CredentialKinds, string(setupProviderStoreKind(provider)))
 		if stored {
 			if !quietStatus {
@@ -928,6 +949,121 @@ func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupW
 	return providers, anyKeyAdded, nil
 }
 
+func detectSetupLocalServers(ctx context.Context) []codebox.LocalServerCandidate {
+	detectCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	return detectLocalModelServersFn(detectCtx, nil)
+}
+
+func formatSetupLocalPlatformLabel(detected []codebox.LocalServerCandidate) string {
+	switch len(detected) {
+	case 0:
+		return "Serveur local              Ollama, LM Studio, llama.cpp (localhost, sans clé)"
+	case 1:
+		c := detected[0]
+		if len(c.Models) == 1 {
+			return fmt.Sprintf("Serveur local              %s détecté (localhost:%d, 1 modèle) — sans clé", c.Name, c.Port)
+		}
+		if len(c.Models) > 1 {
+			return fmt.Sprintf("Serveur local              %s détecté (localhost:%d, %d modèles) — sans clé", c.Name, c.Port, len(c.Models))
+		}
+		return fmt.Sprintf("Serveur local              %s détecté (localhost:%d) — sans clé", c.Name, c.Port)
+	default:
+		names := make([]string, 0, len(detected))
+		for _, c := range detected {
+			names = append(names, c.Name)
+		}
+		return fmt.Sprintf("Serveur local              %s détectés — sans clé", strings.Join(names, ", "))
+	}
+}
+
+func promptSetupLocalServer(ctx context.Context, in *bufio.Reader, current codebox.SetupPlatform) (codebox.ProviderSettings, error) {
+	detected := detectSetupLocalServers(ctx)
+	if len(detected) == 1 {
+		return codebox.ProviderSettings{
+			Kind:    codebox.ProviderLocal,
+			Name:    detected[0].Name,
+			BaseURL: detected[0].BaseURL,
+		}, nil
+	}
+	if wizardHuhFn() {
+		if len(detected) > 1 {
+			selected := detected[0].BaseURL
+			options := make([]huh.Option[string], 0, len(detected)+1)
+			for _, cand := range detected {
+				label := fmt.Sprintf("%s — %s", cand.Name, cand.BaseURL)
+				if len(cand.Models) == 1 {
+					label = fmt.Sprintf("%s — %s (1 modèle)", cand.Name, cand.BaseURL)
+				} else if len(cand.Models) > 1 {
+					label = fmt.Sprintf("%s — %s (%d modèles)", cand.Name, cand.BaseURL, len(cand.Models))
+				}
+				options = append(options, huh.NewOption(label, cand.BaseURL))
+			}
+			options = append(options, huh.NewOption("Saisir un port ou une URL locale…", initLocalServerCustomSentinel))
+			if err := huhRun(huh.NewForm(huh.NewGroup(
+				huh.NewSelect[string]().
+					Title("Serveur de modèles local").
+					Description("Choisissez le serveur local détecté sur ce poste (Microsandbox uniquement).").
+					Options(options...).
+					Value(&selected),
+			))); err != nil {
+				if errors.Is(err, huh.ErrUserAborted) {
+					return codebox.ProviderSettings{}, errSetupCancelled
+				}
+				return codebox.ProviderSettings{}, err
+			}
+			if selected != initLocalServerCustomSentinel {
+				for _, cand := range detected {
+					if cand.BaseURL == selected {
+						return codebox.ProviderSettings{
+							Kind:    codebox.ProviderLocal,
+							Name:    cand.Name,
+							BaseURL: cand.BaseURL,
+						}, nil
+					}
+				}
+			}
+		}
+		input := strings.TrimSpace(current.BaseURL)
+		if input == "" {
+			input = "11434"
+		}
+		if err := huhRun(huh.NewForm(huh.NewGroup(
+			huh.NewInput().
+				Title("Serveur de modèles local").
+				Description("Port local (ex. 11434 pour Ollama, 1234 pour LM Studio, 8080 pour llama.cpp) ou URL http://localhost:<port>/v1.").
+				Validate(func(s string) error {
+					_, err := resolveInitLocalServer(ctx, s)
+					return err
+				}).
+				Value(&input),
+		))); err != nil {
+			if errors.Is(err, huh.ErrUserAborted) {
+				return codebox.ProviderSettings{}, errSetupCancelled
+			}
+			return codebox.ProviderSettings{}, err
+		}
+		return resolveInitLocalServer(ctx, input)
+	}
+	for {
+		answer, ok := promptLine(in, "Port local ou URL http://localhost:<port>/v1 (ex. 11434 pour Ollama) : ")
+		if !ok {
+			return codebox.ProviderSettings{}, errSetupCancelled
+		}
+		if strings.TrimSpace(answer) == "" {
+			answer = "11434"
+		}
+		resolved, err := resolveInitLocalServer(ctx, answer)
+		if err == nil {
+			return resolved, nil
+		}
+		fmt.Printf("%v\n", err)
+		if !stdinIsTTYFn() {
+			return codebox.ProviderSettings{}, err
+		}
+	}
+}
+
 // chooseSetupPlatforms renders the platform selection. Albert API is listed
 // first and pre-checked but can be unchecked; at least one platform is
 // required.
@@ -936,11 +1072,13 @@ func chooseSetupPlatforms(current []codebox.SetupPlatform, in *bufio.Reader) ([]
 }
 
 func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Reader, title string) ([]codebox.SetupPlatform, error) {
-	order := []codebox.ProviderKind{codebox.ProviderAlbert, codebox.ProviderMistral, codebox.ProviderOpenAICompatible}
+	detectedLocal := detectSetupLocalServers(context.Background())
+	order := []codebox.ProviderKind{codebox.ProviderAlbert, codebox.ProviderMistral, codebox.ProviderOpenAICompatible, codebox.ProviderLocal}
 	labels := map[codebox.ProviderKind]string{
 		codebox.ProviderAlbert:           "Albert API                 l'IA souveraine de l'État (recommandé)",
 		codebox.ProviderMistral:          "Mistral AI                 modèles de Mistral AI, hors infrastructure de l'État",
 		codebox.ProviderOpenAICompatible: "Compatible OpenAI          toute plateforme compatible OpenAI (Scaleway, OpenRouter…)",
+		codebox.ProviderLocal:            formatSetupLocalPlatformLabel(detectedLocal),
 	}
 	defaultKinds := []string{string(codebox.ProviderAlbert)}
 	if len(current) > 0 {
@@ -1028,11 +1166,15 @@ func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Re
 					entry.Verified = old.Verified
 				}
 			}
+			if kind == codebox.ProviderLocal && strings.TrimSpace(entry.BaseURL) == "" && len(detectedLocal) == 1 {
+				entry.Name = detectedLocal[0].Name
+				entry.BaseURL = detectedLocal[0].BaseURL
+			}
 			out = append(out, entry)
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("plateforme inconnue ; choisissez albert, mistral ou openai-compatible")
+		return nil, fmt.Errorf("plateforme inconnue ; choisissez albert, mistral, openai-compatible ou local")
 	}
 	return out, nil
 }
@@ -1048,6 +1190,8 @@ func setupPlatformDisplayName(kind string) string {
 		return "Mistral AI"
 	case codebox.ProviderOpenAICompatible:
 		return "Compatible OpenAI"
+	case codebox.ProviderLocal:
+		return "Serveur local"
 	default:
 		return kind
 	}
@@ -1646,7 +1790,8 @@ func reconcileSetupModelsForProviders(providers []codebox.InferenceProvider, cur
 func setupModelRefManaged(model string) bool {
 	return strings.HasPrefix(model, "albert/") ||
 		strings.HasPrefix(model, "mistral/") ||
-		strings.HasPrefix(model, "openai-compatible/")
+		strings.HasPrefix(model, "openai-compatible/") ||
+		strings.HasPrefix(model, "local/")
 }
 
 func setupModelEnabled(model string, ids []string) bool {
@@ -1705,7 +1850,7 @@ func setupModelRefForSelected(id string) string {
 
 func isSetupProviderKind(kind codebox.ProviderKind) bool {
 	switch kind {
-	case codebox.ProviderAlbert, codebox.ProviderMistral, codebox.ProviderOpenAICompatible:
+	case codebox.ProviderAlbert, codebox.ProviderMistral, codebox.ProviderOpenAICompatible, codebox.ProviderLocal:
 		return true
 	}
 	return false
@@ -1807,6 +1952,19 @@ func albertSetupChoices() []setupModelChoice {
 // setupModelCatalogueFor loads the catalogue of one non-Albert platform.
 // Tests inject their own loader.
 var setupProviderCatalogueFn = func(provider codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
+	if provider.NoKey {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		ids, err := probeLocalModelServerFn(ctx, provider.BaseURL)
+		if err != nil {
+			return nil, err
+		}
+		models := make([]codebox.CatalogueModel, 0, len(ids))
+		for _, id := range ids {
+			models = append(models, codebox.CatalogueModel{ID: id, Type: "text-generation"})
+		}
+		return models, nil
+	}
 	apiKey, err := resolveProviderKeyForCatalogue(provider)
 	if err != nil {
 		return nil, err
@@ -2031,7 +2189,7 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 		}
 	}
 	for _, provider := range providers {
-		if provider.Kind == codebox.ProviderAlbert || provider.Kind == codebox.ProviderLocal {
+		if provider.Kind == codebox.ProviderAlbert {
 			continue
 		}
 		models, err := setupProviderCatalogueFn(provider)
@@ -2099,6 +2257,16 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 		// otherwise the preferred default or first available model.
 		for _, choice := range choices {
 			if choice.Provider == codebox.ProviderAlbert && (selectAllAlbertByDefault || choice.Default) && !unavailable[choice.Ref()] {
+				selected[choice.Ref()] = true
+			}
+		}
+	}
+	if len(codebox.ProviderModelIDs(current, codebox.ProviderLocal)) == 0 {
+		// Local server models were explicitly installed on this machine; pre-select
+		// them when no prior local selection exists so confirming exposes them in
+		// OpenCode /models and Pi /model alongside any remote providers.
+		for _, choice := range choices {
+			if choice.Provider == codebox.ProviderLocal && !unavailable[choice.Ref()] {
 				selected[choice.Ref()] = true
 			}
 		}

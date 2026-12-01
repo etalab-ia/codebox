@@ -224,7 +224,6 @@ type initOptions struct {
 	Harness         string
 	Model           string
 	Models          []string
-	SmallModel      string
 	LocalServer     string
 	CPUs            int
 	MemoryMB        int
@@ -357,12 +356,6 @@ func parseInitArgs(args []string) (initOptions, error) {
 				return opts, err
 			}
 			opts.Model, opts.Set["model"] = v, true
-		case a == "--small-model":
-			v, err := value()
-			if err != nil {
-				return opts, err
-			}
-			opts.SmallModel, opts.Set["small-model"] = v, true
 		case a == "--local-server":
 			v, err := value()
 			if err != nil {
@@ -376,9 +369,9 @@ func parseInitArgs(args []string) (initOptions, error) {
 			}
 			kind := codebox.ProviderKind(v)
 			switch kind {
-			case codebox.ProviderAlbert, codebox.ProviderMistral, codebox.ProviderOpenAICompatible:
+			case codebox.ProviderAlbert, codebox.ProviderMistral, codebox.ProviderOpenAICompatible, codebox.ProviderLocal:
 			default:
-				return opts, fmt.Errorf("--provider accepte albert, mistral ou openai-compatible, reçu %q", v)
+				return opts, fmt.Errorf("--provider accepte albert, mistral, openai-compatible ou local, reçu %q", v)
 			}
 			opts.Providers = append(opts.Providers, codebox.ProviderSettings{Kind: kind})
 			opts.Set["providers"] = true
@@ -430,7 +423,6 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		Model:              opts.Model,
 		Models:             append([]string(nil), opts.Models...),
 		ModelsSet:          opts.Set["models"],
-		SmallModel:         normalizeInitModelInput(opts.SmallModel),
 		CPUs:               opts.CPUs,
 		MemoryMB:           opts.MemoryMB,
 		CredentialRef:      opts.CredentialRef,
@@ -452,27 +444,47 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 	// nothing, and in a script it is the most likely thing to be wrong.
 	if !tty && !opts.Set["root"] {
 		return 1, fmt.Errorf("aucun terminal disponible : indiquez le projet explicitement, par exemple 'codebox init --root <dir> --yes'.\n" +
-			"Chaque question peut être répondue par une option : --runtime, --isolation, --model, --small-model, --cpus, --memory-mb, --credential-ref, --github, --skill, --clear-skills, --mcp, --clear-mcps, --local-only-skills, --versioned-skills, --replace, --yes")
+			"Chaque question peut être répondue par une option : --runtime, --isolation, --model, --local-server, --cpus, --memory-mb, --credential-ref, --github, --skill, --clear-skills, --mcp, --clear-mcps, --local-only-skills, --versioned-skills, --replace, --yes")
 	}
 	answers = seedInitAnswersFromManifest(opts, answers)
 	answers, err = resolveInitProviders(opts, answers)
 	if err != nil {
 		return 1, err
 	}
-	if !opts.Combined && opts.Set["providers"] && !opts.Set["model"] && opts.DefaultModel == "" {
+	if !opts.Combined && !opts.Set["model"] && opts.DefaultModel == "" && (opts.Set["providers"] || (answers.LocalServerCleared && answers.Model == "")) {
 		providers, err := codebox.ResolveProviders(answers.Providers)
 		if err != nil {
 			return 1, err
 		}
-		defaultModel, err := firstRunDefaultModel(answers.Root, providers)
-		if err != nil {
-			if !opts.Advanced || !tty || opts.Yes {
-				return 1, err
+		needDefault := opts.Set["providers"] || !providersContain(providers, codebox.ProviderAlbert)
+		if needDefault {
+			var defaultModel string
+			if answers.LocalServerCleared {
+				for _, m := range answers.Models {
+					if providersContain(providers, codebox.ModelRefProvider(m)) {
+						defaultModel = m
+						break
+					}
+				}
 			}
-			fmt.Fprintf(os.Stderr, "Attention : %v\n", err)
-		} else {
-			opts.DefaultModel = defaultModel
-			answers = seedInitAnswersFromManifest(opts, answers)
+			if defaultModel == "" {
+				var err error
+				defaultModel, err = firstRunDefaultModel(answers.Root, providers)
+				if err != nil {
+					if !opts.Advanced || !tty || opts.Yes {
+						return 1, err
+					}
+					fmt.Fprintf(os.Stderr, "Attention : %v\n", err)
+				}
+			}
+			if defaultModel != "" {
+				opts.DefaultModel = defaultModel
+				if answers.LocalServerCleared {
+					answers.Model = defaultModel
+				} else {
+					answers = seedInitAnswersFromManifest(opts, answers)
+				}
+			}
 		}
 	}
 
@@ -501,13 +513,6 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 				root = pc.Root
 			}
 			return catalogueModelWarningFn(root, model)
-		},
-		ValidateSmallModel: func(model string) (string, error) {
-			root := answers.Root
-			if pc, err := codebox.DiscoverProject(root); err == nil {
-				root = pc.Root
-			}
-			return validateInitSmallModelInputForProviders(root, model, answers.Providers)
 		},
 	}
 	if conciseCombined {
@@ -741,8 +746,8 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 	if hasLocalProvider && plan.Answers.Runtime != "" && plan.Answers.Runtime != codebox.RuntimeMicrosandbox {
 		return 1, fmt.Errorf("un serveur de modèles local n'est pris en charge qu'avec Microsandbox")
 	}
-	if plan.Answers.SmallModel != "" && codebox.ModelRefProvider(plan.Answers.SmallModel) == codebox.ProviderLocal && !hasLocalProvider {
-		return 1, fmt.Errorf("le petit modèle %q exige un serveur local (--local-server)", plan.Answers.SmallModel)
+	if plan.Answers.Model != "" && codebox.ModelRefProvider(plan.Answers.Model) == codebox.ProviderLocal && !hasLocalProvider {
+		return 1, fmt.Errorf("le modèle %q exige un serveur local (--local-server)", plan.Answers.Model)
 	}
 	allowReplace := opts.Replace || (tty && !opts.Yes && opts.Advanced)
 	if err := wizard.Apply(plan, allowReplace); err != nil {
@@ -895,11 +900,6 @@ func invalidInheritedInitSetting(opts initOptions, answers codebox.InitAnswers) 
 			return "model", err
 		}
 	}
-	if !opts.Set["small-model"] && strings.TrimSpace(answers.SmallModel) != "" {
-		if _, err := validateInitSmallModelInputForProviders(answers.Root, answers.SmallModel, answers.Providers); err != nil {
-			return "small-model", err
-		}
-	}
 	return "", nil
 }
 
@@ -943,9 +943,6 @@ func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) 
 	if !opts.Set["models"] {
 		answers.Models = nil
 		answers.ModelsSet = false
-	}
-	if !opts.Set["small-model"] {
-		answers.SmallModel = ""
 	}
 	if !opts.Set["cpus"] {
 		answers.CPUs = 0
@@ -1022,12 +1019,6 @@ func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) 
 			answers.Models = append([]string(nil), manifest.Models...)
 		}
 	}
-	if !opts.Set["small-model"] {
-		answers.SmallModel = manifest.SmallModel
-		if opts.Set["providers"] && answers.SmallModel != "" && !initProviderKindSelected(opts.Providers, codebox.ModelRefProvider(answers.SmallModel)) {
-			answers.SmallModel = ""
-		}
-	}
 	if !opts.Set["cpus"] {
 		answers.CPUs = manifest.CPUs
 	}
@@ -1070,8 +1061,18 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 		}
 		effectiveUserSettings = filteredUser
 		answers.LocalServerCleared = true
-		if answers.SmallModel != "" && codebox.ModelRefProvider(answers.SmallModel) == codebox.ProviderLocal {
-			answers.SmallModel = ""
+		if answers.Model != "" && codebox.ModelRefProvider(answers.Model) == codebox.ProviderLocal {
+			answers.Model = ""
+		}
+		if len(answers.Models) > 0 {
+			filteredModels := make([]string, 0, len(answers.Models))
+			for _, raw := range answers.Models {
+				if kind, _ := codebox.ProviderModelID(raw); kind == codebox.ProviderLocal {
+					continue
+				}
+				filteredModels = append(filteredModels, raw)
+			}
+			answers.Models = filteredModels
 		}
 	} else if opts.Set["local-server"] {
 		localPS, err := resolveInitLocalServer(context.Background(), opts.LocalServer)
@@ -1090,6 +1091,17 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 			filteredUser = append(filteredUser, p)
 		}
 		effectiveUserSettings = append(filteredUser, localPS)
+	} else if answers.LocalServerApproved {
+		if localPS, ok := localProviderSetting(answers.Providers); ok {
+			filteredUser := make([]codebox.ProviderSettings, 0, len(effectiveUserSettings)+1)
+			for _, p := range effectiveUserSettings {
+				if p.Kind == codebox.ProviderLocal {
+					continue
+				}
+				filteredUser = append(filteredUser, p)
+			}
+			effectiveUserSettings = append(filteredUser, localPS)
+		}
 	}
 	if opts.Set["providers"] {
 		available := effectiveUserSettings
@@ -1141,21 +1153,6 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 				filtered = append(filtered, p)
 			}
 			answers.Providers = append(filtered, *explicitLocal)
-		}
-		// Clearing --small-model to default without --local-server must not leave an
-		// orphaned ProviderLocal in the versioned project manifest (#510), and must
-		// prune it before ValidateProjectProviders so cloned manifests can drop it.
-		if !opts.Set["local-server"] && opts.Set["small-model"] && answers.SmallModel == "" && codebox.ModelRefProvider(answers.Model) != codebox.ProviderLocal {
-			filtered := make([]codebox.ProviderSettings, 0, len(answers.Providers))
-			for _, p := range answers.Providers {
-				if p.Kind == codebox.ProviderLocal {
-					continue
-				}
-				filtered = append(filtered, p)
-			}
-			if len(filtered) > 0 {
-				answers.Providers = filtered
-			}
 		}
 		if err := codebox.ValidateProjectProviders(answers.Providers, effectiveUserSettings); err != nil {
 			return answers, fmt.Errorf("impossible de résoudre les plateformes du projet : %w", err)
@@ -1253,6 +1250,41 @@ func approveLocalServerInUserSettings(localPS codebox.ProviderSettings) error {
 	return codebox.WriteUserSettings(codebox.DefaultFS, path, us)
 }
 
+// reconcileUserModelsWithoutLocal drops local/* entries from machine-wide
+// saved models and replaces a dangling local/* default model with the first
+// remaining model belonging to a remaining provider (or empty so the caller
+// falls back cleanly).
+func reconcileUserModelsWithoutLocal(models []string, defaultModel string, remaining []codebox.ProviderSettings) ([]string, string, bool) {
+	changed := false
+	filtered := make([]string, 0, len(models))
+	for _, raw := range models {
+		if codebox.ModelRefProvider(raw) == codebox.ProviderLocal {
+			changed = true
+			continue
+		}
+		filtered = append(filtered, raw)
+	}
+	resolvedDefault := defaultModel
+	if resolvedDefault != "" && codebox.ModelRefProvider(resolvedDefault) == codebox.ProviderLocal {
+		changed = true
+		resolvedDefault = ""
+		remainingKinds := map[codebox.ProviderKind]bool{}
+		for _, p := range remaining {
+			remainingKinds[p.Kind] = true
+		}
+		if len(remainingKinds) == 0 {
+			remainingKinds[codebox.ProviderAlbert] = true
+		}
+		for _, raw := range filtered {
+			if remainingKinds[codebox.ModelRefProvider(raw)] {
+				resolvedDefault = raw
+				break
+			}
+		}
+	}
+	return filtered, resolvedDefault, changed
+}
+
 func removeLocalServerFromUserSettings() error {
 	path, err := codebox.UserSettingsPath()
 	if err != nil {
@@ -1274,10 +1306,13 @@ func removeLocalServerFromUserSettings() error {
 		}
 		updated = append(updated, p)
 	}
-	if !removed {
+	filteredModels, reconciledDefault, modelsChanged := reconcileUserModelsWithoutLocal(us.Models, us.DefaultModel, updated)
+	if !removed && !modelsChanged {
 		return nil
 	}
 	us.Providers = updated
+	us.Models = filteredModels
+	us.DefaultModel = reconciledDefault
 	return codebox.WriteUserSettings(codebox.DefaultFS, path, us)
 }
 
@@ -1343,14 +1378,6 @@ func currentProjectSkillSelection(root string) ([]string, error) {
 // engine validates everything again; this is only about failing early with the
 // message a command-line user expects.
 func validateInitOptions(opts initOptions) error {
-	if opts.Set["model"] && codebox.ModelRefProvider(normalizeInitModelInput(opts.Model)) == codebox.ProviderLocal {
-		return fmt.Errorf("--model : un modèle local ne peut servir que de petit modèle (--small-model), pas de modèle principal")
-	}
-	if opts.Set["small-model"] {
-		if _, err := validateInitSmallModelInput(opts.Root, opts.SmallModel); err != nil {
-			return fmt.Errorf("--small-model: %w", err)
-		}
-	}
 	if opts.Set["skills"] {
 		if err := codebox.ValidateProjectSkillIDs(opts.Skills); err != nil {
 			return err
@@ -1364,11 +1391,14 @@ func validateInitOptions(opts initOptions) error {
 		if opts.Set["local-server"] && !isClearLocalServerValue(opts.LocalServer) && rt != codebox.RuntimeMicrosandbox {
 			return fmt.Errorf("--local-server n'est pris en charge qu'avec Microsandbox")
 		}
+		if opts.Set["providers"] && initProviderKindSelected(opts.Providers, codebox.ProviderLocal) && rt != codebox.RuntimeMicrosandbox {
+			return fmt.Errorf("un serveur de modèles local n'est pris en charge qu'avec Microsandbox")
+		}
 	}
 	if opts.Set["local-server"] {
 		if isClearLocalServerValue(opts.LocalServer) {
-			if opts.Set["small-model"] && codebox.ModelRefProvider(normalizeInitModelInput(opts.SmallModel)) == codebox.ProviderLocal {
-				return fmt.Errorf("la désactivation du serveur local (--local-server) est incompatible avec un petit modèle local (--small-model)")
+			if opts.Set["model"] && codebox.ModelRefProvider(normalizeInitModelInput(opts.Model)) == codebox.ProviderLocal {
+				return fmt.Errorf("la désactivation du serveur local (--local-server) est incompatible avec un modèle local (--model)")
 			}
 		} else if !strings.EqualFold(strings.TrimSpace(opts.LocalServer), "auto") {
 			if _, err := resolveInitLocalServer(context.Background(), opts.LocalServer); err != nil {
@@ -1784,7 +1814,6 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 	fmt.Println()
 	fmt.Println("Réglages avancés")
 	fmt.Println("Ces valeurs conviennent à la plupart des projets. Modifiez-les seulement si besoin.")
-	fmt.Println("Petit modèle : " + initSmallModelDisplayName(answers) + " — sert à générer les titres de session.")
 
 	if !opts.Set["isolation"] {
 		fmt.Println()
@@ -1907,27 +1936,6 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 				continue
 			}
 			answers.Model = normalizeInitModelInput(answer)
-			if warning != "" {
-				fmt.Println("  " + warning)
-			}
-			break
-		}
-	}
-	if !opts.Set["small-model"] {
-		for {
-			answer, ok := promptLine(in, "  petit modèle ["+initSmallModelDisplayName(answers)+"] ('défaut' suit le modèle principal ; Entrée conserve le choix) : ")
-			if !ok {
-				return answers, errInitNoAnswer
-			}
-			if strings.TrimSpace(answer) == "" {
-				break
-			}
-			warning, err := validateInitSmallModelInput(answers.Root, answer)
-			if err != nil {
-				fmt.Printf("  %s\n", err)
-				continue
-			}
-			answers.SmallModel = normalizeInitModelInput(answer)
 			if warning != "" {
 				fmt.Println("  " + warning)
 			}
@@ -2456,19 +2464,17 @@ Options :
   --runtime <name>        microsandbox (par défaut), tart ou agent-vm
   --isolation <level>     full (par défaut) ou backend
   --harness <name>        opencode (par défaut) ou pi ; pi exige l'isolation complète
-  --model <id>            modèle OpenCode ; vide conserve le défaut intégré
-  --small-model <id>      modèle léger pour les titres OpenCode (par exemple
-                          ministral-3-8b-instruct-2512 ou local/<modèle>) ;
-                          vide ou 'default' suit le modèle principal
+  --model <id>            modèle de l'agent (ex. albert/deepseek-v4-flash ou local/<modèle>) ;
+                          vide conserve le défaut intégré
   --local-server <val>    serveur local OpenAI-compatible (Microsandbox uniquement) :
                           'auto' (ports 11434, 1234, 8080), un port, http://localhost:<port>/v1
                           ou 'none' pour le retirer du projet et de ce poste
-  --advanced              ouvrir les réglages avancés (modèle, petit modèle, serveur local, ressources)
+  --advanced              ouvrir les réglages avancés (modèle, serveur local, ressources)
   --cpus <n>              processeurs de la sandbox (maximum : la capacité détectée du poste)
   --memory-mb <size>      mémoire de la sandbox en MiB ou GiB (ex. 4096, 4G, 2.5G ; maximum : la RAM détectée du poste)
   --credential-ref <ref>  référence d'identifiant Albert du projet (par défaut : la référence globale)
-  --provider <kind>       plateforme du projet, répétable : albert, mistral ou
-                          openai-compatible ; utilise une connexion enregistrée sur le poste
+  --provider <kind>       plateforme du projet, répétable : albert, mistral,
+                          openai-compatible ou local ; utilise une connexion enregistrée sur le poste
   --github                autoriser l'envoi des modifications vers le dépôt GitHub du projet
   --skill <id>            sélectionner une skill exacte du catalogue (répétable ; ex. official/rgaa)
   --clear-skills          retirer toutes les skills gérées du projet

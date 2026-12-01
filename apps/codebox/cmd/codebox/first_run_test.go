@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -487,32 +488,108 @@ func TestCombinedFirstRunProviderFlagResolvesCompatibleDefault(t *testing.T) {
 	}
 }
 
-func TestSeedInitAnswersClearsIncompatibleSmallModel(t *testing.T) {
-	setupTestEnv(t)
+func TestCombinedFirstRunStep2SelectsLocalServerWithoutKeyAndExposesModels(t *testing.T) {
 	root := initTestProject(t)
-	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
-		SchemaVersion: 8, Model: "albert/old-model", SmallModel: codebox.MinistralSmallModelRef,
-	}); err != nil {
+	_, forms, initOpts := stubCombinedRunEnvironment(t, false)
+	origDetect, origProbe := detectLocalModelServersFn, probeLocalModelServerFn
+	t.Cleanup(func() {
+		detectLocalModelServersFn = origDetect
+		probeLocalModelServerFn = origProbe
+	})
+	detectLocalModelServersFn = func(context.Context, *http.Client) []codebox.LocalServerCandidate {
+		return []codebox.LocalServerCandidate{{
+			Name:    "Ollama",
+			Port:    11434,
+			BaseURL: "http://localhost:11434/v1",
+			Models:  []string{"qwen2.5:3b", "llama3.2:3b"},
+		}}
+	}
+	probeLocalModelServerFn = func(context.Context, string) ([]string, error) {
+		return []string{"qwen2.5:3b", "llama3.2:3b"}, nil
+	}
+	// Fresh machine with no saved keys: once Serveur local is selected, step [2/6]
+	// must never query the credential store or prompt for any API key.
+	platformChosen := false
+	setupCredentialPresentFn = func(_ context.Context, kind codebox.CredentialKind) bool {
+		if platformChosen {
+			t.Fatalf("local-only step [2/6] must not query credential store for %q after platform selection", kind)
+		}
+		return false
+	}
+	choose := firstRunChoosePlatformsFn
+	t.Cleanup(func() { firstRunChoosePlatformsFn = choose })
+	firstRunChoosePlatformsFn = func(current []codebox.SetupPlatform, in *bufio.Reader, title string) ([]codebox.SetupPlatform, error) {
+		// Verify real chooseSetupPlatformsWithTitle shows detected Ollama with model count.
+		origHuhRun := huhRun
+		var platformView string
+		huhRun = func(form *huh.Form) error {
+			form.Init()
+			_, _ = form.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+			platformView = ansi.Strip(form.View())
+			return nil
+		}
+		_, err := chooseSetupPlatformsWithTitle(current, in, title)
+		huhRun = origHuhRun
+		if err != nil {
+			t.Fatalf("chooseSetupPlatformsWithTitle: %v", err)
+		}
+		if !strings.Contains(platformView, "Serveur local") || !strings.Contains(platformView, "Ollama détecté (localhost:11434, 2 modèles)") {
+			t.Fatalf("step [2/6] platform screen missing detected Ollama:\n%s", platformView)
+		}
+		platformChosen = true
+		return []codebox.SetupPlatform{{Kind: string(codebox.ProviderLocal)}}, nil
+	}
+
+	var code int
+	var err error
+	stdout := captureStdout(t, func() {
+		code, err = combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	})
+	if err != nil || code != 0 {
+		t.Fatalf("local-only combinedFirstRun = %d, %v", code, err)
+	}
+	if len(initOpts.Providers) != 1 || initOpts.Providers[0].Kind != codebox.ProviderLocal || initOpts.Providers[0].BaseURL != "http://localhost:11434/v1" {
+		t.Fatalf("project providers = %+v", initOpts.Providers)
+	}
+	if initOpts.DefaultModel != "local/qwen2.5:3b" {
+		t.Fatalf("local default model = %q, want local/qwen2.5:3b", initOpts.DefaultModel)
+	}
+	if len(initOpts.Models) != 2 {
+		t.Fatalf("local models = %v, want 2 Ollama models", initOpts.Models)
+	}
+	// Verify step [2/6] showed Ollama models in the model picker and printed checked summary line.
+	sawLocalPicker := false
+	for _, view := range *forms {
+		if strings.Contains(view, "[2/6] Sélection des modèles à utiliser") && strings.Contains(view, "qwen2.5:3b") {
+			sawLocalPicker = true
+		}
+	}
+	if !sawLocalPicker {
+		t.Fatalf("expected Ollama models in [2/6] model picker, forms=%v", *forms)
+	}
+	if !strings.Contains(stdout, "[2/6] Fournisseur et clé : Ollama · local/qwen2.5:3b ✅") {
+		t.Fatalf("step [2/6] summary missing local server:\n%s", stdout)
+	}
+	settingsPath, err := codebox.UserSettingsPath()
+	if err != nil {
 		t.Fatal(err)
 	}
-	opts := initOptions{
-		Root: root, DefaultModel: "mistral/mistral-large-latest",
-		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderMistral}},
-		Set:       map[string]bool{"root": true, "providers": true},
+	us, err := codebox.ReadUserSettings(codebox.DefaultFS, settingsPath)
+	if err != nil {
+		t.Fatal(err)
 	}
-	answers := seedInitAnswersFromManifest(opts, codebox.InitAnswers{Root: root})
-	if answers.SmallModel != "" {
-		t.Fatalf("incompatible inherited small model = %q, want empty", answers.SmallModel)
+	if len(us.Providers) != 1 || us.Providers[0].Kind != codebox.ProviderLocal {
+		t.Fatalf("fresh-machine local-only UserSettings = %+v", us.Providers)
 	}
 }
 
-func TestCombinedFirstRunPreservesLocalSmallModelProvider(t *testing.T) {
+func TestCombinedFirstRunReplaceUncheckingLocalServerRemovesHostApproval(t *testing.T) {
 	root := initTestProject(t)
 	_, _, initOpts := stubCombinedRunEnvironment(t, true)
 	local := codebox.ProviderSettings{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
 		SchemaVersion: 8,
-		SmallModel:    "local/qwen2.5:3b",
+		Model:         "local/qwen2.5:3b",
 		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}, local},
 	}); err != nil {
 		t.Fatal(err)
@@ -527,14 +604,6 @@ func TestCombinedFirstRunPreservesLocalSmallModelProvider(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	present := setupCredentialPresentFn
-	setupCredentialPresentFn = func(_ context.Context, kind codebox.CredentialKind) bool {
-		if kind == "" {
-			t.Fatal("a keyless local provider must not query the credential store")
-		}
-		return true
-	}
-	t.Cleanup(func() { setupCredentialPresentFn = present })
 	choose := firstRunChoosePlatformsFn
 	firstRunChoosePlatformsFn = func(current []codebox.SetupPlatform, _ *bufio.Reader, _ string) ([]codebox.SetupPlatform, error) {
 		for _, platform := range current {
@@ -546,22 +615,23 @@ func TestCombinedFirstRunPreservesLocalSmallModelProvider(t *testing.T) {
 		return nil, nil
 	}
 	t.Cleanup(func() { firstRunChoosePlatformsFn = choose })
-	code, err := combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	code, err := combinedFirstRun(initOptions{Root: root, Replace: true, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
 	if err != nil || code != 0 {
-		t.Fatalf("local-provider reconfiguration = %d, %v", code, err)
+		t.Fatalf("combinedFirstRun replace uncheck local = %d, %v", code, err)
 	}
-	foundLocal := false
 	for _, provider := range initOpts.Providers {
-		if provider.Kind == codebox.ProviderLocal && provider.BaseURL == local.BaseURL {
-			foundLocal = true
+		if provider.Kind == codebox.ProviderLocal {
+			t.Fatalf("local provider was not dropped from project: %+v", initOpts.Providers)
 		}
 	}
-	if !foundLocal {
-		t.Fatalf("local provider was dropped: %+v", initOpts.Providers)
+	us, err := codebox.ReadUserSettings(codebox.DefaultFS, settingsPath)
+	if err != nil {
+		t.Fatal(err)
 	}
-	answers := seedInitAnswersFromManifest(*initOpts, codebox.InitAnswers{Root: root})
-	if answers.SmallModel != "local/qwen2.5:3b" {
-		t.Fatalf("compatible local small model was not preserved: %q", answers.SmallModel)
+	for _, provider := range us.Providers {
+		if provider.Kind == codebox.ProviderLocal {
+			t.Fatalf("local provider was not removed from host settings.json: %+v", us.Providers)
+		}
 	}
 }
 
@@ -619,10 +689,15 @@ func TestInitRunProviderFlagYesResolvesCompatibleDefault(t *testing.T) {
 func TestCombinedFirstRunLocalServerFlagRepairsInheritedApproval(t *testing.T) {
 	root := initTestProject(t)
 	_, _, initOpts := stubCombinedRunEnvironment(t, true)
+	origProbe := probeLocalModelServerFn
+	probeLocalModelServerFn = func(context.Context, string) ([]string, error) {
+		return []string{"qwen2.5:3b"}, nil
+	}
+	t.Cleanup(func() { probeLocalModelServerFn = origProbe })
 	oldLocal := codebox.ProviderSettings{Kind: codebox.ProviderLocal, Name: "Old local", BaseURL: "http://localhost:2375/v1"}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
 		SchemaVersion: 8,
-		SmallModel:    "local/old-model",
+		Model:         "local/old-model",
 		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}, oldLocal},
 	}); err != nil {
 		t.Fatal(err)
@@ -639,13 +714,7 @@ func TestCombinedFirstRunLocalServerFlagRepairsInheritedApproval(t *testing.T) {
 	}
 	choose := firstRunChoosePlatformsFn
 	firstRunChoosePlatformsFn = func(current []codebox.SetupPlatform, _ *bufio.Reader, _ string) ([]codebox.SetupPlatform, error) {
-		for _, platform := range current {
-			if platform.Kind == string(codebox.ProviderAlbert) {
-				return []codebox.SetupPlatform{platform}, nil
-			}
-		}
-		t.Fatal("Albert provider missing")
-		return nil, nil
+		return current, nil
 	}
 	t.Cleanup(func() { firstRunChoosePlatformsFn = choose })
 	code, err := combinedFirstRun(initOptions{
@@ -695,10 +764,15 @@ func TestMergeFirstRunMachineProvidersMaterializesImplicitAlbert(t *testing.T) {
 func TestCombinedFirstRunRetryPreservesLocalProviders(t *testing.T) {
 	root := initTestProject(t)
 	stateDir, _, initOpts := stubCombinedRunEnvironment(t, true)
+	origProbe := probeLocalModelServerFn
+	probeLocalModelServerFn = func(context.Context, string) ([]string, error) {
+		return []string{"qwen2.5:3b"}, nil
+	}
+	t.Cleanup(func() { probeLocalModelServerFn = origProbe })
 	local := codebox.ProviderSettings{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
 		SchemaVersion: 8,
-		SmallModel:    "local/qwen2.5:3b",
+		Model:         "local/qwen2.5:3b",
 		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}, local},
 	}); err != nil {
 		t.Fatal(err)
@@ -715,13 +789,7 @@ func TestCombinedFirstRunRetryPreservesLocalProviders(t *testing.T) {
 	}
 	choose := firstRunChoosePlatformsFn
 	firstRunChoosePlatformsFn = func(current []codebox.SetupPlatform, _ *bufio.Reader, _ string) ([]codebox.SetupPlatform, error) {
-		for _, platform := range current {
-			if platform.Kind == string(codebox.ProviderAlbert) {
-				return []codebox.SetupPlatform{platform}, nil
-			}
-		}
-		t.Fatal("Albert provider missing")
-		return nil, nil
+		return current, nil
 	}
 	t.Cleanup(func() { firstRunChoosePlatformsFn = choose })
 	calls := 0
@@ -765,39 +833,8 @@ func TestCombinedFirstRunRetryPreservesLocalProviders(t *testing.T) {
 		t.Fatalf("retry dropped local provider: %+v", initOpts.Providers)
 	}
 	answers := seedInitAnswersFromManifest(*initOpts, codebox.InitAnswers{Root: root})
-	if answers.SmallModel != "local/qwen2.5:3b" {
-		t.Fatalf("retry dropped local small model: %q", answers.SmallModel)
-	}
-}
-
-func TestInitRunRejectsNewAlbertSmallModelForMistralProject(t *testing.T) {
-	setupTestEnv(t)
-	root := initTestProject(t)
-	settingsPath, err := codebox.UserSettingsPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
-		SchemaVersion: 2,
-		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	catalogue := setupProviderCatalogueFn
-	setupProviderCatalogueFn = func(codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
-		return []codebox.CatalogueModel{{ID: "mistral-large-latest"}}, nil
-	}
-	t.Cleanup(func() { setupProviderCatalogueFn = catalogue })
-	code, err := initRun(initOptions{
-		Root: root, SmallModel: codebox.MinistralSmallModelRef, Yes: true,
-		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderMistral, Name: "Mistral AI", BaseURL: "https://api.mistral.ai/v1", CredentialRef: "mistral:api.mistral.ai"}},
-		Set:       map[string]bool{"root": true, "small-model": true, "providers": true},
-	}, bufio.NewReader(strings.NewReader("")), false)
-	if code == 0 || err == nil || !strings.Contains(err.Error(), "Ministral") {
-		t.Fatalf("new Albert small model on Mistral project = %d, %v", code, err)
-	}
-	if _, statErr := os.Stat(codebox.ProjectManifestPath(root)); !os.IsNotExist(statErr) {
-		t.Fatalf("incompatible small model must not be persisted: %v", statErr)
+	if answers.Model != "local/qwen2.5:3b" {
+		t.Fatalf("retry dropped local model: %q", answers.Model)
 	}
 }
 
@@ -1069,6 +1106,7 @@ func TestProviderFlagSelectsMachineConnectionForProject(t *testing.T) {
 		Providers: []codebox.ProviderSettings{
 			{Kind: codebox.ProviderAlbert},
 			{Kind: codebox.ProviderMistral, CredentialRef: "mistral:api.mistral.ai"},
+			{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -1084,8 +1122,19 @@ func TestProviderFlagSelectsMachineConnectionForProject(t *testing.T) {
 	if len(answers.Providers) != 1 || answers.Providers[0].Kind != codebox.ProviderMistral || answers.Providers[0].CredentialRef != "mistral:api.mistral.ai" {
 		t.Fatalf("providers = %+v", answers.Providers)
 	}
-	if _, err := parseInitArgs([]string{"--provider", "local"}); err == nil {
-		t.Fatal("a local main-model provider must be rejected by --provider")
+	localOpts, err := parseInitArgs([]string{"--root", t.TempDir(), "--provider", "local", "--yes"})
+	if err != nil {
+		t.Fatalf("--provider local must be accepted as a first-class provider: %v", err)
+	}
+	localAnswers, err := resolveInitProviders(localOpts, codebox.InitAnswers{Root: localOpts.Root, Providers: append([]codebox.ProviderSettings(nil), localOpts.Providers...)})
+	if err != nil {
+		t.Fatalf("resolveInitProviders --provider local: %v", err)
+	}
+	if len(localAnswers.Providers) != 1 || localAnswers.Providers[0].Kind != codebox.ProviderLocal || localAnswers.Providers[0].BaseURL != "http://localhost:11434/v1" {
+		t.Fatalf("local providers = %+v", localAnswers.Providers)
+	}
+	if _, err := parseInitArgs([]string{"--provider", "unknown"}); err == nil {
+		t.Fatal("unknown --provider value must be rejected")
 	}
 }
 
@@ -1114,7 +1163,7 @@ func TestAdvancedSettingsOwnSkillStorage(t *testing.T) {
 		field.Focus()
 		switch calls {
 		case 1:
-			for i := 0; i < 5; i++ {
+			for i := 0; i < 4; i++ {
 				field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 			}
 			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})

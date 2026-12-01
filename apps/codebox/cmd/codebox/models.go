@@ -94,12 +94,15 @@ func modelsListProvider(ctx context.Context, provider codebox.InferenceProvider,
 				}
 			}
 		}
-		if small := resolveSmallModelSelection("."); small != "" {
-			kind, _ := codebox.ProviderModelID(small)
-			if kind == codebox.ProviderAlbert {
-				if _, ok := catalogue.Find(canonicalAlbertModelID(small)); !ok && len(models) > 0 {
-					fmt.Fprintf(os.Stderr, "Attention : le petit modèle sélectionné %q ne figure pas dans le catalogue Albert ; il a peut-être été retiré.\n", small)
-				}
+	} else if provider.NoKey {
+		ids, probeErr := probeLocalModelServerFn(ctx, provider.BaseURL)
+		if probeErr != nil {
+			fmt.Fprintf(os.Stderr, "Attention : le catalogue %s n'a pas pu être récupéré ; affichage de la sélection actuelle.\n", provider.Name)
+			models = providerFallbackModels(settings.Models, provider)
+			source = "selection"
+		} else {
+			for _, id := range ids {
+				models = append(models, codebox.CatalogueModel{ID: id, Type: "text-generation"})
 			}
 		}
 	} else {

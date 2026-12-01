@@ -303,7 +303,7 @@ func stubMCPBindingStateDir(t *testing.T) string {
 func TestParseInitArgs(t *testing.T) {
 	opts, err := parseInitArgs([]string{
 		"--root", "/tmp/p", "--runtime", "tart", "--isolation", "backend", "--harness", "pi",
-		"--model", "albert/x", "--small-model", "ministral-3-8b-instruct-2512", "--cpus", "4", "--memory-mb", "2048",
+		"--model", "albert/x", "--cpus", "4", "--memory-mb", "2048",
 		"--credential-ref", "work", "--github", "--skill", "official/rgaa",
 		"--skill", "experimental/rag-parse", "--local-only-skills", "--replace", "--yes",
 	})
@@ -311,10 +311,13 @@ func TestParseInitArgs(t *testing.T) {
 		t.Fatalf("parseInitArgs: %v", err)
 	}
 	if opts.Root != "/tmp/p" || opts.Runtime != "tart" || opts.Isolation != "backend" || opts.Harness != "pi" ||
-		opts.Model != "albert/x" || opts.SmallModel != "ministral-3-8b-instruct-2512" || opts.CPUs != 4 || opts.MemoryMB != 2048 ||
+		opts.Model != "albert/x" || opts.CPUs != 4 || opts.MemoryMB != 2048 ||
 		opts.CredentialRef != "work" || !opts.GitHub || !opts.Replace || !opts.Yes ||
 		len(opts.Skills) != 2 || !opts.SkillsLocalOnly {
 		t.Fatalf("options = %+v", opts)
+	}
+	if _, err := parseInitArgs([]string{"--small-model", "albert/ministral-3-8b-instruct-2512"}); err == nil {
+		t.Fatalf("--small-model must be rejected once dropped")
 	}
 	if !opts.Set["root"] || !opts.Set["cpus"] || !opts.Set["memory-mb"] || !opts.Set["github"] ||
 		!opts.Set["skills"] || !opts.Set["skills-storage"] || !opts.Set["harness"] {
@@ -958,14 +961,14 @@ func TestSeedInitAnswersFromMissingManifestResetsPreviousProjectValues(t *testin
 	root := initTestProject(t)
 	previous := codebox.InitAnswers{
 		Root: root, Runtime: codebox.RuntimeTart, Isolation: codebox.IsolationBackend,
-		Model: "previous/model", SmallModel: "previous/small", CPUs: 4, MemoryMB: 8192, CredentialRef: "previous",
+		Model: "previous/model", CPUs: 4, MemoryMB: 8192, CredentialRef: "previous",
 		GitHubWorkflow: true, GitHubRemote: codebox.GitHubRemote{Repo: "previous/repo"},
 		MCPConnectors: []string{"context7"}, MCPsSet: true,
 		Skills: []string{"official/rgaa"}, SkillsSet: true,
 		SkillsLocalOnly: true, SkillsLocalOnlySet: true,
 	}
 	got := seedInitAnswersFromManifest(initOptions{Set: map[string]bool{}}, previous)
-	if got.Runtime != "" || got.Isolation != "" || got.Model != "" || got.SmallModel != "" || got.CPUs != 0 || got.MemoryMB != 0 || got.CredentialRef != "" ||
+	if got.Runtime != "" || got.Isolation != "" || got.Model != "" || got.CPUs != 0 || got.MemoryMB != 0 || got.CredentialRef != "" ||
 		got.GitHubWorkflow || got.GitHubRemote.Repo != "" || len(got.MCPConnectors) != 0 || got.MCPsSet ||
 		len(got.Skills) != 0 || got.SkillsSet || got.SkillsLocalOnly || got.SkillsLocalOnlySet {
 		t.Fatalf("answers from previous project leaked into unconfigured root: %+v", got)
@@ -980,10 +983,10 @@ func TestInitNonTTYWithAllInputsWritesTheManifest(t *testing.T) {
 	out := captureStdout(t, func() {
 		code, err := initRun(initOptions{
 			Root: root, Isolation: "backend", CPUs: 4, MemoryMB: 2048,
-			SmallModel: "ministral-3-8b-instruct-2512",
-			Replace:    true, Yes: true,
+			Model:   "albert/ministral-3-8b-instruct-2512",
+			Replace: true, Yes: true,
 			MCPConnectors: []string{"chrome-devtools", "data-gouv"},
-			Set:           map[string]bool{"root": true, "isolation": true, "small-model": true, "cpus": true, "memory-mb": true, "mcps": true},
+			Set:           map[string]bool{"root": true, "isolation": true, "model": true, "cpus": true, "memory-mb": true, "mcps": true},
 		}, bufio.NewReader(strings.NewReader("")), false)
 		if code != 0 || err != nil {
 			t.Fatalf("initRun: code=%d err=%v", code, err)
@@ -996,7 +999,7 @@ func TestInitNonTTYWithAllInputsWritesTheManifest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the manifest must be written and readable: %v", err)
 	}
-	if pm.CPUs != 4 || pm.MemoryMB != 2048 || pm.Isolation != string(codebox.IsolationBackend) || pm.SmallModel != codebox.MinistralSmallModelRef {
+	if pm.CPUs != 4 || pm.MemoryMB != 2048 || pm.Isolation != string(codebox.IsolationBackend) || pm.Model != "albert/ministral-3-8b-instruct-2512" {
 		t.Fatalf("manifest = %+v", pm)
 	}
 	if strings.Join(pm.MCPConnectors, ",") != "chrome-devtools,data-gouv" {
@@ -1285,8 +1288,7 @@ func TestInitAdvancedFlagOpensExpertSettings(t *testing.T) {
 	input := strings.Join([]string{
 		"", "microsandbox", "", "projet", "chrome-devtools", "n", // harness, VM, skills, storage, MCPs, GitHub
 		"backend", "3", "2048", // isolation, cpus, memory
-		"qwen3-coder",                  // main-model override
-		"ministral-3-8b-instruct-2512", // distinct small model
+		"qwen3-coder", // main-model override
 	}, "\n") + "\n"
 	code, err := initRun(initOptions{Root: root, Advanced: true, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader(input)), true)
 	if code != 0 || err != nil {
@@ -1299,7 +1301,7 @@ func TestInitAdvancedFlagOpensExpertSettings(t *testing.T) {
 	if manifest.Runtime != "microsandbox" || manifest.Isolation != "backend" || manifest.CPUs != 3 || manifest.MemoryMB != 2048 || strings.Join(manifest.MCPConnectors, ",") != "chrome-devtools" {
 		t.Fatalf("the advanced settings must reach the manifest: %+v", manifest)
 	}
-	if manifest.Model != "albert/qwen3-coder" || manifest.SmallModel != codebox.MinistralSmallModelRef || manifest.CredentialRef != "" {
+	if manifest.Model != "albert/qwen3-coder" || manifest.CredentialRef != "" {
 		t.Fatalf("main model must be configurable; credential reference remains CLI-only: %+v", manifest)
 	}
 }
@@ -1336,8 +1338,8 @@ func TestInitRepairsInvalidInheritedAdvancedSettings(t *testing.T) {
 			opts := initOptions{Root: root, Replace: true, Set: map[string]bool{"root": true, "github": true, "skills": true, "skills-storage": true, "mcps": true}}
 			// The harness step always asks; an invalid runtime reopens the VM step,
 			// anything else reopens the expert settings (isolation, CPUs, memory,
-			// main model, small model). The run then applies without a review.
-			input := "\n\n\n2\n4G\ndéfaut\n\n" // harness, VM, isolation, CPUs, memory, main model, small model
+			// main model). The run then applies without a review.
+			input := "\n\n\n2\n4G\ndéfaut\n" // harness, VM, isolation, CPUs, memory, main model
 			// The repair screen follows the same rule as the code: an unusable
 			// runtime reopens the VM step (tart and agent-vm are refused on
 			// Windows too, not only the removed runtime), anything else reopens
@@ -1380,100 +1382,13 @@ func TestCatalogueValidationAcceptsMinistralAndRejectsOCR(t *testing.T) {
 		valid bool
 	}{
 		{model: "ministral-3-8b-instruct-2512", valid: true},
-		{model: codebox.MinistralSmallModelRef, valid: true},
+		{model: "albert/ministral-3-8b-instruct-2512", valid: true},
 		{model: "lightonocr-2-1b", valid: false},
 	} {
 		_, err := catalogueModelWarningForRoot(t.TempDir(), tc.model)
 		if (err == nil) != tc.valid {
 			t.Errorf("model %q validation error = %v, want valid=%v", tc.model, err, tc.valid)
 		}
-	}
-}
-
-func TestInvalidInheritedSmallModelOpensRepairAfterValidMainModel(t *testing.T) {
-	stubCatalogueCheck(t, func(_, model string) (string, error) {
-		if model == "albert/removed-small" {
-			return "", errors.New("small model removed from catalogue")
-		}
-		return "", nil
-	})
-	answers := codebox.InitAnswers{
-		Root: "project", Model: "albert/qwen3-coder", SmallModel: "albert/removed-small",
-	}
-	_, got := invalidInheritedInitSetting(initOptions{Set: map[string]bool{}}, answers)
-	if got == nil || !strings.Contains(got.Error(), "removed from catalogue") {
-		t.Fatalf("valid main model must not short-circuit small-model repair: %v", got)
-	}
-	root := initTestProject(t)
-	writeManifest(t, root, codebox.ProjectManifest{
-		Runtime: "microsandbox", Isolation: "full", Model: "albert/qwen3-coder", SmallModel: "albert/removed-small",
-	})
-	opts := initOptions{Root: root, Replace: true, Set: map[string]bool{"root": true, "github": true, "skills": true, "skills-storage": true, "mcps": true}}
-	// Harness and VM keep their defaults, then the repair opens the expert
-	// settings: isolation, CPUs, memory and main model keep their values and
-	// the small model is reset to inherit.
-	input := "\n\n\n\n\n\ndéfaut\n"
-	code, err := initRun(opts, bufio.NewReader(strings.NewReader(input)), true)
-	if code != 0 || err != nil {
-		t.Fatalf("interactive small-model repair failed: code=%d err=%v", code, err)
-	}
-	manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
-	if err != nil || manifest.SmallModel != "" || manifest.Model != "albert/qwen3-coder" {
-		t.Fatalf("repair must reset only the small model: %+v, %v", manifest, err)
-	}
-}
-
-func TestInitSmallModelMinistralRequiresAlbertConnection(t *testing.T) {
-	setupTestEnv(t)
-	root := initTestProject(t)
-	stubCatalogueCheck(t, func(string, string) (string, error) {
-		t.Fatal("catalogue validation must not run when Albert is not connected")
-		return "", nil
-	})
-	settingsPath, err := codebox.UserSettingsPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
-		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderMistral}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	for _, check := range []func() error{
-		func() error { _, err := validateInitSmallModelInput(root, codebox.MinistralSmallModelRef); return err },
-		func() error {
-			return validateInitOptions(initOptions{Root: root, SmallModel: "ministral-3-8b-instruct-2512", Set: map[string]bool{"small-model": true}})
-		},
-	} {
-		if err := check(); err == nil || !strings.Contains(err.Error(), "API Albert") {
-			t.Fatalf("Mistral-only setup must reject Ministral: %v", err)
-		}
-	}
-	if _, err := validateInitSmallModelInput(root, ""); err != nil {
-		t.Fatalf("main-model inheritance must work without Albert: %v", err)
-	}
-	opts := initOptions{
-		Root: root, SmallModel: "ministral-3-8b-instruct-2512", Yes: true,
-		Set: map[string]bool{"root": true, "small-model": true},
-	}
-	code, err := initRun(opts, bufio.NewReader(strings.NewReader("")), false)
-	if code == 0 || err == nil || !strings.Contains(err.Error(), "API Albert") {
-		t.Fatalf("noninteractive init must reject an unavailable provider: code=%d err=%v", code, err)
-	}
-	if _, statErr := os.Stat(codebox.ProjectManifestPath(root)); !os.IsNotExist(statErr) {
-		t.Fatalf("rejected small model must not write a manifest: %v", statErr)
-	}
-}
-
-func TestSmallModelProviderConnectionAtLaunch(t *testing.T) {
-	if err := validateSmallModelProviderConnection([]codebox.InferenceProvider{{Kind: codebox.ProviderMistral}}, codebox.MinistralSmallModelRef); err == nil || !strings.Contains(err.Error(), "API Albert") {
-		t.Fatalf("Mistral-only launch must reject Ministral: %v", err)
-	}
-	if err := validateSmallModelProviderConnection([]codebox.InferenceProvider{{Kind: codebox.ProviderAlbert}}, codebox.MinistralSmallModelRef); err != nil {
-		t.Fatalf("Albert setup must accept Ministral: %v", err)
-	}
-	if err := validateSmallModelProviderConnection(nil, ""); err != nil {
-		t.Fatalf("inherited small model must not require Albert: %v", err)
 	}
 }
 
@@ -1503,39 +1418,6 @@ func TestInitInvalidInheritedSettingsStillRejectNonInteractiveAndEOF(t *testing.
 // points on the line path: picking Tart or agent-vm displays the shared-folder
 // consequence, and a runtime that is not installed is flagged with the command
 // that installs it.
-func TestInitAdvancedLineSmallModelRetriesProviderError(t *testing.T) {
-	setupTestEnv(t)
-	settingsPath, err := codebox.UserSettingsPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
-		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderMistral}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	// Isolation, CPUs, memory, main model, rejected Ministral, then reset the
-	// small model to inherit from the main model.
-	input := "\n\n\nmistral-large-latest\nministral-3-8b-instruct-2512\ndefault\n"
-	answers := codebox.InitAnswers{Root: "project", Model: "mistral/mistral-large-latest"}
-	var updated codebox.InitAnswers
-	out := captureStdout(t, func() {
-		var err error
-		updated, err = askInitAdvancedLine(bufio.NewReader(strings.NewReader(input)), initOptions{
-			hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384,
-		}, answers)
-		if err != nil {
-			t.Fatalf("line-mode small-model retry failed: %v", err)
-		}
-	})
-	if !strings.Contains(out, "API Albert") {
-		t.Fatalf("provider error must be shown inside the prompt loop: %s", out)
-	}
-	if updated.SmallModel != "" || updated.Model != "mistral-large-latest" {
-		t.Fatalf("retry must preserve the main model and reset the small model: %+v", updated)
-	}
-}
-
 func TestInitAdvancedLineWarnsOnSharedFolderRuntime(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Tart is not a supported Windows runtime")
@@ -2972,7 +2854,7 @@ func TestInitStepPrefixCounters(t *testing.T) {
 	}
 	assertBeginner("displayed root", displayed)
 	assertBeginner("explicit root", initOptions{Set: map[string]bool{"root": true}})
-	for _, field := range []string{"runtime", "github", "model", "small-model", "skills", "mcps"} {
+	for _, field := range []string{"runtime", "github", "model", "skills", "mcps"} {
 		expert := initOptions{Set: map[string]bool{field: true}}
 		if got := initSkillsStepTitle(expert); got != "" {
 			t.Errorf("with --%s, skills prefix = %q, want no counter", field, got)

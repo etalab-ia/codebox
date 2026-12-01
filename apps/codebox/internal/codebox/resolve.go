@@ -181,12 +181,9 @@ type ProjectManifest struct {
 	// default: OpenCode. The field carries semantic weight — a manifest that
 	// selects anything else must not be read by a binary that would silently
 	// run OpenCode for it — which is why adding it bumps the schemaVersion.
-	Harness string `json:"harness,omitempty"`
-	// SmallModel is an explicit lightweight model for OpenCode titles. Empty
-	// follows the effective main model, including later changes to that model.
-	SmallModel string `json:"smallModel,omitempty"`
-	CPUs       int    `json:"cpus,omitempty"`
-	MemoryMB   int    `json:"memoryMB,omitempty"`
+	Harness  string `json:"harness,omitempty"`
+	CPUs     int    `json:"cpus,omitempty"`
+	MemoryMB int    `json:"memoryMB,omitempty"`
 	// Ports are explicit host-to-guest TCP forwards for Microsandbox. Nil
 	// preserves the historical default preview range for older manifests.
 	Ports           []PortMapping `json:"ports,omitempty"`

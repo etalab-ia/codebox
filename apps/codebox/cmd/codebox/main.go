@@ -55,7 +55,7 @@ func run(args []string) (int, error) {
 			MTU:      argOr(args, 3, ""),
 			// The model selection (P10) is non-secret managed configuration
 			// and rides argv; secrets never do.
-			OpenCodeOverlay: codebox.ManagedOverlay{Model: argOr(args, 4, ""), SmallModel: overlay.SmallModel, Models: overlay.Models, Providers: overlay.Providers, AlbertEnabled: overlay.AlbertEnabled, MCPConnectors: mcps},
+			OpenCodeOverlay: codebox.ManagedOverlay{Model: argOr(args, 4, ""), Models: overlay.Models, Providers: overlay.Providers, AlbertEnabled: overlay.AlbertEnabled, MCPConnectors: mcps},
 			// The git identity (P11) rides argv the same way: the guest
 			// cannot read the host settings file.
 			GitName:  argOr(args, 6, ""),
@@ -83,7 +83,7 @@ func run(args []string) (int, error) {
 		// The model selection (P10) is the one managed field the in-guest
 		// secrets file must reflect; argv carries no secrets, and the
 		// overlay is non-secret configuration.
-		guestOverlay := codebox.ManagedOverlay{Model: argOr(args, 2, ""), SmallModel: overlay.SmallModel, Models: overlay.Models, Providers: overlay.Providers, AlbertEnabled: overlay.AlbertEnabled, MCPConnectors: mcps}
+		guestOverlay := codebox.ManagedOverlay{Model: argOr(args, 2, ""), Models: overlay.Models, Providers: overlay.Providers, AlbertEnabled: overlay.AlbertEnabled, MCPConnectors: mcps}
 		cfg := codebox.GuestConfig{Username: argOr(args, 1, ""), OpenCodeOverlay: guestOverlay}
 		return exitCodeOf(nil), codebox.RunGuestSecrets(cfg)
 	}
@@ -285,7 +285,6 @@ func run(args []string) (int, error) {
 		fmt.Fprintf(os.Stderr, "Attention : la sélection MCP gérée du projet est illisible (%v) ; poursuite sans elle\n", mcpErr)
 	}
 	modelSelection := resolveModelSelection(projectRoot)
-	smallModelSelection := resolveSmallModelSelection(projectRoot)
 	providerSettings, providerErr := resolveProviderSettingsAt(projectRoot)
 	if providerErr != nil {
 		if isLaunchAction(parsed.action) {
@@ -302,20 +301,16 @@ func run(args []string) (int, error) {
 		}
 	}
 	if isLaunchAction(parsed.action) {
-		if err := validateSmallModelProviderConnection(cfg.Providers, smallModelSelection); err != nil {
-			return 1, err
-		}
 		warnIfLocalModelServerUnreachable(cfg.Providers, launch)
 	}
 	var albertModels []codebox.AlbertModelConfig
 	if providersContain(cfg.Providers, codebox.ProviderAlbert) {
-		albertModels = resolveEnabledAlbertModelsForProject(projectRoot, modelSelection, smallModelSelection)
+		albertModels = resolveEnabledAlbertModelsForProject(projectRoot, modelSelection)
 	}
 	overlay := codebox.ManagedOverlay{
 		Model:         modelSelection,
-		SmallModel:    smallModelSelection,
 		Models:        albertModels,
-		Providers:     resolveProviderOverlaysForProject(projectRoot, cfg.Providers, modelSelection, smallModelSelection),
+		Providers:     resolveProviderOverlaysForProject(projectRoot, cfg.Providers, modelSelection),
 		AlbertEnabled: providersContain(cfg.Providers, codebox.ProviderAlbert) && len(albertModels) > 0,
 		MCPConnectors: mcpSelection,
 	}
@@ -945,25 +940,6 @@ func resolveHarnessSelection(projectRoot string) (codebox.Harness, error) {
 	return codebox.ResolveHarness("")
 }
 
-// resolveSmallModelSelection reads the explicit project-only lightweight
-// model. Empty deliberately leaves the overlay free to follow the effective
-// main model (including CODEBOX_MODEL) instead of pinning it here.
-func resolveSmallModelSelection(projectRoot string) string {
-	if pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(projectRoot)); err == nil && pm.SmallModel != "" {
-		return canonicalAlbertModelRef(pm.SmallModel)
-	}
-	return ""
-}
-
-// validateSmallModelProviderConnection prevents a manually edited manifest
-// from selecting the Albert-only model after Albert was disconnected.
-func validateSmallModelProviderConnection(providers []codebox.InferenceProvider, smallModel string) error {
-	if smallModel == codebox.MinistralSmallModelRef && !providersContain(providers, codebox.ProviderAlbert) {
-		return fmt.Errorf("le petit modèle %q exige que l'API Albert soit connectée ; lancez 'codebox setup' pour la connecter, ou effacez smallModel dans le manifeste du projet", smallModel)
-	}
-	return nil
-}
-
 // resolveProviderSettings reads the connected platforms from the user
 // settings. An empty list means the historical Albert-only configuration,
 // which the engine applies as its default.
@@ -1022,7 +998,7 @@ var probeLocalModelServerFn = func(ctx context.Context, baseURL string) ([]strin
 }
 
 func localModelServerUnreachableMessage(p codebox.InferenceProvider) string {
-	return fmt.Sprintf("le serveur de modèles local %s (%s) ne répond pas ; démarrez-le pour utiliser les modèles locaux (ex. titres de session) ou retirez-le avec 'codebox init --advanced' ou 'codebox init --replace --local-server aucun --yes'", p.Name, p.BaseURL)
+	return fmt.Sprintf("le serveur de modèles local %s (%s) ne répond pas ; démarrez-le pour utiliser les modèles locaux ou retirez-le avec 'codebox init --advanced' ou 'codebox init --replace --local-server aucun --yes'", p.Name, p.BaseURL)
 }
 
 func warnIfLocalModelServerUnreachable(providers []codebox.InferenceProvider, launch *codebox.LaunchUX) {
@@ -1103,6 +1079,14 @@ func resolveProviderOverlaysForProject(projectRoot string, providers []codebox.I
 			activeKind, activeID := codebox.ProviderModelID(activeModel)
 			if activeModel != "" && activeKind == provider.Kind && activeID != "" && !containsString(ids, activeID) {
 				ids = append(ids, activeID)
+			}
+		}
+		if len(ids) == 0 && !hasProjectModels && len(us.Models) == 0 && provider.Kind == codebox.ProviderLocal {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			probed, err := probeLocalModelServerFn(ctx, provider.BaseURL)
+			cancel()
+			if err == nil {
+				ids = append(ids, probed...)
 			}
 		}
 		if len(ids) == 0 {

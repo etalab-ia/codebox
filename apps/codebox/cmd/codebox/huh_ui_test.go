@@ -460,7 +460,7 @@ func TestAskInitAdvancedHuhSubmitKeepsDefaults(t *testing.T) {
 	runInitAdvancedForm = func(form *huh.Form) (bool, error) {
 		picker := form.GetFocusedField().(*huh.Select[string])
 		picker.Focus()
-		for i := 0; i < 7; i++ {
+		for i := 0; i < 6; i++ {
 			picker.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 		}
 		picker.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -662,74 +662,6 @@ func TestInitAdvancedModelCustomInputFallback(t *testing.T) {
 	}
 }
 
-func TestInitSmallModelSelectorOffersMinistralAndInheritance(t *testing.T) {
-	value := ""
-	content := newInitSmallModelSelect("project", &value, nil).View()
-	for _, want := range []string{"Ministral 3 8B", "Même modèle que le modèle principal", "titres de session"} {
-		if !strings.Contains(content, want) {
-			t.Fatalf("small-model selector missing %q:\n%s", want, content)
-		}
-	}
-}
-
-func TestInitAdvancedSmallModelSelectionAndReset(t *testing.T) {
-	originalRun, originalInstall := runInitAdvancedForm, runtimeInstallHintFn
-	t.Cleanup(func() { runInitAdvancedForm, runtimeInstallHintFn = originalRun, originalInstall })
-	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
-	stubCatalogueCheck(t, func(root, model string) (string, error) {
-		if root != "/tmp/example" || model != codebox.MinistralSmallModelRef {
-			t.Fatalf("unexpected small-model validation: %q, %q", root, model)
-		}
-		return "", nil
-	})
-	for _, tc := range []struct {
-		name   string
-		before string
-		after  string
-		down   int
-	}{
-		{name: "select Ministral", before: "", after: codebox.MinistralSmallModelRef, down: 1},
-		{name: "restore main-model inheritance", before: codebox.MinistralSmallModelRef, after: "", down: -1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			calls := 0
-			runInitAdvancedForm = func(form *huh.Form) (bool, error) {
-				calls++
-				field := form.GetFocusedField()
-				field.Focus()
-				switch calls {
-				case 1:
-					for i := 0; i < 4; i++ {
-						field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-					}
-					field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-				case 2:
-					if _, ok := field.(*huh.Select[string]); !ok {
-						t.Fatalf("expected small-model selector, got %T", field)
-					}
-					for i := 0; i < tc.down; i++ {
-						field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-					}
-					for i := 0; i > tc.down; i-- {
-						field.Update(tea.KeyPressMsg{Code: tea.KeyUp})
-					}
-					field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-				case 3:
-					return true, nil
-				default:
-					t.Fatal("advanced screen failed to return after small-model edit")
-				}
-				return false, nil
-			}
-			before := codebox.InitAnswers{Root: "/tmp/example", Model: "albert/qwen3-coder", SmallModel: tc.before}
-			after, err := askInitAdvancedHuh(initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384}, before)
-			if err != nil || after.SmallModel != tc.after || after.Model != before.Model {
-				t.Fatalf("small-model edit = %+v, want %q, err=%v", after, tc.after, err)
-			}
-		})
-	}
-}
-
 func TestInitModelInputDefaultsAndValidation(t *testing.T) {
 	calls := 0
 	stubCatalogueCheck(t, func(root, model string) (string, error) {
@@ -909,7 +841,7 @@ func TestInitSkillsStepPrefixIsOmittedForPartialWizard(t *testing.T) {
 	if got := initSkillsStepTitle(initOptions{Set: map[string]bool{"root": true}}); got != "[3/5] " {
 		t.Fatalf("a displayed or explicit root must keep the beginner prefix = %q", got)
 	}
-	for _, field := range []string{"runtime", "isolation", "model", "small-model", "cpus", "memory-mb", "credential-ref", "github", "skills", "mcps"} {
+	for _, field := range []string{"runtime", "isolation", "model", "cpus", "memory-mb", "credential-ref", "github", "skills", "mcps"} {
 		if got := initSkillsStepTitle(initOptions{Set: map[string]bool{field: true}}); got != "" {
 			t.Errorf("prefix with %q supplied = %q", field, got)
 		}

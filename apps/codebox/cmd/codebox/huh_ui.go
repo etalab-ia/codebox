@@ -269,7 +269,7 @@ func retainedSkillOptions(options []huh.Option[string], selected []string) []huh
 // its technical detail for those runs. The displayed root never skips a step,
 // so it is not part of the signal.
 func initExpertFlags(opts initOptions) bool {
-	for _, field := range []string{"runtime", "isolation", "harness", "model", "small-model", "cpus", "memory-mb", "credential-ref", "github", "skills", "mcps"} {
+	for _, field := range []string{"runtime", "isolation", "harness", "model", "cpus", "memory-mb", "credential-ref", "github", "skills", "mcps"} {
 		if opts.Set[field] {
 			return true
 		}
@@ -532,17 +532,9 @@ func initModelDisplayName(model string) string {
 	return id
 }
 
-func initSmallModelDisplayName(answers codebox.InitAnswers) string {
-	if answers.SmallModel != "" {
-		return initModelDisplayName(answers.SmallModel)
-	}
-	return "même modèle que le modèle principal (" + initModelDisplayName(answers.Model) + ")"
-}
-
 const (
-	initCustomLocalSmallModelSentinel = "__codebox_custom_local_small_model__"
-	initLocalServerNoneSentinel       = "__codebox_local_server_none__"
-	initLocalServerCustomSentinel     = "__codebox_local_server_custom__"
+	initLocalServerNoneSentinel   = "__codebox_local_server_none__"
+	initLocalServerCustomSentinel = "__codebox_local_server_custom__"
 )
 
 func initLocalServerDisplayName(providers []codebox.ProviderSettings) string {
@@ -571,95 +563,6 @@ func localProviderSetting(providers []codebox.ProviderSettings) (codebox.Provide
 	return codebox.ProviderSettings{}, false
 }
 
-func newInitSmallModelSelect(root string, value *string, providers []codebox.ProviderSettings) *huh.Select[string] {
-	options := []huh.Option[string]{
-		huh.NewOption("Même modèle que le modèle principal (défaut)", ""),
-		huh.NewOption("Ministral 3 8B — petit modèle généraliste", codebox.MinistralSmallModelRef),
-	}
-	seen := map[string]bool{
-		"":                             true,
-		codebox.MinistralSmallModelRef: true,
-	}
-	if localPS, hasLocal := localProviderSetting(providers); hasLocal && strings.TrimSpace(localPS.BaseURL) != "" {
-		probeCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-		models, err := probeLocalModelServerFn(probeCtx, localPS.BaseURL)
-		cancel()
-		if err == nil {
-			for _, id := range models {
-				ref := "local/" + id
-				if !seen[ref] {
-					seen[ref] = true
-					options = append(options, huh.NewOption(fmt.Sprintf("%s (%s)", id, localPS.Name), ref))
-				}
-			}
-		}
-	}
-	if *value != "" && !seen[*value] {
-		seen[*value] = true
-		options = append(options, huh.NewOption(initModelDisplayName(*value)+" (déjà configuré)", *value))
-	}
-	if _, hasLocal := localProviderSetting(providers); hasLocal {
-		options = append(options, huh.NewOption("Saisir un modèle local (local/<nom>)…", initCustomLocalSmallModelSentinel))
-	}
-	return huh.NewSelect[string]().
-		Title("Petit modèle").
-		Description("Utilisé pour générer les titres de session. Le choix par défaut suit toujours le modèle principal. Ministral nécessite une connexion à Albert API.").
-		Options(options...).
-		Validate(func(s string) error {
-			if s == initCustomLocalSmallModelSentinel {
-				return nil
-			}
-			_, err := validateInitSmallModelInputForProviders(root, s, providers)
-			return err
-		}).
-		Value(value)
-}
-
-var initAlbertConnectedFn = func(root string) (bool, error) {
-	settings, err := resolveProviderSettingsAt(root)
-	if err != nil {
-		return false, err
-	}
-	providers, err := codebox.ResolveProviders(settings)
-	if err != nil {
-		return false, err
-	}
-	return providersContain(providers, codebox.ProviderAlbert), nil
-}
-
-// validateInitSmallModelInputForProviders validates a newly entered small model
-// against the providers selected for this project, not merely any provider that
-// happens to remain configured on the machine.
-func validateInitSmallModelInputForProviders(root, value string, providers []codebox.ProviderSettings) (string, error) {
-	model := normalizeInitModelInput(value)
-	if model == codebox.MinistralSmallModelRef && !initProviderKindSelected(providers, codebox.ProviderAlbert) {
-		return "", fmt.Errorf("Ministral 3 8B exige que le projet conserve une connexion à l'API Albert ; choisissez un autre petit modèle ou conservez le modèle principal")
-	}
-	return validateInitSmallModelInput(root, model)
-}
-
-// validateInitSmallModelInput requires Albert for the curated Albert-only
-// model. Empty remains valid with every provider: it follows the main model.
-func validateInitSmallModelInput(root, value string) (string, error) {
-	model := normalizeInitModelInput(value)
-	if model == "" {
-		return "", nil
-	}
-	if codebox.ModelRefProvider(model) == codebox.ProviderLocal {
-		return "", nil
-	}
-	if model == codebox.MinistralSmallModelRef {
-		connected, err := initAlbertConnectedFn(root)
-		if err != nil {
-			return "", fmt.Errorf("impossible de déterminer si l'API Albert est connectée : %w", err)
-		}
-		if !connected {
-			return "", fmt.Errorf("Ministral 3 8B exige que l'API Albert soit connectée ; lancez 'codebox setup' pour la connecter, ou conservez le modèle principal")
-		}
-	}
-	return catalogueModelWarningFn(root, model)
-}
-
 // runtimeInstallHintFn is the seam the advanced settings screen uses to flag
 // a chosen runtime that is not installed on this host. Tests stub it so the
 // check never depends on the machine running the test.
@@ -670,7 +573,6 @@ var runtimeInstallHintFn = codebox.RuntimeInstallCheck
 func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.InitAnswers, error) {
 	choice := "isolation"
 	modelWarning := ""
-	smallModelWarning := ""
 	for {
 		iso := answers.Isolation
 		if iso == "" {
@@ -691,9 +593,6 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 		if !opts.Set["model"] {
 			options = append(options, huh.NewOption("Modèle principal : "+initModelDisplayName(answers.Model), "model"))
 		}
-		if !opts.Set["small-model"] {
-			options = append(options, huh.NewOption("Petit modèle : "+initSmallModelDisplayName(answers), "small-model"))
-		}
 		if !opts.Set["skills-storage"] {
 			storage := "avec le projet"
 			if answers.SkillsLocalOnly {
@@ -709,11 +608,9 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 			choice = "back"
 		}
 		description := "Ces valeurs conviennent à la plupart des projets. Modifiez-les seulement si besoin.\n\n" +
-			"Petit modèle : sert aux titres de session.\n" +
 			"Serveur local : Ollama, LM Studio ou llama.cpp sur ce poste (Microsandbox ; exige une recréation si le port change).\n" +
 			"6 Go conseillés avec chrome-devtools.\n\n" +
 			modelWarning +
-			"\n" + smallModelWarning +
 			"\n\n↑ ↓ : choisir un réglage. Entrée : modifier. Échap : terminer."
 		back, err := runInitAdvancedForm(huh.NewForm(huh.NewGroup(
 			huh.NewSelect[string]().Title("Réglages avancés").Description(description).
@@ -750,9 +647,6 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 		case "model":
 			input = canonicalAlbertModelRef(answers.Model)
 			field = newInitModelSelect(answers, &input)
-		case "small-model":
-			input = answers.SmallModel
-			field = newInitSmallModelSelect(answers.Root, &input, answers.Providers)
 		case "skills-storage":
 			field = huh.NewSelect[bool]().
 				Title("Où enregistrer les skills ?").
@@ -781,7 +675,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 		if choice == "model" && input == initCustomModelSentinel {
 			customInput := answers.Model
 			customField := huh.NewInput().Title("Modèle principal (identifiant personnalisé)").
-				Description("Identifiant du modèle ('codebox models' liste les modèles Albert). Vide ou 'défaut' reprend le modèle par défaut. Échap : annuler.").
+				Description("Identifiant du modèle ('codebox models' liste les modèles disponibles). Vide ou 'défaut' reprend le modèle par défaut. Échap : annuler.").
 				Validate(func(s string) error {
 					_, err := validateInitModelInput(answers.Root, s, initHarnessValue(answers))
 					return err
@@ -794,30 +688,6 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 				continue
 			}
 			input = customInput
-		}
-		if choice == "small-model" && input == initCustomLocalSmallModelSentinel {
-			customSmall := strings.TrimPrefix(answers.SmallModel, "local/")
-			if codebox.ModelRefProvider(answers.SmallModel) != codebox.ProviderLocal {
-				customSmall = ""
-			}
-			customField := huh.NewInput().Title("Petit modèle local").
-				Description("Nom du modèle exposé par votre serveur local (ex. qwen2.5:3b ou local/qwen2.5:3b). Échap : annuler.").
-				Validate(func(s string) error {
-					trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(s), "local/"))
-					if trimmed == "" {
-						return fmt.Errorf("indiquez un nom de modèle local")
-					}
-					return nil
-				}).Value(&customSmall)
-			back, err = runInitAdvancedForm(huh.NewForm(huh.NewGroup(customField)))
-			if err != nil {
-				return answers, err
-			}
-			if back {
-				continue
-			}
-			trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(customSmall), "local/"))
-			input = "local/" + trimmed
 		}
 		if choice == "local-server" && input == initLocalServerCustomSentinel {
 			customServer := ""
@@ -865,13 +735,6 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 			}
 			answers.Model = normalizeInitModelInput(input)
 			modelWarning = warning
-		case "small-model":
-			warning, err := validateInitSmallModelInput(answers.Root, input)
-			if err != nil {
-				return answers, err
-			}
-			answers.SmallModel = normalizeInitModelInput(input)
-			smallModelWarning = warning
 		case "skills-storage":
 			answers.SkillsLocalOnly = skillStorageInput
 			answers.SkillsLocalOnlySet = true
@@ -885,9 +748,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 					filtered = append(filtered, p)
 				}
 				answers.Providers = filtered
-				if codebox.ModelRefProvider(answers.SmallModel) == codebox.ProviderLocal {
-					answers.SmallModel = ""
-				}
+				answers.Models, answers.Model, _ = reconcileUserModelsWithoutLocal(answers.Models, answers.Model, answers.Providers)
 				answers.LocalServerCleared = true
 				answers.LocalServerApproved = false
 			} else {
@@ -941,8 +802,10 @@ func newInitLocalServerSelect(providers []codebox.ProviderSettings, detected []c
 		}
 		seen[cand.BaseURL] = true
 		label := fmt.Sprintf("%s — %s", cand.Name, cand.BaseURL)
-		if len(cand.Models) > 0 {
-			label = fmt.Sprintf("%s — %s (%d modèle(s))", cand.Name, cand.BaseURL, len(cand.Models))
+		if len(cand.Models) == 1 {
+			label = fmt.Sprintf("%s — %s (1 modèle)", cand.Name, cand.BaseURL)
+		} else if len(cand.Models) > 1 {
+			label = fmt.Sprintf("%s — %s (%d modèles)", cand.Name, cand.BaseURL, len(cand.Models))
 		}
 		options = append(options, huh.NewOption(label, cand.BaseURL))
 	}
@@ -956,7 +819,7 @@ func newInitLocalServerSelect(providers []codebox.ProviderSettings, detected []c
 	options = append(options, huh.NewOption("Saisir un port ou une URL locale…", initLocalServerCustomSentinel))
 	return huh.NewSelect[string]().
 		Title("Serveur de modèles local").
-		Description("Ouvre uniquement le port local choisi vers la sandbox (Microsandbox) pour les petits modèles (ex. titres de session). Changer ce réglage sur une machine existante exige une recréation.").
+		Description("Ouvre uniquement le port local choisi vers la sandbox (Microsandbox) pour les modèles locaux. Changer ce réglage sur une sandbox existante exige une recréation.").
 		Options(options...).
 		Value(value)
 }
@@ -979,6 +842,20 @@ func newInitModelSelect(answers codebox.InitAnswers, value *string) *huh.Select[
 	if albertSelected {
 		for _, choice := range codebox.CuratedAlbertModels() {
 			addOption(choice.Name+" — "+choice.Description, choice.Ref())
+		}
+	}
+	if localPS, hasLocal := localProviderSetting(answers.Providers); hasLocal && strings.TrimSpace(localPS.BaseURL) != "" {
+		probeCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		models, err := probeLocalModelServerFn(probeCtx, localPS.BaseURL)
+		cancel()
+		if err == nil {
+			name := strings.TrimSpace(localPS.Name)
+			if name == "" {
+				name = "Serveur local"
+			}
+			for _, id := range models {
+				addOption(fmt.Sprintf("%s (%s)", id, name), "local/"+id)
+			}
 		}
 	}
 	for _, raw := range answers.Models {
