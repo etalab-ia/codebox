@@ -64,6 +64,45 @@ func msbImageForMCPs(mcpIDs []string) string {
 	return msbImage
 }
 
+func msbImageForConfig(cfg Config, mcpIDs []string) string {
+	if len(browserMCPIDs(mcpIDs)) > 0 {
+		if cfg.BrowserImage != "" {
+			return cfg.BrowserImage
+		}
+		return msbBrowserImage
+	}
+	if cfg.GuestImage != "" {
+		return cfg.GuestImage
+	}
+	return msbImage
+}
+
+// ValidatePinnedImageRef verifies that an OCI image reference is pinned by a
+// lowercase sha256 digest and contains no whitespace or floating :latest tag.
+func ValidatePinnedImageRef(ref string) error {
+	if strings.ContainsAny(ref, " \t\r\n") {
+		return fmt.Errorf("ne doit pas contenir d'espaces")
+	}
+	idx := strings.LastIndex(ref, "@sha256:")
+	if idx <= 0 {
+		return fmt.Errorf("doit référencer une image épinglée par empreinte @sha256:... (reçu %q)", ref)
+	}
+	name := ref[:idx]
+	if strings.HasSuffix(name, ":latest") {
+		return fmt.Errorf("ne doit pas utiliser le tag flottant :latest (reçu %q)", ref)
+	}
+	digest := ref[idx+len("@sha256:"):]
+	if len(digest) != 64 {
+		return fmt.Errorf("doit contenir une empreinte sha256 de 64 caractères hexadécimaux (reçu %q)", ref)
+	}
+	for _, r := range digest {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+			return fmt.Errorf("doit contenir une empreinte sha256 hexadécimale en minuscules (reçu %q)", ref)
+		}
+	}
+	return nil
+}
+
 func browserGuestProfileRevision() string {
 	parts := []string{
 		msbBrowserImage,

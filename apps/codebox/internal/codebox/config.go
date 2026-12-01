@@ -56,7 +56,12 @@ type Config struct {
 	// DNSNameserversErr records an invalid CODEBOX_DNS_NAMESERVERS value with
 	// the same deferred-validation contract as StartTimeoutErr.
 	DNSNameserversErr error
-	Username          string
+	// GuestImage and BrowserImage carry optional digest-pinned OCI image
+	// overrides from CODEBOX_GUEST_IMAGE and CODEBOX_BROWSER_IMAGE (#549).
+	GuestImage    string
+	BrowserImage  string
+	GuestImageErr error
+	Username      string
 	// Password is the HTTP basic-auth password. It is empty when
 	// OPENCODE_SERVER_PASSWORD was explicitly set to an empty value, which
 	// means "no auth". PasswordSet records whether the variable was present,
@@ -378,6 +383,26 @@ func LoadConfig(lookup EnvLookup) Config {
 		} else {
 			cfg.DNSNameservers = servers
 		}
+	}
+	for _, img := range []struct {
+		key string
+		dst *string
+	}{
+		{"CODEBOX_GUEST_IMAGE", &cfg.GuestImage},
+		{"CODEBOX_BROWSER_IMAGE", &cfg.BrowserImage},
+	} {
+		v, ok := lookup(img.key)
+		if !ok || strings.TrimSpace(v) == "" {
+			continue
+		}
+		trimmed := strings.TrimSpace(v)
+		if err := ValidatePinnedImageRef(trimmed); err != nil {
+			if cfg.GuestImageErr == nil {
+				cfg.GuestImageErr = fmt.Errorf("%s %w", img.key, err)
+			}
+			continue
+		}
+		*img.dst = trimmed
 	}
 	if iso, err := ResolveIsolation("", envDefault(lookup, "ISOLATION", string(IsolationFull))); err != nil {
 		// Keep a usable default so commands that never read Isolation

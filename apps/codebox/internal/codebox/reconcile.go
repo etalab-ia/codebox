@@ -696,7 +696,7 @@ func (m *MicrosandboxRuntime) desiredState(resolved bool, bindings []resolvedBin
 		Instance:        m.InstanceName(),
 		Isolation:       m.cfg.Isolation,
 		Harness:         m.cfg.EffectiveHarness(),
-		Image:           msbImageForMCPs(applicableMCPs),
+		Image:           msbImageForConfig(m.cfg, applicableMCPs),
 		Username:        m.cfg.Username,
 		CPUs:            m.cfg.CPUs,
 		MemoryMB:        m.cfg.MemoryMB,

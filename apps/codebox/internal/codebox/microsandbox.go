@@ -477,6 +477,9 @@ func (m *MicrosandboxRuntime) validateConfig() error {
 	if m.cfg.DNSNameserversErr != nil {
 		return m.cfg.DNSNameserversErr
 	}
+	if m.cfg.GuestImageErr != nil {
+		return m.cfg.GuestImageErr
+	}
 	return nil
 }
 
@@ -1260,7 +1263,7 @@ func (m *MicrosandboxRuntime) sandboxSpec(bindings []resolvedBinding) msbSandbox
 	harness := m.cfg.EffectiveHarness()
 	return msbSandboxSpec{
 		Name:            m.InstanceName(),
-		Image:           msbImageForMCPs(mcpIDs),
+		Image:           msbImageForConfig(m.cfg, mcpIDs),
 		Isolation:       m.cfg.Isolation,
 		Env:             m.sandboxEnv(),
 		SealedWorkspace: true,

@@ -36,7 +36,7 @@ func (d *Dispatcher) SetLaunchUX(u *LaunchUX) {
 	if m, ok := d.backends[RuntimeMicrosandbox].(*MicrosandboxRuntime); ok {
 		m.Launch = u
 		if u != nil {
-			u.TimingKey = LaunchTimingKeyFor(m.cfg, msbImageForMCPs(m.OpenCodeOverlay.MCPConnectors))
+			u.TimingKey = LaunchTimingKeyFor(m.cfg, msbImageForConfig(m.cfg, m.OpenCodeOverlay.MCPConnectors))
 		}
 	}
 }

@@ -71,6 +71,8 @@ jobs:
         run: python3 .github/scripts/test_deploy_codebox_server.py
       - name: Test workflow Action SHA and container digest pins
         run: python3 .github/scripts/test_workflow_pins.py
+      - name: Test prebaked guest image Dockerfiles and lockfiles
+        run: python3 .github/scripts/test_guest_images.py
 
   check:
     needs: platform-scope

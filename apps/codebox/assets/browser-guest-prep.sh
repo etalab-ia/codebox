@@ -73,10 +73,31 @@ if [ -f "$browser_marker" ]; then
   current_fingerprint=$(cat "$browser_marker")
 fi
 if [ -n "${CODEBOX_BROWSER_MCP_FINGERPRINT:-}" ] && [ "$current_fingerprint" != "$CODEBOX_BROWSER_MCP_FINGERPRINT" ]; then
-  printf '%s\n' 'codebox : installation des MCP navigateur avec npm…'
-  for package in ${CODEBOX_BROWSER_MCP_PACKAGES:-}; do
-    npm install --global "$package"
-  done
+  prebaked_list=/var/lib/codebox/prebaked-browser-mcps
+  all_prebaked=0
+  if [ -f "$prebaked_list" ] && [ -n "${CODEBOX_BROWSER_MCP_PACKAGES:-}" ]; then
+    all_prebaked=1
+    for package in ${CODEBOX_BROWSER_MCP_PACKAGES:-}; do
+      if ! grep -Fxq "$package" "$prebaked_list"; then
+        all_prebaked=0
+        break
+      fi
+    done
+    if [ "$all_prebaked" -eq 1 ]; then
+      for binary in ${CODEBOX_BROWSER_MCP_BINARIES:-}; do
+        if ! command -v "$binary" >/dev/null 2>&1; then
+          all_prebaked=0
+          break
+        fi
+      done
+    fi
+  fi
+  if [ "$all_prebaked" -ne 1 ]; then
+    printf '%s\n' 'codebox : installation des MCP navigateur avec npm…'
+    for package in ${CODEBOX_BROWSER_MCP_PACKAGES:-}; do
+      npm install --global --ignore-scripts "$package"
+    done
+  fi
   for binary in ${CODEBOX_BROWSER_MCP_BINARIES:-}; do
     command -v "$binary" >/dev/null
   done
