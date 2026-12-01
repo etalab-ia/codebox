@@ -11,13 +11,31 @@ set -euo pipefail
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 TARGET="$SCRIPT_DIR/macos-prerelease-smoke.sh"
 
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/test-macos-smoke.XXXXXX")
+TEST_TMP_BASE="${TMPDIR:-/tmp}"
+TEST_TMP_BASE="${TEST_TMP_BASE%/}"
+TMP=$(mktemp -d "${TEST_TMP_BASE:-/tmp}/test-macos-smoke.XXXXXX")
 trap 'chmod -R u+w "$TMP" 2>/dev/null || true; rm -rf "$TMP"' EXIT
 
 checks=0
 fail() {
 	printf 'not ok - %s\n' "$1" >&2
 	exit 1
+}
+
+dump_failure_diagnostics() {
+	label=$1
+	out_file=$2
+	report_arg=${3:-}
+	printf '=== sortie brute (%s) ===\n' "$label" >&2
+	if [ -s "$out_file" ]; then
+		cat "$out_file" >&2 || true
+	else
+		printf '(vide)\n' >&2
+	fi
+	if [ -n "$report_arg" ] && [ -s "$report_arg" ]; then
+		printf '=== rapport généré (%s) ===\n' "$label" >&2
+		cat "$report_arg" >&2 || true
+	fi
 }
 
 # 1. Vérification syntaxique + aide en français
@@ -76,11 +94,15 @@ EOF
 chmod +x "$fake_bin"
 
 report_file="$TMP/report.md"
-HOME="$fake_home" \
-USER="alice-dev" \
-MSB_HOME="$fake_msb" \
-CODEBOX_SMOKE_ALLOW_NON_MACOS=1 \
-	bash "$TARGET" --dry-run --binary "$fake_bin" --report "$report_file"
+if ! HOME="$fake_home" \
+	USER="alice-dev" \
+	MSB_HOME="$fake_msb" \
+	CODEBOX_SMOKE_ALLOW_NON_MACOS=1 \
+	bash "$TARGET" --dry-run --binary "$fake_bin" --report "$report_file" >"$TMP/dryrun.out" 2>&1
+then
+	dump_failure_diagnostics "simulation" "$TMP/dryrun.out" "$report_file"
+	fail "la simulation isolée a échoué"
+fi
 
 test -s "$report_file" || fail "la simulation n'a pas écrit le rapport"
 grep -Fq "SIMULATION (aucune microVM exécutée)" "$report_file" || fail "verdict SIMULATION absent du rapport"
@@ -107,11 +129,15 @@ checks=$((checks + 1))
 
 # 6. Les options --skip-installer et --with-guest-agents sont reflétées dans le rapport
 flag_report="$TMP/flags-report.md"
-HOME="$fake_home" \
-USER="alice-dev" \
-MSB_HOME="$fake_msb" \
-CODEBOX_SMOKE_ALLOW_NON_MACOS=1 \
-	bash "$TARGET" --dry-run --skip-installer --with-guest-agents --binary "$fake_bin" --report "$flag_report"
+if ! HOME="$fake_home" \
+	USER="alice-dev" \
+	MSB_HOME="$fake_msb" \
+	CODEBOX_SMOKE_ALLOW_NON_MACOS=1 \
+	bash "$TARGET" --dry-run --skip-installer --with-guest-agents --binary "$fake_bin" --report "$flag_report" >"$TMP/flags.out" 2>&1
+then
+	dump_failure_diagnostics "options --skip-installer/--with-guest-agents" "$TMP/flags.out" "$flag_report"
+	fail "la simulation avec options a échoué"
+fi
 grep -Fq "| S2 | Installateur POSIX pipé et kqueue macOS | **IGNORÉ** |" "$flag_report" || fail "--skip-installer n'a pas marqué S2 IGNORÉ"
 grep -Fq "| S6 | Agents invités réseau (--with-guest-agents) | **SIMULATION** |" "$flag_report" || fail "--with-guest-agents n'a pas marqué S6 SIMULATION"
 checks=$((checks + 1))
@@ -357,20 +383,24 @@ chmod +x "$passing_bin"
 
 go_report="$TMP/go-report.md"
 fake_go_log="$TMP/fake-go.log"
-TMPDIR="$smoke_tmpdir" \
-PATH="$fake_go_bin:$PATH" \
-FAKE_GO_BUILD_SOURCE="$passing_bin" \
-FAKE_GO_LOG="$fake_go_log" \
-GOPATH="$fake_home/go" \
-GOMODCACHE="$fake_home/go/pkg/mod" \
-GOCACHE="$fake_home/.cache/go-build" \
-HOME="$fake_home" \
-USER="alice-dev" \
-MSB_HOME="$fake_msb" \
-CODEBOX_SMOKE_OS_OVERRIDE=Darwin \
-CODEBOX_SMOKE_ARCH_OVERRIDE=arm64 \
-CODEBOX_SMOKE_HV_PATH="$fake_hv" \
-	bash "$TARGET" --skip-installer --with-guest-agents --report "$go_report"
+if ! TMPDIR="$smoke_tmpdir" \
+	PATH="$fake_go_bin:$PATH" \
+	FAKE_GO_BUILD_SOURCE="$passing_bin" \
+	FAKE_GO_LOG="$fake_go_log" \
+	GOPATH="$fake_home/go" \
+	GOMODCACHE="$fake_home/go/pkg/mod" \
+	GOCACHE="$fake_home/.cache/go-build" \
+	HOME="$fake_home" \
+	USER="alice-dev" \
+	MSB_HOME="$fake_msb" \
+	CODEBOX_SMOKE_OS_OVERRIDE=Darwin \
+	CODEBOX_SMOKE_ARCH_OVERRIDE=arm64 \
+	CODEBOX_SMOKE_HV_PATH="$fake_hv" \
+	bash "$TARGET" --skip-installer --with-guest-agents --report "$go_report" >"$TMP/go-run.out" 2>&1
+then
+	dump_failure_diagnostics "parcours simulé complet" "$TMP/go-run.out" "$go_report"
+	fail "le parcours simulé complet a échoué"
+fi
 
 grep -Fq "**GO**" "$go_report" || fail "verdict GO absent du rapport complet simulé"
 grep -Fq "| S1 | Inventaire du binaire candidat | **SUCCÈS** |" "$go_report" || fail "S1 build isolé n'est pas SUCCÈS"
@@ -384,6 +414,43 @@ fi
 if [ -n "$(ls -A "$smoke_tmpdir")" ]; then
 	fail "cleanup() a laissé des fichiers résiduels dans TMPDIR après le parcours complet"
 fi
+checks=$((checks + 1))
+
+# 10. Régression fermeture PTY avant fin de processus (course macOS XNU ttyclose / EOF avant reap) :
+# un binaire `codebox shell` qui écrit sa sortie PTY puis ferme ses descripteurs
+# avant la fin de son exit() ne doit ni perdre sa sortie ni être tué par un faux
+# dépassement de délai dans run_pty_shell_probe.
+early_close_bin="$TMP/early-close-codebox"
+awk '
+  /^  shell\)/ { in_shell = 1 }
+  in_shell && /^    exit 0$/ {
+    print "    exec <&- >&- 2>&-"
+    print "    sleep 0.15"
+    print "    exit 0"
+    in_shell = 0
+    next
+  }
+  { print }
+' "$passing_bin" > "$early_close_bin"
+chmod +x "$early_close_bin"
+
+early_close_report="$TMP/early-close-report.md"
+if ! TMPDIR="$smoke_tmpdir" \
+	PATH="$fake_go_bin:$PATH" \
+	HOME="$fake_home" \
+	USER="alice-dev" \
+	MSB_HOME="$fake_msb" \
+	CODEBOX_SMOKE_OS_OVERRIDE=Darwin \
+	CODEBOX_SMOKE_ARCH_OVERRIDE=arm64 \
+	CODEBOX_SMOKE_HV_PATH="$fake_hv" \
+	bash "$TARGET" --skip-installer --with-guest-agents --binary "$early_close_bin" --report "$early_close_report" >"$TMP/early-close.out" 2>&1
+then
+	dump_failure_diagnostics "fermeture PTY avant fin de processus" "$TMP/early-close.out" "$early_close_report"
+	fail "run_pty_shell_probe a échoué lorsque le processus enfant ferme le PTY avant son exit()"
+fi
+grep -Fq "**GO**" "$early_close_report" || fail "verdict GO absent après fermeture PTY anticipée"
+grep -Fq "| S5 | MicroVM libkrun, espace scellé, PTY 30x90, restart et export | **SUCCÈS** |" "$early_close_report" || fail "S5 a échoué sur fermeture PTY anticipée"
+grep -Fq "| S6 | Agents invités réseau (--with-guest-agents) | **SUCCÈS** |" "$early_close_report" || fail "S6 a échoué sur fermeture PTY anticipée"
 checks=$((checks + 1))
 
 printf 'ok - %d contrôles du script de fumée pré-release macOS réussis\n' "$checks"

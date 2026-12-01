@@ -127,7 +127,9 @@ if [ "$DRY_RUN" -eq 0 ]; then
 	fi
 fi
 
-WORK_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/codebox-macos-smoke.XXXXXX")
+SMOKE_TMP_BASE="${TMPDIR:-/tmp}"
+SMOKE_TMP_BASE="${SMOKE_TMP_BASE%/}"
+WORK_ROOT=$(mktemp -d "${SMOKE_TMP_BASE:-/tmp}/codebox-macos-smoke.XXXXXX")
 RESULTS_FILE="$WORK_ROOT/results.tsv"
 LOG_DIR="$WORK_ROOT/logs"
 mkdir -p "$LOG_DIR"
@@ -307,6 +309,10 @@ bin_path, guest_cmd, expect = sys.argv[1], sys.argv[2], sys.argv[3]
 master, slave = pty.openpty()
 try:
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 90, 0, 0))
+    # Conserver `slave` ouvert côté parent jusqu'à la fin de la vidange du
+    # tampon maître : sous macOS (XNU), fermer le dernier descripteur esclave
+    # dès la sortie de l'enfant déclenche ttyclose()/ttyflush() et peut perdre
+    # la sortie non lue ou renvoyer EOF avant que waitpid() ne récolte l'enfant.
     proc = subprocess.Popen(
         [bin_path, "shell", "--microsandbox"],
         stdin=slave,
@@ -314,15 +320,42 @@ try:
         stderr=slave,
         close_fds=True,
     )
-    os.close(slave)
-    slave = -1
-
-    # Laisser le shell invité s'initialiser avant d'envoyer les commandes.
-    time.sleep(0.5)
-    payload = (guest_cmd + "; exit $?\n").encode("utf-8")
-    os.write(master, payload)
 
     chunks = []
+    # Laisser le shell invité s'initialiser avant d'envoyer les commandes tout
+    # en vidant les éventuelles sorties d'accueil.
+    warmup_until = time.monotonic() + 0.5
+    while time.monotonic() < warmup_until and proc.poll() is None:
+        r, _, _ = select.select([master], [], [], min(0.05, max(0.0, warmup_until - time.monotonic())))
+        if r:
+            try:
+                data = os.read(master, 4096)
+                if not data:
+                    break
+                chunks.append(data)
+            except OSError as exc:
+                if exc.errno == errno.EIO:
+                    break
+                if exc.errno in (errno.EAGAIN, errno.EINTR):
+                    continue
+                raise
+
+    if proc.poll() is None:
+        payload = (guest_cmd + "; exit $?\n").encode("utf-8")
+        view = memoryview(payload)
+        while view:
+            try:
+                written = os.write(master, view)
+            except OSError as exc:
+                if exc.errno in (errno.EAGAIN, errno.EINTR):
+                    continue
+                if exc.errno == errno.EIO:
+                    break
+                raise
+            if written <= 0:
+                break
+            view = view[written:]
+
     deadline = time.monotonic() + 90.0
     while time.monotonic() < deadline:
         r, _, _ = select.select([master], [], [], 0.2)
@@ -335,11 +368,13 @@ try:
             except OSError as exc:
                 if exc.errno == errno.EIO:
                     break
+                if exc.errno in (errno.EAGAIN, errno.EINTR):
+                    continue
                 raise
         if proc.poll() is not None:
-            # Drainer le reste de la sortie éventuelle.
+            # Drainer le reste de la sortie tant que `slave` reste ouvert.
             while True:
-                r2, _, _ = select.select([master], [], [], 0.1)
+                r2, _, _ = select.select([master], [], [], 0.05)
                 if not r2:
                     break
                 try:
@@ -347,15 +382,23 @@ try:
                     if not data:
                         break
                     chunks.append(data)
-                except OSError:
-                    break
+                except OSError as exc:
+                    if exc.errno in (errno.EIO, errno.EAGAIN):
+                        break
+                    if exc.errno == errno.EINTR:
+                        continue
+                    raise
             break
 
     if proc.poll() is None:
-        proc.kill()
-        proc.wait(timeout=5)
-        sys.stderr.write("expiration du délai d'attente sur codebox shell --microsandbox\n")
-        sys.exit(1)
+        remaining = max(0.1, min(5.0, deadline - time.monotonic()))
+        try:
+            proc.wait(timeout=remaining)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+            sys.stderr.write("expiration du délai d'attente sur codebox shell --microsandbox\n")
+            sys.exit(1)
 
     output = b"".join(chunks).decode("utf-8", errors="replace")
     sys.stdout.write(output)
@@ -545,7 +588,7 @@ else
 	fi
 
 	if [ "$s4_ok" -eq 1 ]; then
-		if ! printf '%s\n' "$SYNTHETIC_KEY" | (cd "$SMOKE_PROJECT" && run_isolated "$CANDIDATE_BIN" auth add albert --stdin --fallback) >"$LOG_DIR/s4-auth.log" 2>&1; then
+		if ! (cd "$SMOKE_PROJECT" && run_isolated "$CANDIDATE_BIN" auth add albert --stdin --fallback) <<<"$SYNTHETIC_KEY" >"$LOG_DIR/s4-auth.log" 2>&1; then
 			s4_ok=0
 			record_result "S4" "Garde doctor, init isolé et exclusion .env" "ÉCHEC" "Échec de auth add albert --stdin --fallback"
 			FAILURES=$((FAILURES + 1))
