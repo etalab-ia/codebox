@@ -193,20 +193,31 @@ run_isolated() {
 }
 
 run_go_isolated() {
-	go_cache=$(go env GOCACHE 2>/dev/null || true)
-	go_modcache=$(go env GOMODCACHE 2>/dev/null || true)
-	go_path=$(go env GOPATH 2>/dev/null || true)
+	mkdir -p \
+		"$SMOKE_HOME/go/pkg/mod" \
+		"$SMOKE_HOME/.cache/go-build" \
+		"$SMOKE_HOME/.config/go" \
+		"$WORK_ROOT/go-tmp"
 	(
 		export HOME="$SMOKE_HOME"
+		export USER="codebox-smoke"
+		export LOGNAME="codebox-smoke"
 		export XDG_CONFIG_HOME="$SMOKE_HOME/.config"
 		export XDG_DATA_HOME="$SMOKE_HOME/.local/share"
 		export XDG_STATE_HOME="$SMOKE_HOME/.local/state"
 		export XDG_CACHE_HOME="$SMOKE_HOME/.cache"
+		export MSB_HOME="$SMOKE_MSB_HOME"
+		export MSB_BACKEND="local"
+		export GIT_CONFIG_GLOBAL="$SMOKE_HOME/.gitconfig"
+		export GIT_CONFIG_NOSYSTEM="1"
+		export GOPATH="$SMOKE_HOME/go"
+		export GOMODCACHE="$SMOKE_HOME/go/pkg/mod"
+		export GOCACHE="$SMOKE_HOME/.cache/go-build"
+		export GOENV="$SMOKE_HOME/.config/go/env"
+		export GOTMPDIR="$WORK_ROOT/go-tmp"
+		export GOTELEMETRY="off"
 		export PATH="$SMOKE_PATH"
-		[ -n "$go_cache" ] && export GOCACHE="$go_cache"
-		[ -n "$go_modcache" ] && export GOMODCACHE="$go_modcache"
-		[ -n "$go_path" ] && export GOPATH="$go_path"
-		unset MSB_PATH MSB_LIBKRUNFW_PATH
+		unset MSB_PATH MSB_LIBKRUNFW_PATH ALBERT_API_KEY MISTRAL_API_KEY OPENAI_API_KEY GITHUB_TOKEN GH_TOKEN CONTEXT7_API_KEY WORKSPACE_DIR PROJECT_DIR RUNTIME ISOLATION
 		"$@"
 	)
 }
@@ -222,6 +233,7 @@ cleanup() {
 				)
 			fi
 		done
+		chmod -R u+w "$WORK_ROOT" 2>/dev/null || true
 		rm -rf "$WORK_ROOT"
 	fi
 	exit "$status"
@@ -366,7 +378,7 @@ run_s5_microvm_lifecycle() {
 	(
 		cd "$SMOKE_PROJECT" && \
 		run_isolated "$CANDIDATE_BIN" start --microsandbox && \
-		run_isolated "$CANDIDATE_BIN" workspace status --microsandbox >"$WORK_ROOT/s5-ws-status.out" && \
+		run_isolated "$CANDIDATE_BIN" workspace status >"$WORK_ROOT/s5-ws-status.out" && \
 		grep -Fq ".env" "$WORK_ROOT/s5-ws-status.out" && \
 		run_pty_shell_probe "$SMOKE_PROJECT" \
 			"stty size && cat /workspace/README.md && test ! -e /workspace/.env && printf '%s\n' '$SMOKE_MARKER' > /workspace/smoke-marker && printf 'SMOKE_PTY_OK:%s\n' '$SMOKE_MARKER'" \
@@ -378,7 +390,7 @@ run_s5_microvm_lifecycle() {
 		run_pty_shell_probe "$SMOKE_PROJECT" \
 			"cat /workspace/smoke-marker && test ! -e /workspace/.env && printf 'SMOKE_PERSIST_OK:%s\n' '$SMOKE_MARKER'" \
 			"SMOKE_PERSIST_OK:$SMOKE_MARKER" >"$WORK_ROOT/s5-pty-2.out" && \
-		run_isolated "$CANDIDATE_BIN" workspace export --microsandbox --out "$WORK_ROOT/smoke-export.patch" && \
+		run_isolated "$CANDIDATE_BIN" workspace export --out "$WORK_ROOT/smoke-export.patch" && \
 		test -s "$WORK_ROOT/smoke-export.patch" && \
 		grep -Fq "$SMOKE_MARKER" "$WORK_ROOT/smoke-export.patch"
 	) || s5_rc=$?
@@ -450,7 +462,7 @@ else
 		CANDIDATE_BIN=$BINARY_ARG
 	else
 		CANDIDATE_BIN="$WORK_ROOT/codebox"
-		if ! (cd "$APPS_CODEBOX" && CGO_ENABLED=1 go build -o "$CANDIDATE_BIN" ./cmd/codebox) >"$LOG_DIR/s1-build.log" 2>&1; then
+		if ! (cd "$APPS_CODEBOX" && run_go_isolated env CGO_ENABLED=1 go build -o "$CANDIDATE_BIN" ./cmd/codebox) >"$LOG_DIR/s1-build.log" 2>&1; then
 			record_result "S1" "Inventaire du binaire candidat" "ÉCHEC" "Échec de go build ./cmd/codebox"
 			FAILURES=$((FAILURES + 1))
 			CANDIDATE_BIN=""
@@ -469,6 +481,11 @@ elif [ "$DRY_RUN" -eq 1 ]; then
 	record_result "S2" "Installateur POSIX pipé et kqueue macOS" "SIMULATION" "Exécuterait sh apps/codebox/tests/installers/test-posix.sh"
 else
 	if (
+		export HOME="$SMOKE_HOME"
+		export XDG_CONFIG_HOME="$SMOKE_HOME/.config"
+		export XDG_DATA_HOME="$SMOKE_HOME/.local/share"
+		export XDG_STATE_HOME="$SMOKE_HOME/.local/state"
+		export XDG_CACHE_HOME="$SMOKE_HOME/.cache"
 		export PATH="$SMOKE_PATH"
 		sh "$APPS_CODEBOX/tests/installers/test-posix.sh"
 	) >"$LOG_DIR/s2-installer.log" 2>&1; then
