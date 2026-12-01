@@ -185,6 +185,9 @@ jobs:
       - name: Test credential lab server lifecycle
         if: needs.platform-scope.outputs.run_platforms == 'true'
         run: python -m unittest discover -s apps/codebox/tests/integration/credentials/lab -p 'test_*.py' -v
+      - name: Test real-binary PTY user journeys
+        if: needs.platform-scope.outputs.run_platforms == 'true'
+        run: go -C apps/codebox test -v -count=1 ./tests/e2e
 
   # The project-secret loader suites and the fixture Go modules are separate
   # modules excluded from go.work, so `go test ./...` inside apps/codebox never
@@ -402,6 +405,9 @@ jobs:
           fi
       - if: needs.platform-scope.outputs.run_platforms == 'true'
         run: go -C apps/codebox test ./...
+      - name: Test real-binary PTY user journeys (macOS)
+        if: needs.platform-scope.outputs.run_platforms == 'true' && matrix.os == 'darwin'
+        run: go -C apps/codebox test -v -count=1 ./tests/e2e
       - if: needs.platform-scope.outputs.run_platforms == 'true'
         run: go -C apps/codebox build ./cmd/codebox
 
