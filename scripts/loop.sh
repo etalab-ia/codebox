@@ -8,9 +8,10 @@
 #
 # Codes de sortie :
 #   0  PR verte (checks requis OK)
-#   1  pré-vol : arbre sale, main != origin/main, outil manquant, issue illisible
+#   1  pré-vol : arbre sale, outil manquant, issue illisible, push refusé
 #   2  un rôle a répondu STOP : seule sa première ligne est affichée
-#   3  une porte épuisée après 3 rounds (plan, review, QA, CI) ; la branche reste locale
+#   3  une porte épuisée (plan : 3 rounds, review : 4 passes, QA : 3 rounds, CI : 3 rounds de fix) ;
+#      la branche reste locale
 #   4  erreur d'infrastructure après les tentatives de run_agent ; la trace reste dans .loop/<n>/
 #   64 usage : <n> manquant ou non numérique
 set -euo pipefail
@@ -35,12 +36,12 @@ gh() { command env -u GH_TOKEN gh "$@"; }
 
 # ---------- pré-vol ----------
 if git status --porcelain | grep -q .; then echo "loop: l'arbre n'est pas propre, stop" >&2; exit 1; fi
-git switch main >/dev/null
 command -v gh >/dev/null || { echo "loop: gh est requis" >&2; exit 1; }
 git fetch origin >/dev/null || { echo "loop: git fetch origin a échoué" >&2; exit 1; }
-if [ "$(git rev-parse HEAD)" != "$(git rev-parse refs/remotes/origin/main)" ]; then
-  echo "loop: main n'est pas à jour avec origin/main, stop" >&2; exit 1
-fi
+# Le script ne bascule jamais sur main : chaque piste tourne dans son worktree,
+# créé une fois avec `git worktree add ../codebox-<piste> --detach origin/main`,
+# donc plusieurs boucles peuvent tourner en parallèle.
+git switch --detach origin/main >/dev/null
 
 # ---------- issue, modèle, branche ----------
 json=$(gh issue view "$N" --json title,body) || { echo "loop: impossible de lire l'issue #$N" >&2; exit 1; }
@@ -167,7 +168,7 @@ verdict() {
 
 # Les relecteurs et la QA lisent .loop/<n>/diff.patch : reconstruit avant chaque
 # round et avant la QA pour ne jamais relire le diff d'avant le fix.
-refresh_diff() { git diff main...HEAD > "$LOOP/diff.patch"; }
+refresh_diff() { git diff origin/main...HEAD > "$LOOP/diff.patch"; }
 
 # Le rôle doit rester sur la branche du ticket et y laisser du travail (contrat
 # d'agent, pas du contenu) : branche quittée ou diff vide échoue en mode fermé,
@@ -222,7 +223,7 @@ for p in 1 2 3; do
 done
 
 # ---------- branche, dev, commit signé ----------
-if git switch -c "$BRANCH" >/dev/null 2>&1; then :; else git switch "$BRANCH" >/dev/null; fi
+if git switch -c "$BRANCH" origin/main >/dev/null 2>&1; then :; else git switch "$BRANCH" >/dev/null; fi
 say "dev ($MODEL_DEV_USE) sur $BRANCH"
 run_agent "/dev $N" "$LOOP/dev.md" dev 0 "$MODEL_DEV_USE"
 case "$(verdict "$LOOP/dev.md")" in
@@ -230,10 +231,10 @@ case "$(verdict "$LOOP/dev.md")" in
 esac
 commit_work "$TITLE"
 
-# ---------- review (+ review-security) ⇄ fix : 3 rounds ----------
+# ---------- review (+ review-security) ⇄ fix : 4 passes, 3 rounds de fix ----------
 rounds=0
 REVIEW_V=; REVIEW_SECURITY_V=
-for k in 1 2 3; do
+for k in 1 2 3 4; do
   rounds=$k
   refresh_diff
   say "review round $k"
@@ -265,9 +266,8 @@ for k in 1 2 3; do
     break
   fi
   say "review round $k : au moins un FAIL"
-  if [ "$k" -eq 3 ]; then
-    echo "loop: toujours en échec après 3 rounds de review" >&2
-    git switch main >/dev/null 2>&1 || true
+  if [ "$k" -eq 4 ]; then
+    echo "loop: toujours en échec après 4 passes de review" >&2
     exit 3
   fi
   # Fix round k : DeepSeek au round 3 quand le ticket roule sur Haiku.
@@ -305,7 +305,6 @@ for q in 0 1 2 3; do
   fi
   if [ "$q" -eq 3 ]; then
     echo "loop: QA toujours en échec après 3 rounds" >&2
-    git switch main >/dev/null 2>&1 || true
     exit 3
   fi
   say "QA round $q : FAIL, fix avec qa.md"
@@ -376,11 +375,19 @@ say "PR créée : $PR_URL"
 
 # ---------- checks requis ----------
 # Rouge : d'abord `gh run rerun --failed` une fois (la plupart des échecs CI
-# sont des flocons réseau), puis un round de fix avec la queue du log du job en
-# échec ; 3 rounds max. PR derrière main : `gh pr update-branch`, jamais de
-# rebase local ; la branche reste à jour et les commits signés.
+# sont des flocons réseau), puis un round de fix avec la queue des logs des
+# jobs en échec ; 3 rounds max. ci, gitleaks et osv sont des workflows
+# séparés : on prend tous les runs en échec sur le commit de tête. PR derrière
+# main : `gh pr update-branch`, jamais de rebase local ; la branche reste à
+# jour et les commits signés.
+# Runs en échec sur le commit de tête de la PR.
+failed_runs() {
+  gh run list --branch "$BRANCH" --commit "$(git rev-parse HEAD)" --json databaseId,conclusion \
+    -q '.[]|select(.conclusion=="failure").databaseId'
+}
 ci_round=0
 reran=0
+nok=0
 while :; do
   if [ "$(gh pr view "$PR_NUMBER" --json mergeStateStatus -q .mergeStateStatus 2>/dev/null)" = BEHIND ]; then
     say "la PR est derrière main, mise à jour de la branche"
@@ -393,14 +400,25 @@ while :; do
     say "PR verte"
     break
   fi
+  # Juste après la création de la PR ou un push, GitHub peut ne pas encore
+  # avoir enregistré les checks : ce n'est ni vert ni rouge. On réessaie
+  # toutes les 20 s, 10 fois, avant de traiter la sortie comme rouge.
+  if grep -qi 'no checks reported' "$LOOP/checks.log"; then
+    nok=$((nok + 1))
+    if [ "$nok" -le 10 ]; then
+      say "checks pas encore enregistrés (essai $nok/10), nouvel essai dans 20 s"
+      sleep 20
+      continue
+    fi
+  fi
   if [ "$reran" -eq 0 ]; then
     reran=1
-    run_id=$(gh run list --branch "$BRANCH" --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
-    if [ -n "$run_id" ]; then
-      gh run rerun --failed "$run_id" >/dev/null || true
+    runs=$(failed_runs 2>/dev/null || true)
+    if [ -n "$runs" ]; then
+      for id in $runs; do gh run rerun --failed "$id" >/dev/null || true; done
       say "checks rouges, relance des jobs en échec"
     else
-      say "checks rouges, aucun run à relancer"
+      say "checks rouges, aucun run en échec à relancer"
     fi
     continue
   fi
@@ -408,14 +426,16 @@ while :; do
   ci_round=$((ci_round + 1))
   if [ "$ci_round" -gt 3 ]; then
     echo "loop: CI toujours rouge après 3 rounds de fix" >&2
-    git switch main >/dev/null 2>&1 || true
     exit 3
   fi
-  run_id=$(gh run list --branch "$BRANCH" --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
-  if [ -n "$run_id" ]; then
-    gh run view "$run_id" --log-failed 2>/dev/null | tail -n 60 > "$LOOP/ci-fail-r$ci_round.log" || true
+  runs=$(failed_runs 2>/dev/null || true)
+  if [ -n "$runs" ]; then
+    : > "$LOOP/ci-fail-r$ci_round.log"
+    for id in $runs; do
+      gh run view "$id" --log-failed 2>/dev/null | tail -n 60 >> "$LOOP/ci-fail-r$ci_round.log" || true
+    done
   else
-    echo "loop: checks rouges mais aucun run sur $BRANCH" >&2
+    echo "loop: checks rouges mais aucun run en échec sur le commit de tête" >&2
     exit 1
   fi
   say "fix CI round $ci_round ($MODEL_FIX_USE)"
@@ -429,7 +449,7 @@ while :; do
 done
 
 # ---------- fin ----------
-git switch main >/dev/null
+# L'arbre reste sur la branche du ticket : le worktree est dédié à la piste.
 say "terminé"
 [ -f "$LOOP/usage-summary.txt" ] && cat "$LOOP/usage-summary.txt"
 exit 0
