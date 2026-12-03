@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -67,7 +68,7 @@ func TestParseProjectSecretsImportArgs(t *testing.T) {
 
 func TestParseArgsRoutesSecretsBeforeConfiguration(t *testing.T) {
 	parsed, err := parseArgs([]string{"secrets", "import", "--profile", "development", "--file", ".env"})
-	if err != nil || parsed.action != "secrets" || !sameStrings(parsed.secretsArgs, []string{"import", "--profile", "development", "--file", ".env"}) {
+	if err != nil || parsed.action != "secrets" || !slices.Equal(parsed.secretsArgs, []string{"import", "--profile", "development", "--file", ".env"}) {
 		t.Fatalf("parsed secrets command: %+v, %v", parsed, err)
 	}
 }
@@ -91,7 +92,7 @@ func TestDiscoverProjectDotenvFilesIsBoundedAndSorted(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{".env", "apps/api/.env.local", "docker.env"}
-	if !sameStrings(got, want) {
+	if !slices.Equal(got, want) {
 		t.Fatalf("candidates = %v, want %v", got, want)
 	}
 }

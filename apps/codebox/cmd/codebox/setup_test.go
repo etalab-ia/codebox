@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -571,7 +572,7 @@ func TestPromptSetupModelsKeepsDefaultsWhenCatalogueIsUnavailable(t *testing.T) 
 	if err != nil || !ok {
 		t.Fatalf("prompt result: selected=%v default=%q ok=%v err=%v", selected, defaultModel, ok, err)
 	}
-	if !sameStrings(selected, defaultSetupModelIDs()) {
+	if !slices.Equal(selected, defaultSetupModelIDs()) {
 		t.Fatalf("catalogue outage changed default selections: %v", selected)
 	}
 	if defaultModel != "albert/deepseek-v4-flash" {
@@ -597,7 +598,7 @@ func TestPromptSetupModelsDropsUnavailableDefaults(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("prompt result: selected=%v default=%q ok=%v err=%v", selected, defaultModel, ok, err)
 	}
-	if !sameStrings(selected, []string{choices[0].ID}) || defaultModel != choices[0].Ref() {
+	if !slices.Equal(selected, []string{choices[0].ID}) || defaultModel != choices[0].Ref() {
 		t.Fatalf("unavailable default remained selected: selected=%v default=%q", selected, defaultModel)
 	}
 }
@@ -622,7 +623,7 @@ func TestPromptSetupModelsKeepsSelectionWhenCatalogueCacheIsStale(t *testing.T) 
 	if err != nil || !ok {
 		t.Fatalf("prompt result: selected=%v ok=%v err=%v", selected, ok, err)
 	}
-	if !retained || !sameStrings(selected, defaultSetupModelIDs()) {
+	if !retained || !slices.Equal(selected, defaultSetupModelIDs()) {
 		t.Fatalf("stale cache should not remove a default selection: retained=%v selected=%v", retained, selected)
 	}
 }
