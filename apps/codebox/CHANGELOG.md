@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.27.0](https://github.com/etalab-ia/codebox/compare/codebox-v0.26.0...codebox-v0.27.0) (2026-12-03)
+
+
+### Features
+
+* **guest:** pin default Microsandbox guest images to prebaked GHCR digests ([7e104d2](https://github.com/etalab-ia/codebox/commit/7e104d2cf14c451dc0c2da05ac359aef72839e4d))
+* **guest:** pin default Microsandbox guest images to prebaked GHCR digests ([7286f85](https://github.com/etalab-ia/codebox/commit/7286f852cbf94a23a4cdb62470b24b214570e121)), closes [#549](https://github.com/etalab-ia/codebox/issues/549)
+
+
+### Bug Fixes
+
+* **qa:** eliminate macOS PTY slave-close race and silent failures in smoke runner ([d89ddfa](https://github.com/etalab-ia/codebox/commit/d89ddfaaf88b7bd585967f37af25db0b9b146fd1))
+* **qa:** eliminate macOS PTY slave-close race and silent failures in smoke runner ([f3af627](https://github.com/etalab-ia/codebox/commit/f3af6275ef9300aeaed31547f21993ddc46caa20))
+
 ## [0.26.0](https://github.com/etalab-ia/codebox/compare/codebox-v0.25.0...codebox-v0.26.0) (2026-12-01)
 
 
