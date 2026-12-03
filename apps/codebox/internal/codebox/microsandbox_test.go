@@ -2539,7 +2539,7 @@ func containsString(haystack []string, needle string) bool {
 // key is readable in the guest, and make clear that isolation backend is not
 // an escape hatch.
 func TestWarnUnprotectedRuntimeNamesTheRuntimeAndTheRisk(t *testing.T) {
-	for _, runtimeName := range []string{"Tart", "agent-vm"} {
+	for _, runtimeName := range []string{"agent-vm"} {
 		out := captureStderr(t, func() { warnUnprotectedRuntime(runtimeName) })
 		for _, want := range []string{runtimeName, "n'a pas d'injection de secrets", "identifiants d'inférence", "isolation backend comme complète"} {
 			if !strings.Contains(out, want) {

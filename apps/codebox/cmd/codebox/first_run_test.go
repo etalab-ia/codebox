@@ -1189,11 +1189,10 @@ func TestAdvancedSettingsOwnSkillStorage(t *testing.T) {
 func TestInitRuntimeOptionsFilterUnsupportedPlatforms(t *testing.T) {
 	for _, tc := range []struct {
 		goos       string
-		wantTart   bool
 		wantAgent  bool
 		wantLength int
 	}{
-		{goos: "darwin", wantTart: true, wantAgent: true, wantLength: 3},
+		{goos: "darwin", wantAgent: true, wantLength: 2},
 		{goos: "linux", wantAgent: true, wantLength: 2},
 		{goos: "windows", wantLength: 1},
 	} {
@@ -1202,16 +1201,18 @@ func TestInitRuntimeOptionsFilterUnsupportedPlatforms(t *testing.T) {
 			if len(options) != tc.wantLength {
 				t.Fatalf("options = %+v", options)
 			}
-			var tart, agent bool
+			var agent bool
 			for _, option := range options {
-				tart = tart || option.Value == string(codebox.RuntimeTart)
+				if option.Value == "tart" {
+					t.Errorf("removed runtime tart must not appear in options: %+v", option)
+				}
 				agent = agent || option.Value == string(codebox.RuntimeAgentVM)
 				if option.Value != string(codebox.RuntimeMicrosandbox) && !strings.Contains(option.Key, "expérimental") {
 					t.Errorf("non-default runtime must be experimental: %+v", option)
 				}
 			}
-			if tart != tc.wantTart || agent != tc.wantAgent {
-				t.Fatalf("tart=%v agent=%v, want %v/%v", tart, agent, tc.wantTart, tc.wantAgent)
+			if agent != tc.wantAgent {
+				t.Fatalf("agent=%v, want %v", agent, tc.wantAgent)
 			}
 		})
 	}

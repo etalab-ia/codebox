@@ -59,7 +59,6 @@ Les binaires macOS ne sont ni signés ni notariés, et portent une signature ad-
 - OpenCode CLI sur le poste (`npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.4.1`) **uniquement en isolation partielle** : en isolation complète (le défaut), codebox installe OpenCode dans la sandbox et ne le vérifie pas sur le poste.
 - L'un des runtimes disponibles :
   - [Microsandbox](https://github.com/superradcompany/microsandbox) sur un Mac Apple Silicon, Linux (KVM) ou Windows arm64/x64 (Windows Hypervisor Platform / WHP) — **rien à installer** : codebox télécharge et vérifie l'exécutable `msb` automatiquement au premier démarrage ;
-  - [Tart](https://github.com/openai/tart) (`brew install openai/tools/tart`) sur un Mac Apple Silicon pour les environnements de dev macOS (notamment Xcode / iOS) ;
   - [agent-vm](https://github.com/sylvinus/agent-vm) ([Lima](https://lima-vm.io) requis) sur macOS ou Linux : une VM Debian persistante par workspace, clonée depuis un template de base construit par codebox.
 
 Le mode manuel (`MSB_PATH`) et les prérequis plateforme de Microsandbox sont détaillés dans [Runtime Microsandbox](runtime-microsandbox.md).

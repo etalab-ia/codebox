@@ -293,7 +293,7 @@ func TestE2EDefaultProjectsPortSurfaceAndDotenvIsolation(t *testing.T) {
 
 	// Positive control: explicitly setting RUNTIME in the process environment
 	// must be consumed by `codebox doctor` and rejected by ResolveRuntime.
-	const runtimeRejectMsg = "RUNTIME doit valoir microsandbox, tart ou agent-vm"
+	const runtimeRejectMsg = "RUNTIME doit valoir microsandbox ou agent-vm"
 	posEnv := env.withExtra("RUNTIME=" + runtimeEnvCanary)
 	posOut, posErr := runCodebox(posEnv, projectA, builtCodeboxBin, "doctor")
 	if posErr == nil {

@@ -18,13 +18,11 @@ Le dépôt est organisé en espace de travail Go (`go.work`) orchestré par [Moo
 
 **Binaire autonome.** La configuration OpenCode et le script de démarrage Microsandbox vivent dans `apps/codebox/assets/` et sont embarqués dans le binaire via `go:embed`. Ils sont transmis directement au SDK sans fichier de configuration temporaire. Le runtime natif téléchargé reste séparé sous `~/.microsandbox/` (ou `$MSB_HOME`). Il provient de la release amont immuable `superradcompany/microsandbox` : son URL et ses empreintes SHA-256 sont compilées dans `codebox`, l'archive est vérifiée avant décompression, puis la paire installée est validée via `ResolveRuntime()`.
 
-**Pas de script shell.** Le bootstrap invité Tart (clampage MTU, installation d'OpenCode, `exec opencode serve`) est du code Go dans le même binaire, exposé sous la sous-commande interne `__guest-bootstrap`. La VM macOS étant elle aussi en arm64, le CLI copie son propre binaire dans le partage en lecture seule, puis le copie sur le disque local de l'invité (l'exécution directe depuis le partage virtiofs n'est pas fiable) avant de l'exécuter.
-
 Les trois régressions shell de l'ancien `justfile` sont corrigées et couvertes par `go test` :
 
 - **Délai de santé à horloge murale** : la boucle attend une échéance mesurée en temps réel (300 s par défaut, `CODEBOX_START_TIMEOUT` en secondes), avec un timeout de 5 s par requête (une connexion bloquée ne contourne plus la limite).
 - **Mot de passe vide préservé** : `OPENCODE_SERVER_PASSWORD=""` ne retombe pas silencieusement sur `albert-dev-pass`. Depuis OpenCode v2, le démarrage backend refuse cette valeur explicitement : un serveur authentifié est obligatoire.
-- **Surface des flags** : `--microsandbox` et `--tart` sont reconnus (flag explicite prioritaire sur `RUNTIME`), et les messages d'erreur reflètent exactement cette surface.
+- **Surface des flags** : `--microsandbox` et `--agent-vm` sont reconnus (flag explicite prioritaire sur `RUNTIME`), et les messages d'erreur reflètent exactement cette surface.
 
 Défauts découverts ensuite et corrigés dans le même esprit :
 
@@ -35,7 +33,7 @@ Défauts découverts ensuite et corrigés dans le même esprit :
 - **Validation différée de `CODEBOX_START_TIMEOUT`** : une valeur malformée bloque la commande d'attachement, pas `stop`, `clean`, `logs`, `doctor` ni `check`.
 - **Runtime Microsandbox vérifié** : un runtime déjà présent n'est accepté comme installation gérée que si son marqueur de provenance correspond à l'empreinte compilée. Les installations antérieures sans marqueur sont remplacées depuis la release amont avant toute exécution de `msb`. `MSB_PATH` et `MSB_LIBKRUNFW_PATH` restent une alternative explicite pour un provisionnement administré.
 
-Contrats comportementaux reproduits : secrets absents des arguments de processus ; isolation par préfixe `opencode-` ; endpoints de santé ; clampage de MTU (1280-1500 ou `auto`) validé sur l'hôte avant le boot de la VM ; relance du backend (SIGTERM puis SIGKILL après 10 sondes) ; détection des runtimes actifs et résolution de conflits.
+Contrats comportementaux reproduits : secrets absents des arguments de processus ; isolation par préfixe `opencode-` ; endpoints de santé ; relance du backend (SIGTERM puis SIGKILL après 10 sondes) ; détection des runtimes actifs et résolution de conflits.
 
 Le SDK embarque une bibliothèque FFI propre à chaque plateforme et nécessite CGO. Les binaires de publication sont donc construits sur des runners natifs pour macOS arm64, Linux amd64/arm64 et Windows amd64/arm64. macOS Intel n'est pas publié : le SDK Microsandbox 0.7.6 ne fournit pas de bibliothèque FFI pour `darwin/amd64`.
 

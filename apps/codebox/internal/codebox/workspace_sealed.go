@@ -481,19 +481,13 @@ func (m *MicrosandboxRuntime) ensureGuestRepository(ctx context.Context) error {
 // gitIdentityName and gitIdentityEmail resolve the guest commit identity from
 // the P11 user settings, falling back to the documented defaults.
 func (m *MicrosandboxRuntime) gitIdentityName() string {
-	name, _ := guestGitIdentity(m.guestGitConfig())
+	name, _ := guestGitIdentity(hostGitIdentity())
 	return name
 }
 
 func (m *MicrosandboxRuntime) gitIdentityEmail() string {
-	_, email := guestGitIdentity(m.guestGitConfig())
+	_, email := guestGitIdentity(hostGitIdentity())
 	return email
-}
-
-// guestGitConfig reads the host-side identity records onto a guest config.
-func (m *MicrosandboxRuntime) guestGitConfig() GuestConfig {
-	name, email := hostGitIdentity()
-	return GuestConfig{GitName: name, GitEmail: email}
 }
 
 // guestWorkspaceProvisioned reports whether the guest already has a workspace

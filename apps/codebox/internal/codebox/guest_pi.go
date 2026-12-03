@@ -15,7 +15,7 @@ import (
 // business, exactly like a project opencode.jsonc.
 //
 // The fragments are expressed through $HOME so the same text works in the
-// macOS guest, the Lima guest and the Microsandbox guest, without the host
+// Lima guest and the Microsandbox guest, without the host
 // having to know the guest user.
 
 // piGuestBinDir is the directory the runtime-exec install puts the pinned Pi
@@ -105,7 +105,7 @@ func piModelArgs(overlay ManagedOverlay) []string {
 
 // piAgentLaunch is the in-guest launch line for full isolation: source the
 // 0600 secrets env file, cd into the workspace, exec the TUI. Every value is
-// shell-quoted: the Tart workspace share contains spaces.
+// shell-quoted because workspace paths may contain spaces.
 func piAgentLaunch(secretsPath, workspaceDir string, args []string) string {
 	quoted := make([]string, 0, len(args))
 	for _, arg := range args {

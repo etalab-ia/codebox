@@ -43,36 +43,22 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.Username != DefaultUsername {
 		t.Errorf("Username = %q, want %q", cfg.Username, DefaultUsername)
 	}
-	if cfg.TartImage != DefaultTartImage {
-		t.Errorf("TartImage = %q, want %q", cfg.TartImage, DefaultTartImage)
-	}
-	if cfg.TartMTU != DefaultTartMTU {
-		t.Errorf("TartMTU = %q, want %q", cfg.TartMTU, DefaultTartMTU)
-	}
-	if cfg.TartVM != "opencode-tahoe-base-latest" {
-		t.Errorf("TartVM = %q, want opencode-tahoe-base-latest", cfg.TartVM)
-	}
 }
 
 func TestLoadConfigCustom(t *testing.T) {
 	cfg := LoadConfig(lookupFrom(map[string]string{
 		"OPENCODE_SERVER_USERNAME": "albert",
 		"OPENCODE_SERVER_PASSWORD": "s3cret",
-		"TART_IMAGE":               "ghcr.io/cirruslabs/macos-sonoma-base:latest",
-		"TART_MTU":                 "1400",
 		"WORKSPACE_DIR":            "/tmp/proj",
 		"ALBERT_API_KEY":           "key123",
 	}))
 	if cfg.Username != "albert" || cfg.Password != "s3cret" || !cfg.PasswordSet {
 		t.Errorf("credentials wrong: %+v", cfg)
 	}
-	if cfg.TartVM != "opencode-sonoma-base-latest" {
-		t.Errorf("TartVM = %q", cfg.TartVM)
-	}
 	// WorkspaceDir is normalized to an absolute path; compare against the
 	// platform's own absolutization of the input so the test holds on Windows.
 	wantWorkspace, _ := filepath.Abs("/tmp/proj")
-	if cfg.TartMTU != "1400" || cfg.WorkspaceDir != wantWorkspace || cfg.APIKey != "key123" {
+	if cfg.WorkspaceDir != wantWorkspace || cfg.APIKey != "key123" {
 		t.Errorf("custom values wrong: %+v", cfg)
 	}
 }
@@ -200,7 +186,7 @@ func TestAgentVMBaseTemplateSpecUsesConfigResources(t *testing.T) {
 }
 
 func TestParseDotenv(t *testing.T) {
-	m := parseDotenv("# comment\nALBERT_API_KEY=\nOPENCODE_SERVER_USERNAME=opencode\nexport OPENCODE_SERVER_PASSWORD=\"albert-dev-pass\"\nRUNTIME=tart\n")
+	m := parseDotenv("# comment\nALBERT_API_KEY=\nOPENCODE_SERVER_USERNAME=opencode\nexport OPENCODE_SERVER_PASSWORD=\"albert-dev-pass\"\nRUNTIME=agent-vm\n")
 	if m["ALBERT_API_KEY"] != "" {
 		t.Errorf("empty value not preserved: %q", m["ALBERT_API_KEY"])
 	}
@@ -210,7 +196,7 @@ func TestParseDotenv(t *testing.T) {
 	if m["OPENCODE_SERVER_PASSWORD"] != "albert-dev-pass" {
 		t.Errorf("quoted value not stripped: %q", m["OPENCODE_SERVER_PASSWORD"])
 	}
-	if m["RUNTIME"] != "tart" {
+	if m["RUNTIME"] != "agent-vm" {
 		t.Errorf("RUNTIME = %q", m["RUNTIME"])
 	}
 	if _, ok := m["comment"]; ok {

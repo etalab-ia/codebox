@@ -21,7 +21,7 @@ func TestParseArgs(t *testing.T) {
 		version bool
 	}{
 		{"bare attaches", nil, "attach", "", false},
-		{"leading runtime flag attaches", []string{"--tart"}, "attach", "--tart", false},
+		{"leading runtime flag attaches", []string{"--microsandbox"}, "attach", "--microsandbox", false},
 		{"agent-vm leading runtime flag", []string{"--agent-vm"}, "attach", "--agent-vm", false},
 		{"runtime flag then command", []string{"--microsandbox", "start"}, "start", "--microsandbox", false},
 		{"agent-vm command then runtime flag", []string{"start", "--agent-vm"}, "start", "--agent-vm", false},
@@ -29,7 +29,7 @@ func TestParseArgs(t *testing.T) {
 		{"explicit start", []string{"start", "--microsandbox"}, "start", "--microsandbox", false},
 		{"stop", []string{"stop"}, "stop", "", false},
 		{"check", []string{"check"}, "check", "", false},
-		{"logs", []string{"logs", "--tart"}, "logs", "--tart", false},
+		{"logs", []string{"logs", "--agent-vm"}, "logs", "--agent-vm", false},
 		{"help", []string{"help"}, "help", "", false},
 		{"help flag", []string{"--help"}, "help", "", false},
 		{"version subcommand", []string{"version"}, "version", "", false},
@@ -398,28 +398,6 @@ func TestModelsListSupportsKeylessLocalServer(t *testing.T) {
 	}
 }
 
-func TestParseGuestAlbertModels(t *testing.T) {
-	choice := codebox.CuratedAlbertModels()[1]
-	want := choice.AlbertModelConfig()
-	data, err := json.Marshal([]codebox.AlbertModelConfig{want})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := parseGuestAlbertModels(string(data))
-	if err != nil || len(got) != 1 {
-		t.Fatalf("parse guest model configs: models=%v err=%v", got, err)
-	}
-	if got[0].ID != want.ID || got[0].ModelID != want.ModelID || got[0].Output != want.Output || got[0].RequestBody["tool_choice"] != "auto" {
-		t.Fatalf("guest model config = %+v, want %+v", got[0], want)
-	}
-	if parsed, err := parseGuestAlbertModels("null"); err != nil || len(parsed) != 0 {
-		t.Fatalf("empty guest model config = %v, err=%v", parsed, err)
-	}
-	if _, err := parseGuestAlbertModels(`[{"id":""}]`); err == nil {
-		t.Fatal("empty model ID should be rejected")
-	}
-}
-
 func TestParsePortsArgs(t *testing.T) {
 	parsed, err := parseArgs([]string{"ports", "add", "8080:80"})
 	if err != nil {
@@ -478,19 +456,6 @@ func TestUpdateRecoveryFlagValidationAndPreview(t *testing.T) {
 	}
 	if code, err := updateCmd([]string{"--recover", "--rollback"}, t.TempDir()); code != 0 || err != nil {
 		t.Fatalf("non-approved rollback preview = (%d, %v); want read-only preview", code, err)
-	}
-}
-
-func TestParseGuestMCPIDs(t *testing.T) {
-	ids, err := parseGuestMCPIDs("data-gouv,context7")
-	if err != nil || strings.Join(ids, ",") != "context7,data-gouv" {
-		t.Fatalf("guest MCP IDs = %v, %v", ids, err)
-	}
-	if ids, err := parseGuestMCPIDs(" "); err != nil || len(ids) != 0 {
-		t.Fatalf("empty guest MCP IDs = %v, %v", ids, err)
-	}
-	if ids, err := parseGuestMCPIDs("context7,unknown"); err == nil || len(ids) != 0 {
-		t.Fatalf("invalid guest MCP IDs = %v, %v; want an error", ids, err)
 	}
 }
 
@@ -566,7 +531,7 @@ func TestParseArgsRejectsCode(t *testing.T) {
 }
 
 func TestParseArgsRejectsUnknown(t *testing.T) {
-	for _, args := range [][]string{{"foo"}, {"--podman"}, {"start", "stop"}, {"--docker", "--tart"}} {
+	for _, args := range [][]string{{"foo"}, {"--podman"}, {"start", "stop"}, {"--docker", "--agent-vm"}} {
 		if _, err := parseArgs(args); err == nil {
 			t.Errorf("parseArgs(%v): expected an error", args)
 		}
@@ -582,8 +547,19 @@ func TestParseArgsRejectsDocker(t *testing.T) {
 	}
 }
 
+// TestParseArgsRejectsTart covers the removal of the Tart runtime: --tart and
+// the removed Tart guest subcommands must be rejected as unknown arguments.
+func TestParseArgsRejectsTart(t *testing.T) {
+	for _, arg := range []string{"--tart", "__guest-bootstrap", "__guest-prepare", "__guest-secrets"} {
+		_, err := parseArgs([]string{arg})
+		if err == nil || !strings.Contains(err.Error(), "Argument inconnu : "+arg) {
+			t.Fatalf("parseArgs([%q]) = %v, want an unknown-argument error", arg, err)
+		}
+	}
+}
+
 func TestParseArgsConflictingRuntimes(t *testing.T) {
-	for _, args := range [][]string{{"--microsandbox", "--tart"}, {"--tart", "--agent-vm"}} {
+	for _, args := range [][]string{{"--microsandbox", "--agent-vm"}, {"--agent-vm", "--microsandbox"}} {
 		_, err := parseArgs(args)
 		if err == nil || !strings.Contains(err.Error(), "Sélectionnez exactement un runtime") {
 			t.Fatalf("parseArgs(%v) = %v, want the runtime conflict message", args, err)
@@ -593,7 +569,7 @@ func TestParseArgsConflictingRuntimes(t *testing.T) {
 
 // TestRunNeedsNoRuntimeForLocalActions guards a regression where the dispatch
 // resolved a runtime before handling actions that do not need one: `codebox
-// version` used to fail with "select --microsandbox or --tart, ...".
+// version` used to fail with "select --microsandbox or --agent-vm, ...".
 func TestRunNeedsNoRuntimeForLocalActions(t *testing.T) {
 	t.Setenv("RUNTIME", "")
 	for _, args := range [][]string{{"version"}, {"help"}, {"-V"}} {
@@ -861,11 +837,11 @@ func TestEnforceHostResourceLimits(t *testing.T) {
 }
 
 func TestRuntimeUsesMicrosandbox(t *testing.T) {
-	t.Setenv("RUNTIME", "tart")
+	t.Setenv("RUNTIME", "agent-vm")
 	if runtimeUsesMicrosandbox("", codebox.RuntimeMicrosandbox) {
 		t.Fatal("environment runtime should override the manifest")
 	}
-	if !runtimeUsesMicrosandbox("microsandbox", codebox.RuntimeTart) {
+	if !runtimeUsesMicrosandbox("microsandbox", codebox.RuntimeAgentVM) {
 		t.Fatal("explicit runtime flag should override the environment")
 	}
 	t.Setenv("RUNTIME", "")
@@ -884,12 +860,12 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 	// value; do not let a developer shell's ISOLATION alter the manifest case.
 	t.Setenv("ISOLATION", "")
 	root := t.TempDir()
-	pm := codebox.ProjectManifest{SchemaVersion: 1, Runtime: "tart", Isolation: "backend"}
+	pm := codebox.ProjectManifest{SchemaVersion: 1, Runtime: "agent-vm", Isolation: "backend"}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), pm); err != nil {
 		t.Fatal(err)
 	}
 	runtimeChoice, isolationChoice := projectRuntimeIsolation(root)
-	if runtimeChoice != codebox.RuntimeTart || isolationChoice != codebox.IsolationBackend {
+	if runtimeChoice != codebox.RuntimeAgentVM || isolationChoice != codebox.IsolationBackend {
 		t.Fatalf("manifest choices = %q / %q", runtimeChoice, isolationChoice)
 	}
 
@@ -922,14 +898,16 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 		t.Fatalf("isolation = %q, want the flag to win", got.Isolation)
 	}
 
-	// A hand-edited manifest naming an unknown runtime is reported, not ignored.
-	pm.Runtime = "podman"
-	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), pm); err != nil {
-		t.Fatal(err)
-	}
-	runtimeChoice, _ = projectRuntimeIsolation(root)
-	if _, err := codebox.ResolveRuntime("", string(runtimeChoice)); err == nil {
-		t.Fatal("an unknown runtime in the manifest must be reported at launch")
+	// A hand-edited or legacy manifest naming an unknown/removed runtime is reported, not ignored.
+	for _, unsupported := range []string{"podman", "tart"} {
+		pm.Runtime = unsupported
+		if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), pm); err != nil {
+			t.Fatal(err)
+		}
+		runtimeChoice, _ = projectRuntimeIsolation(root)
+		if _, err := codebox.ResolveRuntime("", string(runtimeChoice)); err == nil {
+			t.Fatalf("unsupported runtime %q in the manifest must be reported at launch", unsupported)
+		}
 	}
 
 	// No manifest is the normal zero-flag state.
@@ -941,7 +919,7 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 
 func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 	out := captureStdout(t, func() { usage() })
-	for _, hidden := range []string{"\n  secrets ", "\n  import ", "\n  models ", "import-env"} {
+	for _, hidden := range []string{"\n  secrets ", "\n  import ", "\n  models ", "import-env", "--tart", "Tart"} {
 		if strings.Contains(out, hidden) {
 			t.Errorf("default usage() must hide %q, got:\n%s", hidden, out)
 		}

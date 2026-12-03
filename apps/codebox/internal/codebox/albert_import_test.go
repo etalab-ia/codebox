@@ -32,7 +32,7 @@ func TestDiscoverAlbertCodeImportRecognizesSafeLegacyIntent(t *testing.T) {
 	writeImportFixtureFile(t, root, "opencode.jsonc", config)
 	agents := "custom instructions\n" + albertAgentsStart + "\nlegacy managed rules\n" + albertAgentsEnd + "\n"
 	writeImportFixtureFile(t, root, "AGENTS.md", agents)
-	dotenv := "ALBERT_API_KEY=secret-value-must-not-appear\nOTHER_TOKEN=other-secret-must-not-appear\nCONTEXT7_API_KEY=context-secret-must-not-appear\nRUNTIME=tart\n"
+	dotenv := "ALBERT_API_KEY=secret-value-must-not-appear\nOTHER_TOKEN=other-secret-must-not-appear\nCONTEXT7_API_KEY=context-secret-must-not-appear\nRUNTIME=agent-vm\n"
 	writeImportFixtureFile(t, root, ".env", dotenv)
 	writeImportFixtureFile(t, root, ".agent-vm.runtime.sh", "export ALBERT_API_KEY=runtime-secret-must-not-appear\n")
 

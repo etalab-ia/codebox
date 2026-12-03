@@ -1325,7 +1325,7 @@ func (m *MicrosandboxRuntime) nextStartEnv() map[string]string {
 	if err != nil {
 		content = opencodeConfigContent
 	}
-	name, email := guestGitIdentity(m.guestGitConfig())
+	name, email := guestGitIdentity(hostGitIdentity())
 	env := map[string]string{
 		"CODEBOX_OPENCODE_VERSION": OpenCodeVersion,
 		OpenCodeDisableUpdateEnv:   "1",
@@ -1359,7 +1359,7 @@ func (m *MicrosandboxRuntime) sandboxEnv() map[string]string {
 	}
 	// The commit identity for guest work (P11 settings, documented defaults
 	// otherwise). It is configuration, not a secret.
-	name, email := guestGitIdentity(m.guestGitConfig())
+	name, email := guestGitIdentity(hostGitIdentity())
 	env := map[string]string{
 		"CODEBOX_OPENCODE_VERSION": OpenCodeVersion,
 		OpenCodeDisableUpdateEnv:   "1",
@@ -1523,7 +1523,7 @@ func (m *MicrosandboxRuntime) rejectLegacyRawKey(ctx context.Context) error {
 
 // warnUnprotectedRuntime tells the user that a runtime without a secret proxy
 // hands the real credential to the guest. Switching to isolation backend does
-// not avoid this: Tart and agent-vm expose the key in backend mode too, so the
+// not avoid this: agent-vm exposes the key in backend mode too, so the
 // warning is about the runtime, not the isolation level.
 func warnUnprotectedRuntime(runtimeName string) {
 	fmt.Fprintf(os.Stderr, "Avertissement : %s n'a pas d'injection de secrets ; les vrais identifiants d'inférence sont donc lisibles dans la sandbox "+
@@ -1615,7 +1615,7 @@ func (m *MicrosandboxRuntime) requireSealedWorkspace(ctx context.Context) error 
 	if mounted != "" {
 		return fmt.Errorf("%s a été créée avec %s monté depuis le poste sur /workspace, ce qui expose la copie du poste à la sandbox. "+
 			"Le workspace isolé n'a pas de montage depuis le poste, et une instance existante n'est jamais convertie sur place : "+
-			"lancez 'codebox clean --microsandbox' puis 'codebox start --microsandbox' pour la recréer, ou utilisez un runtime historique explicite (--tart) pour ce projet",
+			"lancez 'codebox clean --microsandbox' puis 'codebox start --microsandbox' pour la recréer, ou utilisez un runtime alternatif explicite (--agent-vm) pour ce projet",
 			m.InstanceName(), mounted)
 	}
 	// No recognized bind source is not proof either: confirm owned storage.

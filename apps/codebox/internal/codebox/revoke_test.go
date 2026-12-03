@@ -12,12 +12,11 @@ import (
 
 // The revocation tests pin issue #74's removal semantics: a removed key must
 // stop working — live for a running sandbox, persisted for a stopped one —
-// and a plaintext transport (Tart/agent-vm) blocks the removal outright.
+// and a plaintext transport (agent-vm) blocks the removal outright.
 
-func revokerForTest(client *fakeMSBClient, stateDir string, tartVMs, agentVMs []string) Revoker {
+func revokerForTest(client *fakeMSBClient, stateDir string, agentVMs []string) Revoker {
 	return Revoker{
 		MSB:            client,
-		TartRunning:    func(context.Context) ([]string, error) { return tartVMs, nil },
 		AgentVMRunning: func(context.Context) ([]string, error) { return agentVMs, nil },
 		StateDir:       stateDir,
 		FS:             DefaultFS,
@@ -39,11 +38,11 @@ func writeBoundState(t *testing.T, stateDir, instance string, bound []string) {
 
 func TestRevokeBlockedByPlaintextRuntimes(t *testing.T) {
 	client := &fakeMSBClient{}
-	r := revokerForTest(client, t.TempDir(), []string{"opencode-proj-a1"}, nil)
+	r := revokerForTest(client, t.TempDir(), []string{"opencode-proj-a1"})
 	_, err := r.Revoke(context.Background(), "albert")
 	var blocked *ErrRevocationBlocked
 	if !errors.As(err, &blocked) {
-		t.Fatalf("a running tart instance must block albert removal: %v", err)
+		t.Fatalf("a running agent-vm instance must block albert removal: %v", err)
 	}
 	if !reflect.DeepEqual(blocked.Instances, []string{"opencode-proj-a1"}) {
 		t.Fatalf("blocked instances = %v", blocked.Instances)
@@ -57,12 +56,12 @@ func TestRevokeBlockedByPlaintextRuntimes(t *testing.T) {
 }
 
 func TestRevokeOptionalKindIgnoresPlaintextRuntimes(t *testing.T) {
-	// Tart/agent-vm only ever transport albert; a github removal must not be
-	// blocked by a running tart VM.
+	// agent-vm only ever transports albert; a github removal must not be
+	// blocked by a running agent-vm VM.
 	client := &fakeMSBClient{}
-	r := revokerForTest(client, t.TempDir(), []string{"opencode-proj-a1"}, nil)
+	r := revokerForTest(client, t.TempDir(), []string{"opencode-proj-a1"})
 	if _, err := r.Revoke(context.Background(), "github"); err != nil {
-		t.Fatalf("github removal must not be blocked by tart: %v", err)
+		t.Fatalf("github removal must not be blocked by agent-vm: %v", err)
 	}
 }
 
@@ -74,7 +73,7 @@ func TestRevokeLiveOnRunningPersistedOnStopped(t *testing.T) {
 		listed:        []string{"cb-running", "cb-stopped"},
 		listedRunning: map[string]bool{"cb-running": true},
 	}
-	r := revokerForTest(client, stateDir, nil, nil)
+	r := revokerForTest(client, stateDir, nil)
 	rep, err := r.Revoke(context.Background(), "albert")
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +100,7 @@ func TestRevokeSkipsEnvSourcedInstances(t *testing.T) {
 	writeBoundState(t, stateDir, "cb-env", nil) // env-sourced: no store-bound kinds
 	writeBoundState(t, stateDir, "cb-store", []string{"albert"})
 	client := &fakeMSBClient{listed: []string{"cb-env", "cb-store"}}
-	r := revokerForTest(client, stateDir, nil, nil)
+	r := revokerForTest(client, stateDir, nil)
 	// The env-sourced instance still resolves from the environment, which is
 	// what distinguishes it from an instance whose source is unknown.
 	r.Config = Config{APIKey: "env-key"}
@@ -127,7 +126,7 @@ func TestRevokeScopedToTheEditedStore(t *testing.T) {
 	client := &fakeMSBClient{listed: []string{"cb-native", "cb-file"}}
 
 	// Removing the fallback entry revokes only the fallback-bound instance.
-	r := revokerForTest(client, stateDir, nil, nil)
+	r := revokerForTest(client, stateDir, nil)
 	r.Store = "file"
 	rep, err := r.Revoke(context.Background(), "albert")
 	if err != nil {
@@ -152,7 +151,7 @@ func TestRevokeTreatsPreStoreRecordAsBound(t *testing.T) {
 	stateDir := t.TempDir()
 	writeBoundState(t, stateDir, "cb-old", []string{"albert"}) // legacy format
 	client := &fakeMSBClient{listed: []string{"cb-old"}}
-	r := revokerForTest(client, stateDir, nil, nil)
+	r := revokerForTest(client, stateDir, nil)
 	r.Store = "file"
 	rep, err := r.Revoke(context.Background(), "albert")
 	if err != nil {
@@ -172,7 +171,7 @@ func TestRevokeReportsPendingWhenSourceUnknown(t *testing.T) {
 	// No state file at all and a credential that does not resolve: neither
 	// the record nor re-resolution can answer.
 	client := &fakeMSBClient{listed: []string{"cb-mystery"}}
-	r := revokerForTest(client, stateDir, nil, nil)
+	r := revokerForTest(client, stateDir, nil)
 	r.Config = Config{} // no env key, no credentialRef, no store entry
 	r.ReadCredential = func(context.Context, CredentialKind, string) (string, string, error) {
 		return "", "", ErrCredentialNotFound
@@ -202,7 +201,7 @@ func TestRevokeCredentialRefEntryDropsItsGuestBinding(t *testing.T) {
 	// The persisted record names both the entry and the guest binding it fed.
 	writeBoundState(t, stateDir, "cb-ref", []string{"github@native#albert"})
 	client := &fakeMSBClient{listed: []string{"cb-ref"}}
-	r := revokerForTest(client, stateDir, nil, nil)
+	r := revokerForTest(client, stateDir, nil)
 	rep, err := r.Revoke(context.Background(), "github")
 	if err != nil {
 		t.Fatal(err)
@@ -215,9 +214,9 @@ func TestRevokeCredentialRefEntryDropsItsGuestBinding(t *testing.T) {
 	}
 
 	// The plaintext guard keys on the guest binding, not the entry name: a
-	// running Tart VM holds ALBERT_API_KEY in cleartext regardless of which
+	// running agent-vm VM holds ALBERT_API_KEY in cleartext regardless of which
 	// store entry resolved it.
-	blocked := revokerForTest(&fakeMSBClient{listed: []string{"cb-ref"}}, stateDir, []string{"opencode-vm"}, nil)
+	blocked := revokerForTest(&fakeMSBClient{listed: []string{"cb-ref"}}, stateDir, []string{"opencode-vm"})
 	blocked.Config = Config{CredentialRef: "github"}
 	if _, err := blocked.Revoke(context.Background(), "github"); err == nil {
 		t.Fatal("removing a credentialRef that feeds the Albert binding must be blocked by a running plaintext runtime")
@@ -225,32 +224,21 @@ func TestRevokeCredentialRefEntryDropsItsGuestBinding(t *testing.T) {
 }
 
 func TestRevokeHostBoundProviderRefBlockedByPlaintextVM(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		tartVMs  []string
-		agentVMs []string
-	}{
-		{name: "Tart", tartVMs: []string{"opencode-cb-project"}},
-		{name: "agent-vm", agentVMs: []string{"opencode-cb-project"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			// No Microsandbox record compensates for the predicate: this is the
-			// exact plaintext-runtime case from the review.
-			r := revokerForTest(&fakeMSBClient{}, t.TempDir(), tc.tartVMs, tc.agentVMs)
-			_, err := r.Revoke(context.Background(), "mistral:api.mistral.ai")
-			if err == nil {
-				t.Fatal("removing a host-bound inference credential was allowed while a plaintext VM was running")
-			}
-			var blocked *ErrRevocationBlocked
-			if !errors.As(err, &blocked) {
-				t.Fatalf("error is not ErrRevocationBlocked: %v", err)
-			}
-		})
+	// No Microsandbox record compensates for the predicate: this is the
+	// exact plaintext-runtime case from the review.
+	r := revokerForTest(&fakeMSBClient{}, t.TempDir(), []string{"opencode-cb-project"})
+	_, err := r.Revoke(context.Background(), "mistral:api.mistral.ai")
+	if err == nil {
+		t.Fatal("removing a host-bound inference credential was allowed while a plaintext VM was running")
+	}
+	var blocked *ErrRevocationBlocked
+	if !errors.As(err, &blocked) {
+		t.Fatalf("error is not ErrRevocationBlocked: %v", err)
 	}
 }
 
 func TestRevokeAlbertProviderRefWithoutMSBRecordBlockedByPlaintextVM(t *testing.T) {
-	r := revokerForTest(&fakeMSBClient{}, t.TempDir(), []string{"opencode-cb-project"}, nil)
+	r := revokerForTest(&fakeMSBClient{}, t.TempDir(), []string{"opencode-cb-project"})
 	r.Config = Config{CredentialRef: "github"}
 	_, err := r.Revoke(context.Background(), "github")
 	if err == nil {
@@ -267,7 +255,7 @@ func TestRevokeAlbertProviderRefWithoutMSBRecordBlockedByPlaintextVM(t *testing.
 // deleting it from the store is the whole revocation.
 func TestRevokeUnknownEntryTouchesNoSandbox(t *testing.T) {
 	client := &fakeMSBClient{listed: []string{"cb-ref"}}
-	r := revokerForTest(client, t.TempDir(), nil, nil)
+	r := revokerForTest(client, t.TempDir(), nil)
 	rep, err := r.Revoke(context.Background(), "some-other-secret")
 	if err != nil {
 		t.Fatal(err)
@@ -282,7 +270,7 @@ func TestRevokeTreatsMissingStateAsBound(t *testing.T) {
 	// store-sourced binding; skipping revocation on a guess could leave it
 	// live, so the safe direction is to revoke.
 	client := &fakeMSBClient{listed: []string{"cb-legacy"}}
-	r := revokerForTest(client, t.TempDir(), nil, nil)
+	r := revokerForTest(client, t.TempDir(), nil)
 	rep, err := r.Revoke(context.Background(), "albert")
 	if err != nil {
 		t.Fatal(err)
@@ -296,7 +284,7 @@ func TestRevokeEnumeratesLegacySingleton(t *testing.T) {
 	// The legacy singleton predates the ownership label and is invisible to
 	// List; it must still be revoked (lookup-driven).
 	client := &fakeMSBClient{exists: true, status: "running"}
-	r := revokerForTest(client, t.TempDir(), nil, nil)
+	r := revokerForTest(client, t.TempDir(), nil)
 	rep, err := r.Revoke(context.Background(), "albert")
 	if err != nil {
 		t.Fatal(err)
@@ -360,7 +348,7 @@ func TestRevokeRemoveAllFedBindings(t *testing.T) {
 	stateDir := t.TempDir()
 	writeBoundState(t, stateDir, "cb-both", []string{"github@native#albert", "github@native#github"})
 	client := &fakeMSBClient{listed: []string{"cb-both"}, status: "stopped"}
-	r := revokerForTest(client, stateDir, nil, nil)
+	r := revokerForTest(client, stateDir, nil)
 	rep, err := r.Revoke(context.Background(), "github")
 	if err != nil {
 		t.Fatal(err)
@@ -374,7 +362,7 @@ func TestRevokeRemoveAllFedBindings(t *testing.T) {
 }
 
 // TestRevokeBlockedByOtherProjectsVMRecord pins the fourth review's P1: a
-// running Tart VM in ANOTHER project, whose persisted record shows the
+// running agent-vm VM in ANOTHER project, whose persisted record shows the
 // removed entry feeding its Albert binding, must block the removal even
 // though the caller's own reference names nothing relevant. The VM name is
 // the instance name (opencode-<instance>), so the state file applies.
@@ -383,7 +371,7 @@ func TestRevokeBlockedByOtherProjectsVMRecord(t *testing.T) {
 	// Project B's instance: credentialRef "github" feeds its Albert binding.
 	writeBoundState(t, stateDir, "cb-proj-b1", []string{"github@native#albert"})
 	// Caller (project A) has no credentialRef at all.
-	r := revokerForTest(&fakeMSBClient{}, stateDir, []string{"opencode-cb-proj-b1"}, nil)
+	r := revokerForTest(&fakeMSBClient{}, stateDir, []string{"opencode-cb-proj-b1"})
 	if _, err := r.Revoke(context.Background(), "github"); err == nil {
 		t.Fatal("removing an entry that feeds another project's plaintext VM Albert binding must be refused")
 	}
@@ -398,7 +386,7 @@ func TestRevokeOptionalKindUnblockedByUnrelatedVMRecord(t *testing.T) {
 	// The VM's record binds albert only; the entry "github" feeds nothing
 	// there.
 	writeBoundState(t, stateDir, "cb-proj-b1", []string{"albert@native#albert"})
-	r := revokerForTest(&fakeMSBClient{}, stateDir, []string{"opencode-cb-proj-b1"}, nil)
+	r := revokerForTest(&fakeMSBClient{}, stateDir, []string{"opencode-cb-proj-b1"})
 	// Note: the VM runs with a plaintext ALBERT credential; removing the
 	// "github" entry does not threaten it.
 	rep, err := r.Revoke(context.Background(), "github")

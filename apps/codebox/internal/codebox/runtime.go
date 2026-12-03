@@ -1,6 +1,6 @@
 // Package codebox implements the codebox CLI as a tested Go library — a
 // single binary replacing the original justfile across the Microsandbox and
-// Tart runtimes.
+// agent-vm runtimes.
 package codebox
 
 import (
@@ -17,13 +17,12 @@ type Runtime string
 
 const (
 	RuntimeMicrosandbox Runtime = "microsandbox"
-	RuntimeTart         Runtime = "tart"
 	RuntimeAgentVM      Runtime = "agent-vm"
 )
 
 // allRuntimes is the deterministic ordering used by `stop` and `check`, matching
 // the justfile's _running-runtimes.
-var allRuntimes = []Runtime{RuntimeMicrosandbox, RuntimeTart, RuntimeAgentVM}
+var allRuntimes = []Runtime{RuntimeMicrosandbox, RuntimeAgentVM}
 
 // currentGOOS is the platform indirection for tests: the fake-backends in
 // dispatcher_test need to steer which runtimes get probed without rebuilding
@@ -31,9 +30,9 @@ var allRuntimes = []Runtime{RuntimeMicrosandbox, RuntimeTart, RuntimeAgentVM}
 var currentGOOS = runtime.GOOS
 
 // supportedRuntimes is the subset of allRuntimes that exists on this platform.
-// Windows runs only the microsandbox runtime (via WHP): Tart is macOS-only, so
-// probing it would only surface a raw "executable file not found" error from
-// `stop` and `check`.
+// Windows runs only the microsandbox runtime (via WHP): agent-vm is
+// macOS/Linux-only, so probing it on Windows would only surface a raw
+// "executable file not found" error from `stop` and `check`.
 func supportedRuntimes() []Runtime {
 	return supportedRuntimesOn(currentGOOS)
 }
@@ -46,14 +45,11 @@ func supportedRuntimesOn(goos string) []Runtime {
 }
 
 // RuntimeInstallCheck reports whether rt is installed on this host and, when
-// it is not, the command that installs it. The init wizard's advanced
-// settings screen uses it to flag a runtime that cannot start yet (#170).
-// The check is read-only; installation stays with setup.
+// it is not, the command that installs it. The init wizard uses it to flag a
+// runtime that cannot start yet (#170). The check is read-only; installation
+// stays with setup.
 func RuntimeInstallCheck(rt Runtime) (installed bool, installHint string) {
 	switch rt {
-	case RuntimeTart:
-		_, err := exec.LookPath("tart")
-		return err == nil, "brew install openai/tools/tart"
 	case RuntimeAgentVM:
 		_, err := exec.LookPath("limactl")
 		return err == nil, "brew install lima"
@@ -66,8 +62,8 @@ func RuntimeInstallCheck(rt Runtime) (installed bool, installHint string) {
 	}
 }
 
-// Backend is the lifecycle of a single sandbox backend. Microsandbox and Tart
-// each implement it.
+// Backend is the lifecycle of a single sandbox backend. Microsandbox and
+// agent-vm each implement it.
 type Backend interface {
 	ID() Runtime
 	Start(ctx context.Context) error
@@ -101,7 +97,7 @@ type Backend interface {
 // Reconciler is the optional backend capability (P07) that applies
 // configuration changes to an existing instance without recreating it,
 // resuming interrupted applies from the persisted journal. Backends
-// without persisted reconciliation state (Tart, agent-vm) do not
+// without persisted reconciliation state (agent-vm) do not
 // implement it and keep their plain Start semantics.
 type Reconciler interface {
 	Reconcile(ctx context.Context) error
@@ -122,7 +118,7 @@ func StartOrReconcile(ctx context.Context, b Backend) error {
 // justfile contract. Without either, Microsandbox is the built-in default on
 // every platform (P12): it is the runtime with the sealed workspace, so the
 // zero-flag path is the safe one rather than the historically familiar one.
-// Tart and agent-vm remain explicitly selectable.
+// agent-vm remains explicitly selectable.
 func ResolveRuntime(flag, preference string) (Runtime, error) {
 	return resolveRuntimeOn(flag, preference, runtime.GOOS)
 }
@@ -141,7 +137,7 @@ func resolveRuntimeOn(flag, preference, goos string) (Runtime, error) {
 	return RuntimeMicrosandbox, nil
 }
 
-// parseRuntimeFlag accepts --microsandbox or --tart.
+// parseRuntimeFlag accepts --microsandbox or --agent-vm.
 func parseRuntimeFlag(flag string) (Runtime, error) {
 	return parseRuntimeFlagOn(flag, runtime.GOOS)
 }
@@ -150,10 +146,10 @@ func parseRuntimeFlagOn(flag, goos string) (Runtime, error) {
 	return parseRuntimeNameOn(strings.TrimPrefix(flag, "--"), goos)
 }
 
-// parseRuntimeName accepts microsandbox or tart (the RUNTIME env spelling) and
-// rejects anything else with a message matching the accepted flag surface. Tart
-// is macOS-only; on Windows it is rejected with a pointer at the runtime that
-// does work there.
+// parseRuntimeName accepts microsandbox or agent-vm (the RUNTIME env spelling)
+// and rejects anything else with a message matching the accepted flag surface.
+// agent-vm is macOS/Linux-only; on Windows it is rejected with a pointer at
+// the runtime that does work there.
 func parseRuntimeName(name string) (Runtime, error) {
 	return parseRuntimeNameOn(name, runtime.GOOS)
 }
@@ -162,17 +158,12 @@ func parseRuntimeNameOn(name, goos string) (Runtime, error) {
 	switch name {
 	case string(RuntimeMicrosandbox):
 		return RuntimeMicrosandbox, nil
-	case string(RuntimeTart):
-		if goos == "windows" {
-			return "", fmt.Errorf("tart est réservé à macOS ; utilisez --microsandbox")
-		}
-		return RuntimeTart, nil
 	case string(RuntimeAgentVM):
 		if goos == "windows" {
 			return "", fmt.Errorf("agent-vm est réservé à macOS/Linux ; utilisez --microsandbox")
 		}
 		return RuntimeAgentVM, nil
 	default:
-		return "", fmt.Errorf("attendu --microsandbox, --tart ou --agent-vm (RUNTIME doit valoir microsandbox, tart ou agent-vm)")
+		return "", fmt.Errorf("attendu --microsandbox ou --agent-vm (RUNTIME doit valoir microsandbox ou agent-vm)")
 	}
 }

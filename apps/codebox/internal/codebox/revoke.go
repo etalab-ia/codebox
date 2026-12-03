@@ -11,7 +11,7 @@ import (
 // This file implements P09 revocation: removing a credential from the store
 // must revoke the access it granted. For Microsandbox instances the proxy
 // registration is dropped — live on a running sandbox (NoRestart), persisted
-// for the next boot on a stopped one. Tart and agent-vm hand the plaintext
+// for the next boot on a stopped one. agent-vm hands the plaintext
 // credential to the guest, where any process may already have copied it, so
 // removal while such an instance runs is refused outright: reporting success
 // there would claim a revocation codebox cannot perform.
@@ -45,7 +45,7 @@ type RevokeReport struct {
 }
 
 // ErrRevocationBlocked refuses a removal that cannot take effect: the named
-// running instances hold the plaintext credential (Tart/agent-vm transport),
+// running instances hold the plaintext credential (agent-vm transport),
 // so deleting the stored copy would revoke nothing.
 type ErrRevocationBlocked struct {
 	Kind      CredentialKind
@@ -67,7 +67,6 @@ func (e *ErrRevocationBlocked) Error() string {
 // filled in (embedded SDK client, OS runners, default state dir).
 type Revoker struct {
 	MSB            msbClient
-	TartRunning    func(ctx context.Context) ([]string, error)
 	AgentVMRunning func(ctx context.Context) ([]string, error)
 	StateDir       string
 	FS             FS
@@ -88,10 +87,6 @@ type Revoker struct {
 func (r Revoker) withDefaults() Revoker {
 	if r.MSB == nil {
 		r.MSB = sdkMSBClient{}
-	}
-	if r.TartRunning == nil {
-		t := NewTart(Config{})
-		r.TartRunning = t.RunningInstances
 	}
 	if r.AgentVMRunning == nil {
 		a := NewAgentVM(Config{})
@@ -115,8 +110,8 @@ func (r Revoker) withDefaults() Revoker {
 // See the file header for the per-runtime semantics.
 // credentialRef supplies the project's explicit Albert credential reference
 // when known: the plaintext-runtime guard must see that a differently-named
-// entry feeds the Albert binding, or removing it would look harmless while a
-// Tart/agent-vm guest still holds the readable credential.
+// entry feeds the Albert binding, or removing it would look harmless while an
+// agent-vm guest still holds the readable credential.
 func RevokeCredential(ctx context.Context, entry string, store, credentialRef string) (RevokeReport, error) {
 	return (Revoker{Store: store, Config: Config{CredentialRef: credentialRef}}).withDefaults().Revoke(ctx, entry)
 }
@@ -155,7 +150,7 @@ func (r Revoker) Revoke(ctx context.Context, entry string) (RevokeReport, error)
 		}
 	}
 
-	// Tart and agent-vm transport the inference credentials in plaintext.
+	// agent-vm transports the inference credentials in plaintext.
 	// The guard keys on the guest binding, not the entry: an inference binding
 	// fed by `credentialRef: "github"` still sits in cleartext in a running
 	// VM, and removing the "github" entry would otherwise look harmless.
@@ -168,15 +163,15 @@ func (r Revoker) Revoke(ctx context.Context, entry string) (RevokeReport, error)
 	boundVMs := r.plaintextVMsFedBy(ctx, entry)
 	if len(boundVMs) > 0 || r.entryFeedsInference(entry, removals) {
 		var running []string
-		for _, enumerate := range []func(context.Context) ([]string, error){r.TartRunning, r.AgentVMRunning} {
-			vms, err := enumerate(ctx)
+		if r.AgentVMRunning != nil {
+			vms, err := r.AgentVMRunning(ctx)
 			if err != nil {
-				if commandNotFound(err) {
-					continue // runtime not installed on this host
+				if !commandNotFound(err) {
+					return rep, err
 				}
-				return rep, err
+			} else {
+				running = append(running, vms...)
 			}
-			running = append(running, vms...)
 		}
 		if len(running) > 0 {
 			sort.Strings(running)
@@ -300,7 +295,7 @@ func (r Revoker) entryFeedsInference(entry string, removals []pendingRemoval) bo
 	}
 	// Host-bound provider references carry inference keys even when no
 	// Microsandbox record exists. This activates the blanket plaintext-runtime
-	// guard for Tart and agent-vm before the store entry can be deleted.
+	// guard for agent-vm before the store entry can be deleted.
 	if IsProviderCredentialRef(entry) {
 		return true
 	}
@@ -329,7 +324,7 @@ func isProviderGuestEnv(env string) bool {
 	return false
 }
 
-// plaintextVMsFedBy inspects every running Tart/agent-vm VM's persisted
+// plaintextVMsFedBy inspects every running agent-vm VM's persisted
 // binding record for the entry being removed. The VM name is the instance
 // name (ManagedVMName), so the per-instance state file applies to VMs the
 // same way it applies to Microsandbox sandboxes. A VM whose record shows the
@@ -337,27 +332,28 @@ func isProviderGuestEnv(env string) bool {
 // not (the general rule already refuses while any VM runs, so no record
 // means "evidence unknown", which the blanket refusal covers).
 func (r Revoker) plaintextVMsFedBy(ctx context.Context, entry string) []string {
+	if r.AgentVMRunning == nil {
+		return nil
+	}
+	vms, err := r.AgentVMRunning(ctx)
+	if err != nil || len(vms) == 0 {
+		return nil
+	}
 	var bound []string
-	for _, enumerate := range []func(context.Context) ([]string, error){r.TartRunning, r.AgentVMRunning} {
-		vms, err := enumerate(ctx)
-		if err != nil || len(vms) == 0 {
+	for _, vm := range vms {
+		instance := strings.TrimPrefix(vm, managedVMPrefix)
+		st, err := ReadInstanceState(r.FS, instanceStatePath(r.StateDir, instance))
+		if err != nil || st == nil {
 			continue
 		}
-		for _, vm := range vms {
-			instance := strings.TrimPrefix(vm, managedVMPrefix)
-			st, err := ReadInstanceState(r.FS, instanceStatePath(r.StateDir, instance))
-			if err != nil || st == nil {
-				continue
-			}
-			verdict, bindings, _ := entryVerdicts(st.BoundCredentials, entry, r.Store)
-			if verdict != bindingThisStore {
-				continue
-			}
-			for _, b := range bindings {
-				if isProviderCredential(b) {
-					bound = append(bound, vm)
-					break
-				}
+		verdict, bindings, _ := entryVerdicts(st.BoundCredentials, entry, r.Store)
+		if verdict != bindingThisStore {
+			continue
+		}
+		for _, b := range bindings {
+			if isProviderCredential(b) {
+				bound = append(bound, vm)
+				break
 			}
 		}
 	}

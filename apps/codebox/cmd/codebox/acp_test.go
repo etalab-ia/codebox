@@ -42,7 +42,6 @@ func TestACPCmdStartsPreparedRuntimeAndMediatesInput(t *testing.T) {
 	backend := &fakeACPBackend{}
 	d := codebox.NewDispatcherWith(codebox.Config{}, map[codebox.Runtime]codebox.Backend{
 		codebox.RuntimeMicrosandbox: backend,
-		codebox.RuntimeTart:         backend,
 		codebox.RuntimeAgentVM:      backend,
 	})
 	d.Runner = noLegacyLaunchRunner{}
@@ -90,7 +89,7 @@ func TestACPCmdRejectsUnsupportedConfigurationBeforeBackend(t *testing.T) {
 		runtime codebox.Runtime
 		config  codebox.Config
 	}{
-		{name: "runtime", runtime: codebox.RuntimeTart, config: codebox.Config{Harness: codebox.HarnessOpenCode, Isolation: codebox.IsolationFull}},
+		{name: "runtime", runtime: codebox.RuntimeAgentVM, config: codebox.Config{Harness: codebox.HarnessOpenCode, Isolation: codebox.IsolationFull}},
 		{name: "isolation", runtime: codebox.RuntimeMicrosandbox, config: codebox.Config{Harness: codebox.HarnessOpenCode, Isolation: codebox.IsolationBackend}},
 		{name: "harness", runtime: codebox.RuntimeMicrosandbox, config: codebox.Config{Harness: codebox.HarnessPi, Isolation: codebox.IsolationFull}},
 	} {

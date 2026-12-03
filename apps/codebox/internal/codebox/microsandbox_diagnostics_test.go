@@ -147,14 +147,6 @@ func assertTailLogModes(t *testing.T, backend Backend, path string, setInteracti
 	}
 }
 
-func TestTartLogsTerminateByDefaultAndFollowOnRequest(t *testing.T) {
-	backend := NewTart(Config{})
-	backend.StateDir = t.TempDir()
-	assertTailLogModes(t, backend, backend.LogPath(), func(fn func(string, ...string) error) {
-		backend.Interactive = fn
-	})
-}
-
 func TestAgentVMLogsTerminateByDefaultAndFollowOnRequest(t *testing.T) {
 	backend := NewAgentVM(Config{})
 	backend.StateDir = t.TempDir()
