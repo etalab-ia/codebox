@@ -1,0 +1,11 @@
+{
+  "defaultProvider": "aws",
+  "defaultModel": "claude-haiku-5-5",
+  "enabledModels": ["aws/*"],
+  "retry": {
+    "maxRetries": 4,
+    "baseDelayMs": 5000,
+    "maxAgentDelayMs": 60000,
+    "provider": { "maxRetries": 0 }
+  }
+}
