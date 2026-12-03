@@ -136,9 +136,11 @@ const blockedPath: [string, string, string][] = [
 const allowedBash = [
   "git status",
   "git diff",
+  "git diff origin/main...HEAD",
   "go -C apps/codebox test ./...",
   "go -C apps/codebox test -race ./internal/codebox",
   "go -C apps/codebox vet ./...",
+  "go vet ./...",
   "ls ~/Dev/codebox",
   "git switch -c feat/3-move-shared-helpers-out-of-files-slated-for-removal",
   "echo high",
