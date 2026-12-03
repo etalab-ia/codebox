@@ -110,6 +110,7 @@ Keep this file concise. Put detailed procedures in the linked documents, propose
 ## Agent loop
 
 - Run one ticket end to end with `scripts/loop.sh <n>`: prep, plan, plan-review, dev, review, QA, PR.
+- One track per worktree, created once with `git worktree add ../codebox-<track> --detach origin/main`; the loop never checks out `main` and leaves the tree on the ticket branch.
 - Agents never commit, push or merge.
 - The loop script signs with `git commit -S`; a human merges.
 - A role answers `STOP: <reason>` when a decision or an input is missing; the run stops for a human.
