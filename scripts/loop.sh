@@ -16,6 +16,13 @@
 #   64 usage : <n> manquant ou non numérique
 set -euo pipefail
 
+# Tout le corps vit dans main(), appelée en dernière ligne : bash lit ainsi le
+# script en entier avant d'exécuter, donc `git switch` (pré-vol, branche) peut
+# remplacer scripts/loop.sh sur le disque en pleine course sans le faire
+# repartir d'un fichier partiellement lu.
+main() {
+# Les fonctions et les variables gardent leur portée : tout ce qui n'est pas
+# déclaré `local` reste global et est visible par les fonctions appelées.
 usage() { echo "usage: scripts/loop.sh <n>" >&2; exit 64; }
 N="${1:-}"
 [ -n "$N" ] || usage
@@ -42,6 +49,9 @@ git fetch origin >/dev/null || { echo "loop: git fetch origin a échoué" >&2; e
 # créé une fois avec `git worktree add ../codebox-<piste> --detach origin/main`,
 # donc plusieurs boucles peuvent tourner en parallèle.
 git switch --detach origin/main >/dev/null
+# La loop utilise la même toolchain que la CI (go.mod), pas celle du poste.
+export GOTOOLCHAIN="$(sed -n 's/^toolchain //p' apps/codebox/go.mod)"
+if [ -z "$GOTOOLCHAIN" ]; then echo "loop: pas de directive toolchain dans apps/codebox/go.mod" >&2; exit 1; fi
 
 # ---------- issue, modèle, branche ----------
 json=$(gh issue view "$N" --json title,body) || { echo "loop: impossible de lire l'issue #$N" >&2; exit 1; }
@@ -452,4 +462,6 @@ done
 # L'arbre reste sur la branche du ticket : le worktree est dédié à la piste.
 say "terminé"
 [ -f "$LOOP/usage-summary.txt" ] && cat "$LOOP/usage-summary.txt"
-exit 0
+return 0
+}
+main "$@"; exit $?
