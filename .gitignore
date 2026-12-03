@@ -26,5 +26,8 @@ __pycache__/
 # Dependency and test-tool installations
 node_modules/
 
+# Agent loop state (scripts/loop.sh)
+.loop/
+
 # Opt-in guest loader qualification dependencies
 /apps/codebox/tests/integration/project-secrets/node_modules/

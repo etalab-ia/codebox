@@ -106,3 +106,11 @@ Use the public [gh-stack skill](https://github.com/github/gh-stack/tree/main/ski
 | Coding, testing, security, review, and stacks | `docs/engineering-playbook.md` |
 
 Keep this file concise. Put detailed procedures in the linked documents, propose instruction changes through reviewed PRs, and remove stale or contradictory guidance.
+
+## Agent loop
+
+- Run one ticket end to end with `scripts/loop.sh <n>`: prep, plan, plan-review, dev, review, QA, PR.
+- Agents never commit, push or merge.
+- The loop script signs with `git commit -S`; a human merges.
+- A role answers `STOP: <reason>` when a decision or an input is missing; the run stops for a human.
+- Gates have 3 rounds at most.
