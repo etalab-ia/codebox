@@ -604,7 +604,7 @@ func TestGitHubSnapshotPublicationGateAfterFilteredTransfer(t *testing.T) {
 				if err == nil || !strings.Contains(string(out), want) {
 					t.Fatalf("want publication refusal: err=%v out=%s", err, out)
 				}
-				if want == "publication n’a pas été approuvée" && !strings.Contains(string(out), "commitez et poussez") {
+				if want == "publication n’a pas été approuvée" && !strings.Contains(string(out), "commitez et pushez") {
 					t.Errorf("refusal must include clear commit-and-push guidance: %s", out)
 				}
 				if got := gitTestOutput(t, guest, "rev-parse", "HEAD"); got != before {
@@ -951,7 +951,7 @@ func TestConfigureGitHubWorkspaceRejectsMissingWritePermission(t *testing.T) {
 	m.Client = client
 	bindings := []resolvedBinding{{msbSecretBinding: msbSecretBinding{Kind: CredentialGithub, GuestEnv: "GITHUB_TOKEN"}}}
 	err := m.configureGitHubWorkspace(context.Background(), bindings)
-	if err == nil || !strings.Contains(err.Error(), "rôle de poussée") {
+	if err == nil || !strings.Contains(err.Error(), "droits de push") {
 		t.Fatalf("missing write permission: %v", err)
 	}
 	for _, call := range client.calls {

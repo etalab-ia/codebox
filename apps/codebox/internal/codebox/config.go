@@ -56,16 +56,23 @@ type Config struct {
 	// DNSNameserversErr records an invalid CODEBOX_DNS_NAMESERVERS value with
 	// the same deferred-validation contract as StartTimeoutErr.
 	DNSNameserversErr error
-	Username          string
+	// GuestImage and BrowserImage carry optional digest-pinned OCI image
+	// overrides from CODEBOX_GUEST_IMAGE and CODEBOX_BROWSER_IMAGE (#549).
+	GuestImage    string
+	BrowserImage  string
+	GuestImageErr error
+	// NetworkMode selects Microsandbox outbound egress policy (#552):
+	// strict (default allowlist), registries (temporary package-install
+	// allowlist), or open (temporary public internet + webfetch/websearch).
+	NetworkMode    NetworkMode
+	NetworkModeErr error
+	Username       string
 	// Password is the HTTP basic-auth password. It is empty when
 	// OPENCODE_SERVER_PASSWORD was explicitly set to an empty value, which
 	// means "no auth". PasswordSet records whether the variable was present,
 	// distinguishing "unset" (use default) from "set empty" (no auth).
 	Password    string
 	PasswordSet bool
-	TartImage   string
-	TartVM      string
-	TartMTU     string
 	// AgentVMTemplate is the Lima base template the managed VM is cloned from.
 	// The default name is owned by codebox, which builds it on first use;
 	// any other value is treated as user-managed and never built or replaced.
@@ -101,8 +108,8 @@ type Config struct {
 	// only when this project's host-local GitHub binding is approved (P13).
 	GitHubRemote GitHubRemote
 	// GuestCredentialsAcknowledged records the explicit
-	// --acknowledge-guest-credentials flag (P09): Tart and agent-vm transport
-	// the credential into the guest in plaintext, so starting them requires
+	// --acknowledge-guest-credentials flag (P09): agent-vm transports
+	// the credential into the guest in plaintext, so starting it requires
 	// this acknowledgement.
 	GuestCredentialsAcknowledged bool
 	// StartTimeout bounds the backend health wait for the attach flow and the
@@ -127,11 +134,9 @@ type Config struct {
 type EnvLookup func(string) (string, bool)
 
 const (
-	DefaultUsername  = "opencode"
-	DefaultPassword  = "albert-dev-pass"
-	DefaultPort      = 4096
-	DefaultTartImage = "ghcr.io/cirruslabs/macos-tahoe-base:latest"
-	DefaultTartMTU   = "1280"
+	DefaultUsername = "opencode"
+	DefaultPassword = "albert-dev-pass"
+	DefaultPort     = 4096
 	// DefaultAgentVMTemplate is the base template codebox builds and owns
 	// when it is absent. Any other AGENT_VM_TEMPLATE value is treated as
 	// user-managed and is never built or overwritten.
@@ -211,8 +216,8 @@ func WarnIgnoredDotenv(w io.Writer) {
 		}
 		fmt.Fprintf(w, "Attention : %s n'a pas été lu : codebox ne charge plus .env automatiquement.\n"+
 			"      Les variables exportées restent prises en compte. Pour voir son contenu et où va\n"+
-			"      chaque valeur : 'codebox config import-env %s' (aperçu seulement ; la clé Albert\n"+
-			"      se range dans le magasin d'identifiants : 'codebox auth add albert').\n", shown, shown)
+			"      chaque valeur : 'codebox config import-env %s' (preview seulement ; la clé Albert\n"+
+			"      se range dans le trousseau : 'codebox auth add albert').\n", shown, shown)
 		break
 	}
 }
@@ -299,8 +304,6 @@ func LoadConfig(lookup EnvLookup) Config {
 	}
 	cfg := Config{
 		Username:     envDefault(lookup, "OPENCODE_SERVER_USERNAME", DefaultUsername),
-		TartImage:    envDefault(lookup, "TART_IMAGE", DefaultTartImage),
-		TartMTU:      envDefault(lookup, "TART_MTU", DefaultTartMTU),
 		WorkspaceDir: envDefault(lookup, "WORKSPACE_DIR", envDefault(lookup, "PROJECT_DIR", "./workspace")),
 		StartTimeout: DefaultStartTimeout,
 	}
@@ -379,6 +382,34 @@ func LoadConfig(lookup EnvLookup) Config {
 			cfg.DNSNameservers = servers
 		}
 	}
+	for _, img := range []struct {
+		key string
+		dst *string
+	}{
+		{"CODEBOX_GUEST_IMAGE", &cfg.GuestImage},
+		{"CODEBOX_BROWSER_IMAGE", &cfg.BrowserImage},
+	} {
+		v, ok := lookup(img.key)
+		if !ok || strings.TrimSpace(v) == "" {
+			continue
+		}
+		trimmed := strings.TrimSpace(v)
+		if err := ValidatePinnedImageRef(trimmed); err != nil {
+			if cfg.GuestImageErr == nil {
+				cfg.GuestImageErr = fmt.Errorf("%s %w", img.key, err)
+			}
+			continue
+		}
+		*img.dst = trimmed
+	}
+	cfg.NetworkMode = NetworkModeStrict
+	if v, ok := lookup("CODEBOX_NETWORK_MODE"); ok && strings.TrimSpace(v) != "" {
+		if mode, err := ParseNetworkMode(v); err != nil {
+			cfg.NetworkModeErr = fmt.Errorf("CODEBOX_NETWORK_MODE : %w", err)
+		} else {
+			cfg.NetworkMode = mode
+		}
+	}
 	if iso, err := ResolveIsolation("", envDefault(lookup, "ISOLATION", string(IsolationFull))); err != nil {
 		// Keep a usable default so commands that never read Isolation
 		// still work; the error is surfaced where the value is consumed.
@@ -408,7 +439,6 @@ func LoadConfig(lookup EnvLookup) Config {
 		cfg.WorkspaceDirSet = true
 		cfg.WorkspaceDirEnv = "PROJECT_DIR"
 	}
-	cfg.TartVM = VMName(cfg.TartImage)
 	return cfg
 }
 

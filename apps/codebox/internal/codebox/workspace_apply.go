@@ -112,7 +112,7 @@ func (m *MicrosandboxRuntime) CollectGuestChanges(ctx context.Context) ([]GuestC
 	}
 	sections := splitDiffSections(diffOut)
 	if len(sections) != len(stats) {
-		return nil, fmt.Errorf("l'espace de travail de la sandbox a changé pendant sa lecture (%d fichiers listés, %d dans le patch) ; relancez la commande", len(stats), len(sections))
+		return nil, fmt.Errorf("le workspace de la sandbox a changé pendant sa lecture (%d fichiers listés, %d dans le patch) ; relancez la commande", len(stats), len(sections))
 	}
 	changes := make([]GuestChange, 0, len(sections))
 	for i, section := range sections {
@@ -208,12 +208,12 @@ func (m *MicrosandboxRuntime) guestContentDigests(ctx context.Context, rels []st
 		lines = strings.Split(trimmed, "\n")
 	}
 	if len(lines) != len(rels) {
-		return nil, fmt.Errorf("l'espace de travail de la sandbox a changé pendant sa lecture (%d fichiers demandés, %d répondus) ; relancez la commande", len(rels), len(lines))
+		return nil, fmt.Errorf("le workspace de la sandbox a changé pendant sa lecture (%d fichiers demandés, %d répondus) ; relancez la commande", len(rels), len(lines))
 	}
 	for i, rel := range rels {
 		digest := strings.TrimSpace(lines[i])
 		if digest == "" {
-			return nil, fmt.Errorf("la sandbox n'a renvoyé aucune empreinte pour %s", rel)
+			return nil, fmt.Errorf("la sandbox n'a renvoyé aucun hash pour %s", rel)
 		}
 		out[rel] = digest
 	}
@@ -1390,7 +1390,7 @@ func syntheticReversalPatch(ctx context.Context, m *MicrosandboxRuntime, hostRoo
 	}
 	for _, c := range synthetic {
 		if !safeGuestRel(c.Rel) {
-			return nil, fmt.Errorf("chemin invité refusé pour la sauvegarde : %s", c.Rel)
+			return nil, fmt.Errorf("chemin dans la sandbox refusé pour la sauvegarde : %s", c.Rel)
 		}
 		hostData, hostMode, hostExists, err := readHostRegularFileForBackup(hostRoot, c.Rel)
 		if err != nil {

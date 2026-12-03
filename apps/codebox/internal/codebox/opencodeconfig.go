@@ -30,8 +30,6 @@ type ManagedOverlay struct {
 	// Model is the effective model ("provider/model-id"). Empty keeps the
 	// embedded default.
 	Model string
-	// SmallModel is the model for background tasks. Defaults to Model.
-	SmallModel string
 	// Models replaces the managed Albert provider model map when non-empty.
 	Models []AlbertModelConfig
 	// Providers describes the managed non-Albert inference platforms. Albert
@@ -47,6 +45,9 @@ type ManagedOverlay struct {
 	// MCPConnectors selects managed remote and guest-local entries. User-owned
 	// entries with other names remain untouched.
 	MCPConnectors []string
+	// AllowWebTools enables OpenCode's webfetch and websearch permissions for
+	// temporary elevated --network=open sessions (#552). False keeps both denied.
+	AllowWebTools bool
 }
 
 // ProviderModelConfig is one model exposed by a managed non-Albert provider.
@@ -92,17 +93,13 @@ type opencodeManagedField struct {
 // Curated MCP entries are checked separately against the connector catalogue.
 var managedOverlayFields = []opencodeManagedField{
 	{"model", func(o ManagedOverlay) string { return o.Model }},
-	{"small_model", func(o ManagedOverlay) string { return o.SmallModel }},
 }
 
 // EffectiveOverlay returns the overlay with defaults applied: the embedded
-// model when none is chosen, and SmallModel following Model.
+// model (or first configured provider model) when none is chosen.
 func (o ManagedOverlay) EffectiveOverlay() ManagedOverlay {
 	if o.Model == "" {
 		o.Model = o.firstProviderModel()
-	}
-	if o.SmallModel == "" {
-		o.SmallModel = o.Model
 	}
 	return o
 }
@@ -115,9 +112,6 @@ func (o ManagedOverlay) firstProviderModel() string {
 		return defaultOpencodeModel
 	}
 	for _, p := range o.Providers {
-		if p.Kind == string(ProviderLocal) {
-			continue
-		}
 		for _, m := range p.Models {
 			return p.Kind + "/" + m.ID
 		}
@@ -139,9 +133,6 @@ const defaultOpencodeModel = "albert/deepseek-v4-flash"
 // project and user configs still merge underneath at load time.
 func ComposeConfigContent(o ManagedOverlay) (string, error) {
 	effective := o.EffectiveOverlay()
-	if effective.Model != "" && ModelRefProvider(effective.Model) == ProviderLocal {
-		return "", fmt.Errorf("un modèle local (%s) ne peut servir que de petit modèle (small_model), pas de modèle principal", effective.Model)
-	}
 	var base map[string]any
 	if err := json.Unmarshal([]byte(opencodeConfigContent), &base); err != nil {
 		return "", fmt.Errorf("analyse de la configuration OpenCode embarquée : %w", err)
@@ -170,12 +161,56 @@ func ComposeConfigContent(o ManagedOverlay) (string, error) {
 		}
 	}
 	merged := deepMergeMaps(base, overlay)
+	merged["permissions"] = applyWebToolsPermissions(merged["permissions"], effective.AllowWebTools)
 	merged["policies"] = managedProviderPolicies(merged["providers"])
 	out, err := json.Marshal(merged)
 	if err != nil {
 		return "", err
 	}
 	return string(out), nil
+}
+
+// applyWebToolsPermissions enforces webfetch and websearch permission effects
+// according to the active network mode: denied by default (#552), allowed only
+// when explicitly running in an elevated open-network session.
+func applyWebToolsPermissions(raw any, allow bool) any {
+	effect := "deny"
+	if allow {
+		effect = "allow"
+	}
+	list, ok := raw.([]any)
+	if !ok {
+		return raw
+	}
+	out := make([]any, 0, len(list)+2)
+	sawFetch, sawSearch := false, false
+	for _, item := range list {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			out = append(out, item)
+			continue
+		}
+		cloned := make(map[string]any, len(entry))
+		for k, v := range entry {
+			cloned[k] = v
+		}
+		switch cloned["action"] {
+		case "webfetch":
+			cloned["effect"] = effect
+			sawFetch = true
+		case "websearch":
+			cloned["effect"] = effect
+			sawSearch = true
+		}
+		out = append(out, cloned)
+	}
+	if !sawFetch {
+		out = append(out, map[string]any{"action": "webfetch", "resource": "*", "effect": effect})
+	}
+	if !sawSearch {
+		out = append(out, map[string]any{"action": "websearch", "resource": "*", "effect": effect})
+	}
+	return out
 }
 
 // managedProviderPolicies restricts OpenCode to the providers configured by

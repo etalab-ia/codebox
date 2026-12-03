@@ -57,11 +57,11 @@ func TestDiagnosticsCollectDoesNotPrintCredentialValue(t *testing.T) {
 	if strings.Contains(diagnosticText(report), secret) {
 		t.Fatalf("diagnostics exposed the credential value: %q", diagnosticText(report))
 	}
-	if !strings.Contains(diagnosticText(report), "Point d'accès Albert") {
+	if !strings.Contains(diagnosticText(report), "Endpoint Albert") {
 		t.Fatalf("provider section missing: %q", diagnosticText(report))
 	}
 	for _, section := range report.Sections {
-		if section.Title != "Toolchain hôte" {
+		if section.Title != "Toolchain du poste" {
 			continue
 		}
 		for _, item := range section.Items {

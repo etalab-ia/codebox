@@ -28,7 +28,7 @@ func updateCmd(args []string, projectRoot string) (int, error) {
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--help", "-h":
-			fmt.Println("Usage : codebox update [--skill <catalogue/id>]... [--yes]\n        codebox update --recover [--rollback] [--yes]\n\nCompare les skills de projet versionnées sélectionnées au catalogue actuel.\nSans --yes, l'application demande une confirmation interactive. Une exécution\nsans terminal et sans --yes se contente d'un aperçu. --recover --rollback\nrestaure le manifeste et le verrou précédents consignés dans le journal, après\nsauvegarde des fichiers gérés actuels.")
+			fmt.Println("Usage : codebox update [--skill <catalogue/id>]... [--yes]\n        codebox update --recover [--rollback] [--yes]\n\nCompare les skills de projet versionnées sélectionnées au catalogue actuel.\nSans --yes, l'application demande une confirmation interactive. Une exécution\nsans terminal et sans --yes se contente d'une preview. --recover --rollback\nrestaure le manifeste et le verrou précédents consignés dans le journal, après\nsauvegarde des fichiers gérés actuels.")
 			return 0, nil
 		case "--skill":
 			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
@@ -62,7 +62,7 @@ func updateCmd(args []string, projectRoot string) (int, error) {
 		}
 		if !approve {
 			if !isTTY() {
-				fmt.Println("Aperçu seulement : le retour arrière restaure le manifeste et le verrou précédents consignés, en ne fusionnant que la section codebox gérée dans AGENTS.md. Les fichiers gérés actuels seront sauvegardés sous .codebox/recovery-backups/. Relancez avec --yes pour approuver.")
+				fmt.Println("Preview seulement : le retour arrière restaure le manifeste et le verrou précédents consignés, en ne fusionnant que la section codebox gérée dans AGENTS.md. Les fichiers gérés actuels seront sauvegardés sous .codebox/recovery-backups/. Relancez avec --yes pour approuver.")
 				return 0, nil
 			}
 			fmt.Print("Restaurer la configuration de projet précédente consignée ? Les fichiers gérés actuels seront d'abord sauvegardés. [o/N] ")
@@ -144,14 +144,14 @@ func updateCmd(args []string, projectRoot string) (int, error) {
 	}
 	managedDiff, err := plan.ManagedInstructionsDiff()
 	if err != nil {
-		return 1, fmt.Errorf("préparer l'aperçu des instructions gérées : %w", err)
+		return 1, fmt.Errorf("préparer la preview des instructions gérées : %w", err)
 	}
 	if managedDiff != "" {
 		fmt.Print(managedDiff)
 	}
 	if !approve {
 		if !isTTY() {
-			fmt.Println("Aperçu seulement ; aucun fichier de projet modifié. Relancez avec --yes pour approuver cette mise à jour.")
+			fmt.Println("Preview seulement ; aucun fichier de projet modifié. Relancez avec --yes pour approuver cette mise à jour.")
 			return 0, nil
 		}
 		fmt.Print("Appliquer ces mises à jour de projet sélectionnées ? [o/N] ")

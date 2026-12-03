@@ -99,7 +99,7 @@ func ScanWorkspace(ctx context.Context, dir string) (ScanResult, error) {
 		return nil
 	})
 	if err != nil {
-		return res, fmt.Errorf("analyse de l'espace de travail %s : %w", root, err)
+		return res, fmt.Errorf("analyse du workspace %s : %w", root, err)
 	}
 	sort.Strings(res.DotenvFiles)
 
@@ -205,8 +205,8 @@ func relTo(root, path string) string {
 	return filepath.ToSlash(rel)
 }
 
-// CheckWorkspaceGate is the startup gate for the runtimes that still MOUNT the
-// host checkout: Tart and agent-vm. There the scan is a real boundary — the
+// CheckWorkspaceGate is the startup gate for the runtime that still MOUNTS the
+// host checkout: agent-vm. There the scan is a real boundary — the
 // guest reads whatever is in the mounted directory — so a finding refuses the
 // start. When the bundled scanner could not be prepared it warns that the scan
 // did not run, without asking the user to install anything.
@@ -226,14 +226,14 @@ func CheckWorkspaceGate(ctx context.Context, dir string) error {
 		return nil
 	}
 	var b strings.Builder
-	b.WriteString("démarrage refusé : l'espace de travail est monté dans la sandbox et contient des secrets.\n")
+	b.WriteString("démarrage refusé : le workspace est monté dans la sandbox et contient des secrets.\n")
 	for _, f := range res.DotenvFiles {
 		fmt.Fprintf(&b, "  fichier dotenv : %s\n", f)
 	}
 	for _, f := range res.GitleaksFindings {
 		fmt.Fprintf(&b, "  secret : %s\n", f)
 	}
-	b.WriteString("\nDéplacez les vrais secrets hors de l'espace de travail (l'agent peut lire tout ce qui y est monté),\n" +
+	b.WriteString("\nDéplacez les vrais secrets hors du workspace (l'agent peut lire tout ce qui y est monté),\n" +
 		"ou remplacez les fichiers par des modèles .env.example sans secret, puis relancez 'codebox start'.")
 	return fmt.Errorf("%s", b.String())
 }
@@ -246,5 +246,5 @@ func CheckWorkspaceGate(ctx context.Context, dir string) error {
 // says must stay tool-agnostic. The cause is kept on ScanResult for
 // diagnostics.
 func workspaceScanUnavailableWarning() string {
-	return "Avertissement : l'analyse de secrets de l'espace de travail n'a pas pu s'exécuter."
+	return "Avertissement : l'analyse de secrets du workspace n'a pas pu s'exécuter."
 }

@@ -246,7 +246,7 @@ func TestCheckBackendLargeProviderPayload(t *testing.T) {
 			t.Fatalf("CheckBackend: %v", err)
 		}
 	})
-	if !strings.Contains(out, "fournisseur albert : enregistré") {
+	if !strings.Contains(out, "provider albert : enregistré") {
 		t.Fatalf("provider line missing from check output: %q", out)
 	}
 }
@@ -282,7 +282,7 @@ func TestCheckBackendWaitsForColdLocationConfigPlugins(t *testing.T) {
 			t.Fatalf("CheckBackend: %v", err)
 		}
 	})
-	if !strings.Contains(out, "fournisseur albert : enregistré") {
+	if !strings.Contains(out, "provider albert : enregistré") {
 		t.Fatalf("expected CheckBackend to wait for config plugin activation, got: %q (pluginPolls=%d)", out, pluginPolls)
 	}
 }
@@ -310,7 +310,7 @@ func TestCheckBackendReportsAbsentImmediatelyOnceConfigPluginsSettle(t *testing.
 			t.Fatalf("CheckBackend: %v", err)
 		}
 	})
-	if !strings.Contains(out, "fournisseur albert : ABSENT") {
+	if !strings.Contains(out, "provider albert : ABSENT") {
 		t.Fatalf("expected absent Albert line once config plugins settle, got: %q", out)
 	}
 	if pluginPolls != 1 {

@@ -19,6 +19,7 @@ var combinedFirstRunInitFn = initRun
 var combinedFirstRunFn = combinedFirstRun
 
 var firstRunChoosePlatformsFn = chooseSetupPlatformsWithTitle
+var newSetupWizardFn = newSetupWizard
 
 // firstRunChooseModelsFn runs the per-project model selection inside step [2/6].
 // Tests can stub it independently of setupModelPickerRun when needed.
@@ -38,6 +39,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	if err := firstRunWelcome(opts.Root); err != nil {
 		return 1, err
 	}
+	fmt.Printf("[1/6] Bienvenue : %s ✅\n", firstRunProjectName(opts.Root))
 
 	ctx := context.Background()
 	fs := codebox.DefaultFS
@@ -65,28 +67,27 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		}
 	}
 
-	w := newSetupWizard(fs, stateDir, j.StoreKind == "file", nil, nil)
+	w := newSetupWizardFn(fs, stateDir, j.StoreKind == "file", nil, nil)
 	providersCollected := !opts.Set["providers"]
+	anyKeyAdded := false
+	dropLocal := false
+	var resolvedMachineProviders []codebox.InferenceProvider
+	var statsEnabled, statsAsked bool
 	if providersCollected {
 		current, err := firstRunProviderDefaults(ctx, opts, &j)
 		if err != nil {
 			return 1, err
 		}
-		chosen, err := firstRunChoosePlatformsFn(current, in, "[2/6] Fournisseur et clé")
+		hadLocal := setupPlatformsContain(current, codebox.ProviderLocal)
+		chosen, err := firstRunChoosePlatformsFn(current, in, "[2/6] Provider et clé")
 		if err != nil {
 			return 1, err
 		}
-		providers, err := setupSelectedPlatformStage(ctx, w, in, j.StoreKind == "file", &j, fs, stateDir, chosen, firstRunProviderKeyScreenHeader)
+		providers, added, err := setupSelectedPlatformStageWithOptions(ctx, w, in, j.StoreKind == "file", &j, fs, stateDir, chosen, firstRunProviderKeyScreenHeader, true)
 		if err != nil {
 			return 1, err
 		}
-		if !opts.Set["local-server"] {
-			localProviders, err := firstRunLocalProviders(current)
-			if err != nil {
-				return 1, err
-			}
-			providers = append(providers, localProviders...)
-		}
+		anyKeyAdded = added
 		j.SetPlatforms(providers)
 		if err := codebox.WriteSetupJournal(fs, stateDir, j); err != nil {
 			return 1, err
@@ -94,24 +95,24 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		opts.Providers = providerSettingsOf(providers)
 		opts.Set["providers"] = true
 
-		machineProviders := mergeFirstRunMachineProviders(providers)
-		resolvedMachineProviders, err := codebox.ResolveProviders(machineProviders)
+		dropLocal = (opts.Set["local-server"] && isClearLocalServerValue(opts.LocalServer)) ||
+			(opts.Replace && hadLocal && !providersContain(providers, codebox.ProviderLocal))
+		machineProviders := mergeFirstRunMachineProvidersWithOptions(providers, dropLocal)
+		resolvedMachineProviders, err = codebox.ResolveProviders(machineProviders)
 		if err != nil {
 			return 1, err
 		}
-		statsEnabled, statsAsked := codebox.ReadStatsConsent(fs, userSettingsPathOrEmpty())
+		statsEnabled, statsAsked = codebox.ReadStatsConsent(fs, userSettingsPathOrEmpty())
 		if j.StatsConsentAsked {
 			statsEnabled, statsAsked = j.StatsEnabled, true
 		}
-		if err := w.SaveSettings("", nil, false, resolvedMachineProviders, statsEnabled, statsAsked); err != nil {
-			return 1, err
-		}
-		if err := firstRunSaveIdentity(w, &j, fs, stateDir); err != nil {
-			return 1, err
-		}
 	}
 
-	providerAnswers, err := resolveInitProviders(opts, codebox.InitAnswers{Root: opts.Root, Providers: append([]codebox.ProviderSettings(nil), opts.Providers...)})
+	providerAnswers, err := resolveInitProviders(opts, codebox.InitAnswers{
+		Root:                opts.Root,
+		Providers:           append([]codebox.ProviderSettings(nil), opts.Providers...),
+		LocalServerApproved: providersCollected && providersContain(resolvedMachineProviders, codebox.ProviderLocal),
+	})
 	if err != nil {
 		return 1, err
 	}
@@ -120,6 +121,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	modelsPicked := false
 	if !opts.Set["model"] {
 		defaultModel, defaultErr := firstRunDefaultModel(opts.Root, defaultProviders)
 		if defaultErr != nil {
@@ -129,24 +131,68 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 			fmt.Fprintf(os.Stderr, "Attention : %v\n", defaultErr)
 		} else if providersCollected {
 			currentModels := firstRunModelDefaults(opts.Root, defaultProviders)
-			chosenModels, chosenDefault, pickErr := firstRunChooseModelsFn(defaultProviders, currentModels, defaultModel)
-			if pickErr != nil {
-				if errors.Is(pickErr, huh.ErrUserAborted) {
-					return 1, pickErr
-				}
-				if !opts.Advanced {
-					return 1, pickErr
-				}
-				fmt.Fprintf(os.Stderr, "Attention : %v\n", pickErr)
-			} else {
-				opts.Models = chosenModels
+			reuseSavedModels := !anyKeyAdded && !opts.Replace && len(currentModels) > 0 && providersHaveSavedModels(defaultProviders, currentModels)
+			if reuseSavedModels {
+				opts.Models = currentModels
 				opts.Set["models"] = true
-				opts.DefaultModel = chosenDefault
+				opts.DefaultModel = defaultModel
+			} else {
+				chosenModels, chosenDefault, pickErr := firstRunChooseModelsFn(defaultProviders, currentModels, defaultModel)
+				if pickErr != nil {
+					if errors.Is(pickErr, huh.ErrUserAborted) {
+						return 1, pickErr
+					}
+					if !opts.Advanced {
+						return 1, pickErr
+					}
+					fmt.Fprintf(os.Stderr, "Attention : %v\n", pickErr)
+				} else {
+					opts.Models = chosenModels
+					opts.Set["models"] = true
+					opts.DefaultModel = chosenDefault
+					modelsPicked = true
+				}
 			}
 		} else {
 			opts.DefaultModel = defaultModel
 		}
 	}
+
+	if providersCollected {
+		existingUS, hasUS := currentUserSettings()
+		saveModels := modelsPicked && (!hasUS || (len(existingUS.Models) == 0 && existingUS.DefaultModel == ""))
+		saveDefault := ""
+		var saveList []string
+		if saveModels {
+			saveDefault = opts.DefaultModel
+			saveList = opts.Models
+		} else if dropLocal {
+			filtered, reconciledDefault, changed := reconcileUserModelsWithoutLocal(existingUS.Models, existingUS.DefaultModel, providerSettingsOf(resolvedMachineProviders))
+			if changed {
+				saveModels = true
+				saveList = filtered
+				saveDefault = reconciledDefault
+				if saveDefault == "" && modelsPicked {
+					saveDefault = opts.DefaultModel
+					if len(saveList) == 0 {
+						saveList = opts.Models
+					}
+				}
+			}
+		}
+		if err := w.SaveSettings(saveDefault, saveList, saveModels, resolvedMachineProviders, statsEnabled, statsAsked); err != nil {
+			return 1, err
+		}
+		if err := firstRunSaveIdentity(w, &j, fs, stateDir); err != nil {
+			return 1, err
+		}
+	}
+
+	activeModel := opts.Model
+	if activeModel == "" {
+		activeModel = opts.DefaultModel
+	}
+	fmt.Printf("[2/6] Provider et clé : %s ✅\n", formatFirstRunStep2Summary(defaultProviders, activeModel))
 
 	opts.Combined = true
 	code, err := combinedFirstRunInitFn(opts, in, true)
@@ -159,6 +205,70 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		}
 	}
 	return 0, nil
+}
+
+func firstRunProjectName(root string) string {
+	if root == "" {
+		root, _ = os.Getwd()
+	} else if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
+	project := filepath.Base(filepath.Clean(root))
+	if project == "." || project == string(filepath.Separator) || project == "" {
+		return root
+	}
+	return project
+}
+
+func setupPlatformsContain(platforms []codebox.SetupPlatform, kind codebox.ProviderKind) bool {
+	for _, p := range platforms {
+		if codebox.ProviderKind(p.Kind) == kind {
+			return true
+		}
+	}
+	return false
+}
+
+func providersHaveSavedModels(providers []codebox.InferenceProvider, saved []string) bool {
+	if len(saved) == 0 {
+		return false
+	}
+	for _, provider := range providers {
+		found := false
+		for _, raw := range saved {
+			kind, id := codebox.ProviderModelID(raw)
+			if kind == provider.Kind && id != "" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func formatFirstRunStep2Summary(providers []codebox.InferenceProvider, defaultModel string) string {
+	names := make([]string, 0, len(providers))
+	for _, provider := range providers {
+		if strings.TrimSpace(provider.Name) != "" {
+			names = append(names, provider.Name)
+		} else {
+			names = append(names, string(provider.Kind))
+		}
+	}
+	parts := make([]string, 0, 2)
+	if len(names) > 0 {
+		parts = append(parts, strings.Join(names, ", "))
+	}
+	if strings.TrimSpace(defaultModel) != "" {
+		parts = append(parts, initModelDisplayName(defaultModel))
+	}
+	if len(parts) == 0 {
+		return "configuré"
+	}
+	return strings.Join(parts, " · ")
 }
 
 func firstRunWelcome(root string) error {
@@ -350,7 +460,7 @@ func firstRunModelDefaults(root string, providers []codebox.InferenceProvider) [
 				continue
 			}
 			for _, provider := range providers {
-				if provider.Kind == kind && provider.Kind != codebox.ProviderLocal {
+				if provider.Kind == kind {
 					out = append(out, raw)
 					break
 				}
@@ -375,8 +485,7 @@ func firstRunModelDefaults(root string, providers []codebox.InferenceProvider) [
 
 // firstRunDefaultModel resolves the model recorded in the project manifest.
 // Existing compatible defaults win, Albert keeps its curated default, and other
-// providers use their own catalogue. The machine-wide model settings are not
-// changed: this is a project answer, editable later under --advanced.
+// providers (including local servers) use their own catalogue.
 func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (string, error) {
 	if pc, err := codebox.DiscoverProject(root); err == nil {
 		if manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(pc.Root)); err == nil && manifest.Model != "" {
@@ -404,7 +513,7 @@ func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (s
 		}
 	}
 	for _, provider := range providers {
-		if provider.Kind == codebox.ProviderAlbert || provider.Kind == codebox.ProviderLocal {
+		if provider.Kind == codebox.ProviderAlbert {
 			continue
 		}
 		if us, ok := currentUserSettings(); ok {
@@ -425,7 +534,7 @@ func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (s
 			}
 		}
 		for _, model := range models {
-			if model.Type != "text-generation" {
+			if model.Type != "text-generation" && !(provider.Kind == codebox.ProviderLocal && model.Type == "") {
 				continue
 			}
 			return codebox.ProviderModelRef(provider.Kind, model.ID), nil
@@ -435,38 +544,32 @@ func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (s
 	return "", fmt.Errorf("aucun modèle par défaut n'est disponible pour la plateforme choisie ; choisissez un modèle avec 'codebox init --advanced'")
 }
 
-// firstRunLocalProviders preserves auxiliary local small-model connections,
-// which are intentionally absent from the remote-provider selection screen.
-// They are appended after credential collection so no local key is requested.
-func firstRunLocalProviders(current []codebox.SetupPlatform) ([]codebox.InferenceProvider, error) {
-	var providers []codebox.InferenceProvider
-	for _, platform := range current {
-		if platform.Kind != string(codebox.ProviderLocal) {
-			continue
-		}
-		provider, err := codebox.ResolveProvider(codebox.ProviderSettings{
-			Kind: codebox.ProviderKind(platform.Kind), Name: platform.Name, BaseURL: platform.BaseURL, CredentialRef: platform.CredentialRef,
-		})
-		if err != nil {
-			return nil, err
-		}
-		providers = append(providers, provider)
-	}
-	return providers, nil
-}
-
 // mergeFirstRunMachineProviders updates the selected provider connections while
 // preserving unselected machine connections for other projects. A project
 // chooses a subset; it never revokes the other saved provider choices.
 func mergeFirstRunMachineProviders(selected []codebox.InferenceProvider) []codebox.ProviderSettings {
+	return mergeFirstRunMachineProvidersWithOptions(selected, false)
+}
+
+func mergeFirstRunMachineProvidersWithOptions(selected []codebox.InferenceProvider, dropLocal bool) []codebox.ProviderSettings {
 	var existing []codebox.ProviderSettings
-	if us, ok := currentUserSettings(); ok {
-		existing = append(existing, us.Providers...)
+	if path, err := codebox.UserSettingsPath(); err == nil {
+		if _, statErr := os.Stat(path); statErr == nil {
+			if us, readErr := codebox.ReadUserSettings(codebox.DefaultFS, path); readErr == nil {
+				existing = append(existing, us.Providers...)
+				if len(existing) == 0 {
+					existing = codebox.DefaultProviderSettings()
+				}
+			}
+		}
 	}
-	if len(existing) == 0 {
-		existing = codebox.DefaultProviderSettings()
+	merged := make([]codebox.ProviderSettings, 0, len(existing)+len(selected))
+	for _, p := range existing {
+		if dropLocal && p.Kind == codebox.ProviderLocal {
+			continue
+		}
+		merged = append(merged, p)
 	}
-	merged := append([]codebox.ProviderSettings(nil), existing...)
 	for _, provider := range selected {
 		settings := codebox.ProviderSettings{Kind: provider.Kind, Name: provider.Name, BaseURL: provider.BaseURL, CredentialRef: provider.CredentialRef}
 		replaced := false

@@ -31,6 +31,7 @@ func TestAuditLogsNeverContainSecretValues(t *testing.T) {
 		store, tokens,
 		NewAttemptStore(time.Minute, 64, time.Now),
 		NewRateLimiter(100, time.Minute, 64, time.Now),
+		NewRateLimiter(100, time.Minute, 64, time.Now),
 		time.Now,
 	)
 	if err != nil {

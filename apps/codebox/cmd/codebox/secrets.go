@@ -120,7 +120,7 @@ func printSecretsUsage() {
 	fmt.Println("       codebox secrets bindings list | approve <profile> <component> <NAME> --destination <host> | revoke <profile> <component> <NAME>")
 	fmt.Println("       codebox secrets profile <name> | --clear")
 	fmt.Println("       codebox secrets login [--terminal] | logout | check | init | push | members <list|add|remove>")
-	fmt.Println("L'aperçu est en lecture seule. --apply enregistre les valeurs littérales dans le périmètre projet/profil/fichier sélectionné ; il n'approuve ni ne livre aucune valeur à la sandbox.")
+	fmt.Println("La preview est en lecture seule. --apply enregistre les valeurs littérales dans le périmètre projet/profil/fichier sélectionné ; il n'approuve ni ne livre aucune valeur à la sandbox.")
 	fmt.Println("Approuver une liaison (secrets bindings approve) est l'étape distincte, locale au poste, qui autorise le proxy de la sandbox à exposer une valeur importée vers des destinations précises.")
 	fmt.Println("Les secrets de développement partagés passent par ProConnect et le codebox-server ; les secrets de production sont hors périmètre.")
 	fmt.Println("Sans --file, un terminal interactif propose une découverte bornée des fichiers dotenv. Un usage non interactif doit nommer chaque --file.")
@@ -197,20 +197,20 @@ func projectSecretsImportCmd(args []string) (int, error) {
 		// journal and cleanup. Apply runs that recovery before showing a new
 		// preview; preview-only commands remain read-only.
 		if err := store.Recover(ctx); err != nil {
-			return 1, fmt.Errorf("récupérez l'opération précédente sur les secrets du projet avant l'aperçu : %w", err)
+			return 1, fmt.Errorf("récupérez l'opération précédente sur les secrets du projet avant la preview : %w", err)
 		}
 	}
 	for i := range files {
 		file := &files[i]
 		preview, err := store.Preview(ctx, opts.Profile, file.Component, file.Parsed.Values)
 		if err != nil {
-			return 1, fmt.Errorf("aperçu %s : %w", file.Component, err)
+			return 1, fmt.Errorf("preview %s : %w", file.Component, err)
 		}
 		file.Preview = preview
 		printProjectSecretsPreview(project.Root, opts.Profile, *file, preview)
 	}
 	if !opts.Apply {
-		fmt.Println("Aperçu uniquement. Aucune valeur d'identifiant n'a été affichée ni enregistrée. Utilisez --apply pour continuer.")
+		fmt.Println("Preview uniquement. Aucune valeur d'identifiant n'a été affichée ni enregistrée. Utilisez --apply pour continuer.")
 		return 0, nil
 	}
 	if !opts.Yes {
@@ -235,7 +235,7 @@ func projectSecretsImportCmd(args []string) (int, error) {
 	}
 	for i := range files {
 		if i >= len(freshFiles) || files[i].Component != freshFiles[i].Component || files[i].Fingerprint != freshFiles[i].Fingerprint {
-			return 1, fmt.Errorf("%s a changé après l'aperçu ; relancez l'import pour en revoir le contenu actuel", files[i].Component)
+			return 1, fmt.Errorf("%s a changé après la preview ; relancez l'import pour en revoir le contenu actuel", files[i].Component)
 		}
 		freshFiles[i].Preview = files[i].Preview
 	}

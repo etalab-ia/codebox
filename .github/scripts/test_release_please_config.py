@@ -10,8 +10,8 @@ SCOPE_SCRIPT = REPO_ROOT / ".github/scripts/platform-ci-scope.sh"
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 
 
-def parse_release_please_steps(workflow_text: str):
-    """Extract release-please-action steps and job outputs from the release-please job."""
+def parse_release_please_job(workflow_text: str):
+    """Extract job outputs and all steps from the release-please job."""
     lines = workflow_text.splitlines()
     in_job = False
     in_outputs = False
@@ -79,6 +79,12 @@ def parse_release_please_steps(workflow_text: str):
     if current is not None:
         steps.append(current)
 
+    return outputs, steps
+
+
+def parse_release_please_steps(workflow_text: str):
+    """Extract release-please-action steps and job outputs from the release-please job."""
+    outputs, steps = parse_release_please_job(workflow_text)
     rp_steps = [
         s
         for s in steps
@@ -91,6 +97,53 @@ class ReleasePleaseConfigTest(unittest.TestCase):
     def test_no_legacy_root_files_remain(self):
         self.assertFalse((REPO_ROOT / "release-please-config.json").exists())
         self.assertFalse((REPO_ROOT / ".release-please-manifest.json").exists())
+
+    def test_workflow_mints_least_privilege_app_token_with_fallback(self):
+        _, steps = parse_release_please_job(WORKFLOW_PATH.read_text(encoding="utf-8"))
+        token_steps = [
+            s
+            for s in steps
+            if s.get("uses", "").startswith("actions/create-github-app-token@")
+        ]
+        self.assertEqual(len(token_steps), 1, "expected one create-github-app-token step")
+        token_step = token_steps[0]
+
+        # Must pin create-github-app-token to a full 40-hex commit SHA.
+        self.assertRegex(
+            token_step["uses"],
+            r"^actions/create-github-app-token@[0-9a-f]{40}(\s+#.*)?$",
+        )
+        self.assertEqual(token_step.get("id"), "app_token")
+        self.assertEqual(
+            token_step.get("if"),
+            "github.event_name == 'push' && vars.RELEASE_PLEASE_APP_ID != ''",
+        )
+        self.assertEqual(
+            token_step["with"],
+            {
+                "client-id": "${{ vars.RELEASE_PLEASE_APP_ID }}",
+                "private-key": "${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}",
+                "permission-contents": "write",
+                "permission-issues": "write",
+                "permission-pull-requests": "write",
+            },
+        )
+
+        # App token step must run before every release-please-action step,
+        # and each release-please step must pass the token with github.token fallback.
+        token_idx = steps.index(token_step)
+        rp_steps = [
+            s
+            for s in steps
+            if s.get("uses", "").startswith("googleapis/release-please-action@")
+        ]
+        self.assertEqual(len(rp_steps), 4)
+        for step in rp_steps:
+            self.assertGreater(steps.index(step), token_idx)
+            self.assertEqual(
+                step["with"].get("token"),
+                "${{ steps.app_token.outputs.token || github.token }}",
+            )
 
     def test_workflow_runs_separate_release_passes_before_pr_passes(self):
         outputs, rp_steps = parse_release_please_steps(

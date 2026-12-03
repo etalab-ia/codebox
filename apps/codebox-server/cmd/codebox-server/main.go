@@ -15,8 +15,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -33,7 +35,7 @@ func main() {
 
 func run(args []string) error {
 	fs := flag.NewFlagSet("codebox-server", flag.ContinueOnError)
-	printSeed := fs.Bool("print-token-seed", false, "affiche une nouvelle graine de signature de jetons puis quitte")
+	printSeed := fs.Bool("print-token-seed", false, "affiche une nouvelle graine de signature de tokens puis quitte")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -76,6 +78,7 @@ func run(args []string) error {
 		store,
 		tokens,
 		gateway.NewAttemptStore(10*time.Minute, 4096, time.Now),
+		gateway.NewRateLimiter(60, time.Minute, 8192, time.Now),
 		gateway.NewRateLimiter(60, time.Minute, 8192, time.Now),
 		time.Now,
 	)
@@ -130,15 +133,67 @@ func configFromEnv(logger *slog.Logger) (gateway.Config, error) {
 	if oidcCfg.Issuer == gateway.ProConnectSandboxIssuer {
 		logger.Warn("utilisation de l'émetteur bac à sable ProConnect ; définissez PROCONNECT_ISSUER sur l'émetteur de production une fois l'autorisation DataPass accordée")
 	}
+	trustedProxyHops, err := nonNegativeIntEnv("TRUSTED_PROXY_HOPS", 0)
+	if err != nil {
+		return gateway.Config{}, err
+	}
+	trustedProxyCIDRs, err := parseCIDRListEnv("TRUSTED_PROXY_CIDRS")
+	if err != nil {
+		return gateway.Config{}, err
+	}
 	return gateway.Config{
-		ListenAddr:     envOr("PORT_LISTEN", ":"+envOr("PORT", "8080")),
-		PublicURL:      publicURL,
-		TokenSeedB64:   os.Getenv("GATEWAY_TOKEN_SEED"),
-		TokenLifetime:  durationOr("GATEWAY_TOKEN_LIFETIME", 12*time.Hour),
-		TicketLifetime: durationOr("GATEWAY_TICKET_LIFETIME", 5*time.Minute),
-		OIDC:           oidcCfg,
-		AuditLogger:    logger,
+		ListenAddr:        envOr("PORT_LISTEN", ":"+envOr("PORT", "8080")),
+		PublicURL:         publicURL,
+		TokenSeedB64:      os.Getenv("GATEWAY_TOKEN_SEED"),
+		TokenLifetime:     durationOr("GATEWAY_TOKEN_LIFETIME", 12*time.Hour),
+		TicketLifetime:    durationOr("GATEWAY_TICKET_LIFETIME", 5*time.Minute),
+		TrustedProxyHops:  trustedProxyHops,
+		TrustedProxyCIDRs: trustedProxyCIDRs,
+		OIDC:              oidcCfg,
+		AuditLogger:       logger,
 	}, nil
+}
+
+func nonNegativeIntEnv(name string, fallback int) (int, error) {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("%s doit être un entier positif ou nul", name)
+	}
+	return n, nil
+}
+
+func parseCIDRListEnv(name string) ([]netip.Prefix, error) {
+	parts := splitNonEmpty(os.Getenv(name))
+	if len(parts) == 0 {
+		return nil, nil
+	}
+	prefixes := make([]netip.Prefix, 0, len(parts))
+	for _, raw := range parts {
+		if strings.Contains(raw, "/") {
+			p, err := netip.ParsePrefix(raw)
+			if err != nil {
+				return nil, fmt.Errorf("%s contient un préfixe CIDR invalide %q", name, raw)
+			}
+			if p.Addr().Is4In6() && p.Bits() >= 96 {
+				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+			} else {
+				p = netip.PrefixFrom(p.Addr().WithZone(""), p.Bits())
+			}
+			prefixes = append(prefixes, p.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(raw)
+		if err != nil {
+			return nil, fmt.Errorf("%s contient une adresse IP invalide %q", name, raw)
+		}
+		addr = addr.WithZone("").Unmap()
+		prefixes = append(prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return prefixes, nil
 }
 
 func envOr(name, fallback string) string {

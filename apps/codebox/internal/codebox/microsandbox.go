@@ -12,10 +12,18 @@ import (
 )
 
 const (
-	msbImage = "ghcr.io/anomalyco/opencode@sha256:b34342987ca889fc2cc19cbc046eefc2418e5980a3d696e209fbb401a288f631"
-	// The browser profile uses a multi-arch Debian index pinned to the digest
-	// verified against Docker Hub on 2026-10-04.
-	msbBrowserImage = "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251"
+	// msbBaseImage and msbBrowserBaseImage are the digest-pinned upstream base
+	// images built on by deploy/guest-images/{standard,browser}/Dockerfile.
+	msbBaseImage        = "ghcr.io/anomalyco/opencode@sha256:b34342987ca889fc2cc19cbc046eefc2418e5980a3d696e209fbb401a288f631"
+	msbBrowserBaseImage = "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251"
+
+	// msbImage and msbBrowserImage are the prebaked multi-arch Codebox guest
+	// images published by .github/workflows/build-guest-images.yml (#549).
+	// They bake in the pinned toolchain, OpenCode, Pi (standard), Chromium and
+	// chrome-devtools-mcp (browser), and gh so cold boots require zero runtime
+	// package-manager network calls under strict egress (#552).
+	msbImage        = "ghcr.io/etalab-ia/codebox-guest@sha256:1b79b6170187c21f5fa7120a7b53beeb00bc4544ef87b60b81fd237132a88cdb"
+	msbBrowserImage = "ghcr.io/etalab-ia/codebox-guest-browser@sha256:8b44b094ff05135c4078fa1ca862135c084d6c076404a3e416ea1c3a7556ca35"
 
 	msbBrowserAptSnapshot = "20261002T000000Z"
 	// Chromium point releases differ between architectures in the pinned
@@ -444,6 +452,11 @@ type msbSandboxSpec struct {
 	// DNSNameservers carries explicit opt-in DNS resolvers from
 	// CODEBOX_DNS_NAMESERVERS (#508).
 	DNSNameservers []string
+	// NetworkMode and AllowedDestinations configure the Microsandbox egress
+	// policy (#552): strict allowlist by default, with temporary registries/open
+	// DX overrides.
+	NetworkMode         NetworkMode
+	AllowedDestinations []msbAllowedDestination
 	// SealedWorkspace selects the P22 sealed model: /workspace is an owned
 	// volume inside the sandbox and the host checkout is NOT mounted. The
 	// zero value is refused rather than falling back to a bind mount.
@@ -476,6 +489,12 @@ func (m *MicrosandboxRuntime) validateConfig() error {
 	}
 	if m.cfg.DNSNameserversErr != nil {
 		return m.cfg.DNSNameserversErr
+	}
+	if m.cfg.GuestImageErr != nil {
+		return m.cfg.GuestImageErr
+	}
+	if m.cfg.NetworkModeErr != nil {
+		return m.cfg.NetworkModeErr
 	}
 	return nil
 }
@@ -796,7 +815,7 @@ func (m *MicrosandboxRuntime) syncProjectSecretDelivery(ctx context.Context, bin
 		return fmt.Errorf("enregistrement de l'inventaire des secrets de projet appliqués : %w", err)
 	}
 	if len(managed) > 0 {
-		m.say("Publication de %d fichier(s) de secrets de projet gérés dans l'espace de travail de la sandbox.", len(managed))
+		m.say("Publication de %s de secrets de projet gérés dans le workspace de la sandbox.", pluralFrench(len(managed), "fichier", "fichiers"))
 	}
 	return nil
 }
@@ -949,14 +968,10 @@ func (m *MicrosandboxRuntime) startInstanceWithBackendPreflight(ctx context.Cont
 			if err := m.waitForToolchain(ctx); err != nil {
 				return err
 			}
-			if !m.Launch.IsFirstStart() {
-				m.Launch.AnnounceWarmStart()
-			}
 			m.say("%s est en cours d'exécution (isolation complète ; le TUI s'exécute dans la microVM).", m.InstanceName())
 			return nil
 		}
 		if m.backendHealthy(ctx) {
-			m.Launch.AnnounceWarmStart()
 			m.say("%s est en cours d'exécution avec un backend OpenCode sain.", m.InstanceName())
 			return nil
 		}
@@ -985,18 +1000,15 @@ func (m *MicrosandboxRuntime) startInstanceWithBackendPreflight(ctx context.Cont
 			return err
 		}
 		if m.cfg.Isolation == IsolationFull {
-			// Booting a stopped VM does not re-run the entrypoint: relaunch
-			// the (idempotent) start script so a sandbox stopped mid-
-			// preparation finishes installing, then gate on readiness as
-			// at creation.
+			// Booting a stopped VM does not re-run the entrypoint: classify
+			// whether preparation already finished before relaunching the
+			// (idempotent) start script and gating on readiness.
+			m.announceExistingStart(ctx)
 			if err := m.launchBackend(ctx); err != nil {
 				return err
 			}
 			if err := m.waitForToolchain(ctx); err != nil {
 				return err
-			}
-			if !m.Launch.IsFirstStart() {
-				m.Launch.AnnounceWarmStart()
 			}
 			m.say("%s démarrée (isolation complète ; le TUI s'exécute dans la microVM).", m.InstanceName())
 			return nil
@@ -1026,9 +1038,11 @@ func (m *MicrosandboxRuntime) startInstanceWithBackendPreflight(ctx context.Cont
 	// runs: the raw value must never be what the persisted config holds. A
 	// failed rotation removes the incomplete sandbox rather than leaving a
 	// sentinel-bound or value-bound instance behind.
-	if err := m.Client.RotateSecretsLive(ctx, m.InstanceName(), bindingsMetadata(bindings)); err != nil {
-		_ = m.Client.Remove(ctx, m.InstanceName())
-		return fmt.Errorf("la rotation des identifiants de %s vers le proxy de secrets a échoué (%w) ; la sandbox incomplète a été supprimée, relancez le démarrage", m.InstanceName(), err)
+	if len(bindings) > 0 {
+		if err := m.Client.RotateSecretsLive(ctx, m.InstanceName(), bindingsMetadata(bindings)); err != nil {
+			_ = m.Client.Remove(ctx, m.InstanceName())
+			return fmt.Errorf("la rotation des identifiants de %s vers le proxy de secrets a échoué (%w) ; la sandbox incomplète a été supprimée, relancez le démarrage", m.InstanceName(), err)
+		}
 	}
 	// `msb create` boots an idle VM: the Go SDK has no equivalent of the Rust
 	// SDK's transient LaunchIntent::Background, so the persisted start script
@@ -1263,20 +1277,24 @@ func (m *MicrosandboxRuntime) msbApplicableMCPs() []string {
 func (m *MicrosandboxRuntime) sandboxSpec(bindings []resolvedBinding) msbSandboxSpec {
 	mcpIDs := m.msbApplicableMCPs()
 	harness := m.cfg.EffectiveHarness()
+	image := msbImageForConfig(m.cfg, mcpIDs)
+	bindingMeta := bindingsMetadata(bindings)
 	return msbSandboxSpec{
-		Name:            m.InstanceName(),
-		Image:           msbImageForMCPs(mcpIDs),
-		Isolation:       m.cfg.Isolation,
-		Env:             m.sandboxEnv(),
-		SealedWorkspace: true,
-		CPUs:            m.cfg.CPUs,
-		MemoryMB:        m.cfg.MemoryMB,
-		Ports:           append([]PortMapping(nil), m.cfg.Ports...),
-		PortsConfigured: m.cfg.PortsConfigured,
-		LocalModelPort:  localModelPortFor(m.cfg.Providers),
-		DNSNameservers:  append([]string(nil), m.cfg.DNSNameservers...),
-		Bindings:        bindingsMetadata(bindings),
-		StartScript:     msbStartScriptFor(m.cfg.Isolation, mcpIDs, harness),
+		Name:                m.InstanceName(),
+		Image:               image,
+		Isolation:           m.cfg.Isolation,
+		Env:                 m.sandboxEnv(),
+		SealedWorkspace:     true,
+		CPUs:                m.cfg.CPUs,
+		MemoryMB:            m.cfg.MemoryMB,
+		Ports:               append([]PortMapping(nil), m.cfg.Ports...),
+		PortsConfigured:     m.cfg.PortsConfigured,
+		LocalModelPort:      localModelPortFor(m.cfg.Providers),
+		DNSNameservers:      append([]string(nil), m.cfg.DNSNameservers...),
+		NetworkMode:         m.cfg.NetworkMode.Effective(),
+		AllowedDestinations: msbStrictAllowedDestinations(image, m.cfg.Providers, bindingMeta, mcpIDs),
+		Bindings:            bindingMeta,
+		StartScript:         msbStartScriptFor(m.cfg.Isolation, mcpIDs, harness),
 	}
 }
 
@@ -1296,12 +1314,18 @@ func localModelPortFor(providers []InferenceProvider) int {
 // ModifyNextStart merges, so only the fields that change need refreshing
 // here: the server credentials, and the composed OpenCode config (a managed
 // model selection is effective at the next boot).
+func (m *MicrosandboxRuntime) effectiveOpenCodeOverlay() ManagedOverlay {
+	o := m.OpenCodeOverlay
+	o.AllowWebTools = m.cfg.NetworkMode.Effective().AllowsWebTools()
+	return o
+}
+
 func (m *MicrosandboxRuntime) nextStartEnv() map[string]string {
-	content, err := ComposeConfigContent(m.OpenCodeOverlay)
+	content, err := ComposeConfigContent(m.effectiveOpenCodeOverlay())
 	if err != nil {
 		content = opencodeConfigContent
 	}
-	name, email := guestGitIdentity(m.guestGitConfig())
+	name, email := guestGitIdentity(hostGitIdentity())
 	env := map[string]string{
 		"CODEBOX_OPENCODE_VERSION": OpenCodeVersion,
 		OpenCodeDisableUpdateEnv:   "1",
@@ -1325,7 +1349,7 @@ func (m *MicrosandboxRuntime) nextStartEnv() map[string]string {
 // nextStartEnv, the Albert key is provided by the secret proxy rather than
 // the environment.
 func (m *MicrosandboxRuntime) sandboxEnv() map[string]string {
-	content, err := ComposeConfigContent(m.OpenCodeOverlay)
+	content, err := ComposeConfigContent(m.effectiveOpenCodeOverlay())
 	if err != nil {
 		// The embedded asset parses at init (mustAsset panics otherwise);
 		// a failure here means the overlay itself was malformed, which the
@@ -1335,7 +1359,7 @@ func (m *MicrosandboxRuntime) sandboxEnv() map[string]string {
 	}
 	// The commit identity for guest work (P11 settings, documented defaults
 	// otherwise). It is configuration, not a secret.
-	name, email := guestGitIdentity(m.guestGitConfig())
+	name, email := guestGitIdentity(hostGitIdentity())
 	env := map[string]string{
 		"CODEBOX_OPENCODE_VERSION": OpenCodeVersion,
 		OpenCodeDisableUpdateEnv:   "1",
@@ -1365,7 +1389,7 @@ func (m *MicrosandboxRuntime) piManagedConfigError() error {
 		return nil
 	}
 	if _, err := ComposePiModelsConfig(m.OpenCodeOverlay); err != nil {
-		return fmt.Errorf("impossible de composer la configuration de fournisseur Pi gérée : %w", err)
+		return fmt.Errorf("impossible de composer la configuration de provider Pi gérée : %w", err)
 	}
 	if _, err := ComposePiSettingsConfig(); err != nil {
 		return fmt.Errorf("impossible de composer les paramètres Pi gérés : %w", err)
@@ -1398,7 +1422,7 @@ func piSandboxEnv(harness Harness, overlay ManagedOverlay) map[string]string {
 	}
 	models, err := ComposePiModelsConfig(overlay)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Avertissement : impossible de composer la configuration de fournisseur Pi : %v\n", err)
+		fmt.Fprintf(os.Stderr, "Avertissement : impossible de composer la configuration de provider Pi : %v\n", err)
 		return env
 	}
 	settings, err := ComposePiSettingsConfig()
@@ -1499,7 +1523,7 @@ func (m *MicrosandboxRuntime) rejectLegacyRawKey(ctx context.Context) error {
 
 // warnUnprotectedRuntime tells the user that a runtime without a secret proxy
 // hands the real credential to the guest. Switching to isolation backend does
-// not avoid this: Tart and agent-vm expose the key in backend mode too, so the
+// not avoid this: agent-vm exposes the key in backend mode too, so the
 // warning is about the runtime, not the isolation level.
 func warnUnprotectedRuntime(runtimeName string) {
 	fmt.Fprintf(os.Stderr, "Avertissement : %s n'a pas d'injection de secrets ; les vrais identifiants d'inférence sont donc lisibles dans la sandbox "+
@@ -1577,7 +1601,7 @@ func (m *MicrosandboxRuntime) backendHealthy(ctx context.Context) bool {
 // codebox's own spec, so a spec the runtime ignored cannot satisfy it.
 func (m *MicrosandboxRuntime) requireSealedWorkspace(ctx context.Context) error {
 	if _, exists, err := m.Client.Lookup(ctx, m.InstanceName()); err != nil {
-		return fmt.Errorf("impossible de rechercher %s pour vérifier l'isolation de son espace de travail : %w", m.InstanceName(), err)
+		return fmt.Errorf("impossible de rechercher %s pour vérifier l'isolation de son workspace : %w", m.InstanceName(), err)
 	} else if !exists {
 		return fmt.Errorf("%s n'existe pas encore ; lancez d'abord 'codebox start'", m.InstanceName())
 	}
@@ -1585,24 +1609,24 @@ func (m *MicrosandboxRuntime) requireSealedWorkspace(ctx context.Context) error 
 	// way to explain the refusal.
 	mounted, err := m.Client.WorkspaceMount(ctx, m.InstanceName())
 	if err != nil {
-		return fmt.Errorf("impossible de lire la provenance de /workspace de %s ; refus d'utiliser une instance dont l'isolation de l'espace de travail ne peut pas être vérifiée. "+
+		return fmt.Errorf("impossible de lire la provenance de /workspace de %s ; refus d'utiliser une instance dont l'isolation du workspace ne peut pas être vérifiée. "+
 			"Recréez-la avec 'codebox clean --microsandbox' puis 'codebox start --microsandbox' : %w", m.InstanceName(), err)
 	}
 	if mounted != "" {
 		return fmt.Errorf("%s a été créée avec %s monté depuis le poste sur /workspace, ce qui expose la copie du poste à la sandbox. "+
-			"Le modèle d'espace de travail scellé n'a pas de montage depuis le poste, et une instance existante n'est jamais convertie sur place : "+
-			"lancez 'codebox clean --microsandbox' puis 'codebox start --microsandbox' pour la recréer, ou utilisez un runtime historique explicite (--tart) pour ce projet",
+			"Le workspace isolé n'a pas de montage depuis le poste, et une instance existante n'est jamais convertie sur place : "+
+			"lancez 'codebox clean --microsandbox' puis 'codebox start --microsandbox' pour la recréer, ou utilisez un runtime alternatif explicite (--agent-vm) pour ce projet",
 			m.InstanceName(), mounted)
 	}
 	// No recognized bind source is not proof either: confirm owned storage.
 	owned, err := m.Client.WorkspaceOwned(ctx, m.InstanceName())
 	if err != nil {
-		return fmt.Errorf("impossible de confirmer que /workspace de %s est un stockage propre à la sandbox ; refus d'utiliser une instance dont l'isolation de l'espace de travail ne peut pas être vérifiée. "+
+		return fmt.Errorf("impossible de confirmer que /workspace de %s est un stockage propre à la sandbox ; refus d'utiliser une instance dont l'isolation du workspace ne peut pas être vérifiée. "+
 			"Recréez-la avec 'codebox clean --microsandbox' puis 'codebox start --microsandbox' : %w", m.InstanceName(), err)
 	}
 	if !owned {
-		return fmt.Errorf("/workspace de %s n'est pas un stockage propre à la sandbox : la configuration enregistrée indique un espace de travail que ce runtime ne reconnaît pas comme scellé, "+
-			"la copie du poste peut donc être montée dans la sandbox. Le modèle scellé n'a pas de montage depuis le poste, et une instance existante n'est jamais convertie sur place : "+
+		return fmt.Errorf("/workspace de %s n'est pas un stockage propre à la sandbox : la configuration enregistrée indique un workspace que ce runtime ne reconnaît pas comme isolé, "+
+			"la copie du poste peut donc être montée dans la sandbox. Le workspace isolé n'a pas de montage depuis le poste, et une instance existante n'est jamais convertie sur place : "+
 			"lancez 'codebox clean --microsandbox' puis 'codebox start --microsandbox' pour la recréer", m.InstanceName())
 	}
 	return nil
@@ -1766,10 +1790,20 @@ func (m *MicrosandboxRuntime) Restart(ctx context.Context) error {
 		return err
 	}
 	// Detect recreation-only states before stopping: a creation-fixed
-	// isolation mismatch cannot be fixed by restart, and stopping first
-	// would leave a previously usable sandbox down with a looping error.
-	if err := m.rejectRecreationOnlyStates(ctx); err != nil {
+	// isolation or network-policy mismatch cannot be fixed by restart, and
+	// stopping first would leave a previously usable sandbox down with a
+	// looping error.
+	existed, err := m.rejectRecreationOnlyStates(ctx, bindings)
+	if err != nil {
 		return err
+	}
+	if !existed {
+		// Creating a missing sandbox via `codebox restart` must go through
+		// reconciliation so creation-fixed attributes (network mode, allowed
+		// destinations, sizing, isolation) are persisted before creation (#552);
+		// otherwise a subsequent strict start/restart would treat an open
+		// sandbox as untracked and silently keep unrestricted egress.
+		return m.Reconcile(ctx)
 	}
 	if err := m.Stop(ctx); err != nil {
 		return err
@@ -1778,18 +1812,19 @@ func (m *MicrosandboxRuntime) Restart(ctx context.Context) error {
 }
 
 // rejectRecreationOnlyStates inspects an existing sandbox for conditions
-// restart cannot fix. It is a no-op when the sandbox does not exist.
-func (m *MicrosandboxRuntime) rejectRecreationOnlyStates(ctx context.Context) error {
+// restart cannot fix, and reports whether the sandbox currently exists.
+// It is a no-op returning (false, nil) when the sandbox does not exist.
+func (m *MicrosandboxRuntime) rejectRecreationOnlyStates(ctx context.Context, bindings []resolvedBinding) (bool, error) {
 	sandbox, exists, err := m.Client.Lookup(ctx, m.InstanceName())
 	if err != nil || !exists {
-		return err
+		return false, err
 	}
 	// Workspace provenance is a recreation-only state too: Restart runs Stop
 	// before Start's own check, so without this a legacy bind-mounted
 	// instance would be stopped and then refused, leaving a previously
 	// usable sandbox down.
 	if err := m.requireSealedWorkspace(ctx); err != nil {
-		return err
+		return true, err
 	}
 	// A recorded sizing change is recreation-only as well: Restart boots the
 	// existing guest with the sizing it was created with, so proceeding would
@@ -1797,22 +1832,28 @@ func (m *MicrosandboxRuntime) rejectRecreationOnlyStates(ctx context.Context) er
 	// is refused on this same path; sizing must not be the one attribute that
 	// is silently kept.
 	if err := m.rejectResourceSizingChange(); err != nil {
-		return err
+		return true, err
+	}
+	// Network mode and added egress destinations are also creation-fixed (#552):
+	// refuse before Stop so a sandbox created with --network open cannot
+	// silently survive a standard `codebox restart` without recreating.
+	if err := m.rejectNetworkPolicyChange(ctx, sandbox, bindings); err != nil {
+		return true, err
 	}
 	if err := m.rejectIsolationMismatch(ctx, sandbox); err != nil {
-		return err
+		return true, err
 	}
 	// Port mappings are also creation-fixed: refuse before Stop so a stale
 	// full-mode instance remains available until the user approves recreation.
 	if err := m.rejectFullServerPortForwarding(ctx); err != nil {
-		return err
+		return true, err
 	}
 	if sandbox.Status == "running" {
 		if _, _, err := m.preflightProjectSkills(ctx); err != nil {
-			return err
+			return true, err
 		}
 	}
-	return nil
+	return true, nil
 }
 
 // Recover boots a stopped, guest-owned sandbox that normal Start refuses
@@ -2028,7 +2069,7 @@ func (m *MicrosandboxRuntime) resolvePersistedBindings(ctx context.Context, refs
 			// to still be a destination of the currently configured platform
 			// before resolving its credential.
 			if err := validatePersistedProviderCompatibility(ref, b, m.cfg.Providers); err != nil {
-				return nil, fmt.Errorf("impossible de récupérer %s : %w : l'enregistrement %s persisté %q ne correspond plus à la plateforme configurée ; recréez la sandbox pour appliquer le point de terminaison de la nouvelle plateforme", m.InstanceName(), err, b.Kind, hostEnv)
+				return nil, fmt.Errorf("impossible de récupérer %s : %w : l'enregistrement %s persisté %q ne correspond plus à la plateforme configurée ; recréez la sandbox pour appliquer l'endpoint de la nouvelle plateforme", m.InstanceName(), err, b.Kind, hostEnv)
 			}
 			provider, ok := providerForKind(b.Kind, m.cfg.Providers)
 			if !ok {
@@ -2344,6 +2385,31 @@ func (m *MicrosandboxRuntime) rejectResourceSizingChange() error {
 	return fmt.Errorf("%s a été créée avec %d CPU et %d Mio, et une microVM ne peut pas être redimensionnée après création (actuellement %d CPU et %d Mio). "+
 		"Lancez 'codebox recreate --microsandbox' pour appliquer la nouvelle taille, ou rétablissez la valeur précédente",
 		m.InstanceName(), applied.CPUs, applied.MemoryMB, m.cfg.CPUs, m.cfg.MemoryMB)
+}
+
+func (m *MicrosandboxRuntime) rejectNetworkPolicyChange(ctx context.Context, sandbox msbSandboxInfo, bindings []resolvedBinding) error {
+	statePath := instanceStatePath(DefaultStateDir(), m.InstanceName())
+	applied, err := ReadInstanceState(DefaultFS, statePath)
+	if err != nil {
+		return fmt.Errorf("impossible de lire l'état enregistré de %s pour vérifier la politique réseau ; refus de redémarrer sur un enregistrement non vérifiable. "+
+			"Recréez-la avec 'codebox recreate --microsandbox' si l'enregistrement ne peut pas être récupéré : %w", m.InstanceName(), err)
+	}
+	if applied == nil {
+		return nil
+	}
+	desired := m.desiredState(true, bindings, applied)
+	reasons := networkPolicyCreationFixedReasons(applied, desired)
+	if len(reasons) == 0 {
+		return nil
+	}
+	if err := m.reconcileRevocationsBeforeRecreate(ctx, bindings, applied, desired, statePath, sandbox.Status == "running"); err != nil {
+		return err
+	}
+	return &ErrRecreateNeeded{
+		Instance: m.InstanceName(),
+		Reason:   formatCreationFixedReasons(reasons),
+		Reasons:  reasons,
+	}
 }
 
 func (m *MicrosandboxRuntime) Clean(ctx context.Context) error {

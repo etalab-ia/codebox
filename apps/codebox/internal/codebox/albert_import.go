@@ -306,11 +306,11 @@ func (p *AlbertCodeImport) importOpenCodeConfig(config map[string]any) {
 		} else if providerOK && modelKnown && importedModelPattern.MatchString(model) {
 			p.Model = model
 		} else {
-			p.ReviewItems = append(p.ReviewItems, "la sélection modèle/fournisseur est personnalisée ou non prise en charge ; valeurs non reprises")
+			p.ReviewItems = append(p.ReviewItems, "la sélection modèle/provider est personnalisée ou non prise en charge ; valeurs non reprises")
 		}
 	}
 	if !providerOK && config["provider"] != nil {
-		p.ReviewItems = append(p.ReviewItems, "la configuration des fournisseurs est personnalisée ou non prise en charge ; valeurs non reprises")
+		p.ReviewItems = append(p.ReviewItems, "la configuration des providers est personnalisée ou non prise en charge ; valeurs non reprises")
 	}
 
 	if raw, ok := config["mcp"].(map[string]any); ok {
@@ -419,7 +419,7 @@ func commandMatches(raw any, expected ...string) bool {
 
 func (p AlbertCodeImport) Format() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Aperçu de l'import Albert Code pour %s\n", p.Root)
+	fmt.Fprintf(&b, "Preview de l'import Albert Code pour %s\n", p.Root)
 	if len(p.SourceFiles) == 0 {
 		b.WriteString("Aucun fichier de projet Albert Code pris en charge n'a été détecté.\n")
 		for _, warning := range p.Warnings {
@@ -431,7 +431,7 @@ func (p AlbertCodeImport) Format() string {
 		return b.String()
 	}
 	fmt.Fprintf(&b, "Sources détectées : %s\n", strings.Join(p.SourceFiles, ", "))
-	fmt.Fprintf(&b, "Cible : Microsandbox, isolation complète (clone scellé dans la sandbox)\n")
+	fmt.Fprintf(&b, "Cible : Microsandbox, isolation complète (clone isolé dans la sandbox)\n")
 	if p.Model != "" {
 		fmt.Fprintf(&b, "Modèle : %s\n", p.Model)
 	}
@@ -447,7 +447,7 @@ func (p AlbertCodeImport) Format() string {
 	if p.SkillCatalogueUnavailable {
 		fmt.Fprintf(&b, "Skills hérités non résolus (catalogue indisponible) : %s\n", strings.Join(p.SkillNames, ", "))
 	} else if p.HasSkillsFile && len(p.SkillNames) > 0 {
-		b.WriteString("Les noms de skills hérités sont résolus vers le catalogue officiel épinglé actuel ; les anciennes installations dans la sandbox ne sont pas copiées.\n")
+		b.WriteString("Les noms de skills hérités sont résolus vers le catalogue officiel pinné actuel ; les anciennes installations dans la sandbox ne sont pas copiées.\n")
 	}
 	if p.ManagedAgentsPresent {
 		b.WriteString("AGENTS.md : zone gérée Albert Code reconnue ; le fichier source sera conservé.\n")
@@ -462,7 +462,7 @@ func (p AlbertCodeImport) Format() string {
 		}
 	}
 	if p.CredentialAvailable {
-		b.WriteString("Un identifiant Albert en clair est présent dans .env ; les octets secrets ne sont pas repris. Utilisez --import-albert-key pour le stocker dans le magasin d'identifiants natif.\n")
+		b.WriteString("Un identifiant Albert en clair est présent dans .env ; les octets secrets ne sont pas repris. Utilisez --import-albert-key pour le stocker dans le trousseau natif.\n")
 	}
 	for _, warning := range p.Warnings {
 		fmt.Fprintf(&b, "Avertissement : %s\n", warning)

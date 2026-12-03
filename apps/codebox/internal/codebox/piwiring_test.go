@@ -136,7 +136,7 @@ func TestMSBPiCompositionFailureIsRefusedBeforeTheGuestIsTouched(t *testing.T) {
 		"attach":  func() error { return m.runPiAgent(ctx) },
 	} {
 		err := run()
-		if err == nil || !strings.Contains(err.Error(), "impossible de composer la configuration de fournisseur Pi gérée") {
+		if err == nil || !strings.Contains(err.Error(), "impossible de composer la configuration de provider Pi gérée") {
 			t.Fatalf("%s error = %v, want the Pi composition refusal", name, err)
 		}
 	}
@@ -236,8 +236,8 @@ func TestProjectManifestHarnessRoundTrip(t *testing.T) {
 
 // The launch line is the last thing between the user and the agent: it must
 // exec Pi with the model the project selected, resume only when there is
-// something to resume, and keep every value quoted (the Tart share path
-// contains spaces).
+// something to resume, and keep every value quoted (workspace paths may
+// contain spaces).
 func TestPiAgentLaunch(t *testing.T) {
 	overlay := albertOverlay()
 	const ref = "albert/deepseek-ai/DeepSeek-V4-Flash-0731"
@@ -375,11 +375,10 @@ func TestHarnessChangeIsCreationFixed(t *testing.T) {
 	}
 }
 
-// The Tart launch path is the one the macOS guests use: Pi has to be installed
-// and configured in the guest, and the TUI has to receive the project's model.
-// Asserting through the runtime (not just the helper) is what proves the
-// resolved selection reaches the agent at all.
-func TestTartPiLaunchInstallsConfiguresAndSelectsTheModel(t *testing.T) {
+// The agent-vm launch path installs and configures Pi in the guest, and hands
+// the TUI the project's model. Asserting through the runtime (not just the
+// helper) is what proves the resolved selection reaches the agent at all.
+func TestAgentVMPiLaunchInstallsConfiguresAndSelectsTheModel(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -396,16 +395,16 @@ func TestTartPiLaunchInstallsConfiguresAndSelectsTheModel(t *testing.T) {
 	}
 
 	r := &fakeRunner{onRun: func(string, []string) ExecResult { return ExecResult{ExitCode: 0} }}
-	tt := newTestTart(t, r)
-	tt.Config.Harness = HarnessPi
-	tt.OpenCodeOverlay = albertOverlay()
-	tt.OpenCodeOverlay.MCPConnectors = []string{"data-gouv"}
+	avm := newTestAgentVM(t, r)
+	avm.Config.Harness = HarnessPi
+	avm.OpenCodeOverlay = albertOverlay()
+	avm.OpenCodeOverlay.MCPConnectors = []string{"data-gouv"}
 	var interactiveArgs []string
-	tt.Interactive = func(name string, args ...string) error {
+	avm.Interactive = func(name string, args ...string) error {
 		interactiveArgs = append([]string{name}, args...)
 		return nil
 	}
-	if err := tt.RunAgent(context.Background()); err != nil {
+	if err := avm.RunAgent(context.Background()); err != nil {
 		t.Fatalf("RunAgent: %v", err)
 	}
 

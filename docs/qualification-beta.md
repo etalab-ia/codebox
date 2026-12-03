@@ -2,8 +2,13 @@
 
 Ce protocole complète les workflows GitHub Actions. Les runners hébergés
 qualifient les compilations natives, les tests unitaires, les installateurs,
-le contrat OpenCode hôte et les fixtures. Ils ne constituent pas une preuve
-de démarrage d'une microVM sur l'hyperviseur natif.
+le contrat OpenCode hôte et les fixtures. Le workflow dédié `msb-kvm-smoke.yml`
+exécute également `TestMSBHardwareQualification` sur `/dev/kvm` imbriqué
+(`ubuntu-24.04` `x86_64`) pour prouver le démarrage `libkrun`, l'exclusion `.env`
+de l'espace scellé, l'attachement PTY `AttachInteractive` et la persistance après
+redémarrage sous Linux `x86_64` uniquement ; il ne remplace pas la qualification
+native sur macOS Apple Silicon (`Hypervisor.framework`/`kqueue`), Linux `arm64`
+ou Windows WHP.
 
 ## Prérequis
 
@@ -69,10 +74,9 @@ de démarrage d'une microVM sur l'hyperviseur natif.
     d'un échec d'assertion. Le laboratoire documenté dépend des interfaces et
     commandes macOS : ne pas présenter ce résultat comme preuve de transport
     sur Linux ou Windows.
-11. Pour les runtimes explicitement revendiqués, exécuter leurs diagnostics et
-    un cycle start/stop/reprise séparément : Tart sur macOS arm64 ; agent-vm sur
-    macOS/Linux avec Lima. Aucun résultat de ces runtimes ne qualifie
-    Microsandbox.
+11. Pour le runtime optionnel explicitement revendiqué, exécuter ses diagnostics
+    et un cycle start/stop/reprise séparément : agent-vm sur macOS/Linux avec
+    Lima. Aucun résultat de ce runtime ne qualifie Microsandbox.
 
 ## Parcours combiné du premier lancement (#461)
 
@@ -117,14 +121,11 @@ Prérequis : Apple Silicon, Hypervisor.framework, OpenCode, codebox.
 1. Microsandbox : installer par `codebox start --microsandbox`, vérifier
    `codebox doctor --microsandbox`, lancer le parcours en isolation `full`,
    puis `codebox stop`.
-2. Tart : installer Tart explicitement, vérifier `codebox doctor --tart`,
-   lancer `codebox start --tart --isolation backend`, vérifier la connexion
-   du TUI hôte et l'accès au endpoint local, puis `codebox stop --tart`.
-3. agent-vm : installer Lima, vérifier `codebox doctor --agent-vm`, lancer
+2. agent-vm : installer Lima, vérifier `codebox doctor --agent-vm`, lancer
    `codebox start --agent-vm --isolation backend`, vérifier que le template
    est construit une seule fois et que le redémarrage conserve l'état, puis
    `codebox stop --agent-vm`.
-4. Noter si l'hôte est une machine de l'utilisateur, une machine CI dédiée,
+3. Noter si l'hôte est une machine de l'utilisateur, une machine CI dédiée,
    ou un Mac distant géré, car la confiance n'est pas équivalente.
 
 ### Linux amd64
@@ -173,7 +174,7 @@ Prérequis : Windows 10 ou 11 arm64, WHP, OpenCode, codebox.
 3. Microsandbox : installer par `codebox start --microsandbox`, vérifier
    `codebox doctor --microsandbox`, lancer le parcours en isolation `full`,
    puis `codebox stop`.
-4. Les runtimes Tart et agent-vm ne sont pas qualifiés sur Windows arm64 ;
+4. Le runtime agent-vm n'est pas qualifié sur Windows arm64 ;
    ne pas marquer cette combinaison comme supportée.
 
 ## Matrice de preuve
@@ -184,7 +185,6 @@ Compléter une ligne par combinaison réellement testée. « Non testé » et
 | OS / architecture | Hôte / contexte | Runtime / backend natif | Version CLI / runtime | `setup doctor` | Doctor runtime | Parcours | Résultat / lien vers preuve |
 |---|---|---|---|---|---|---|---|
 | macOS arm64 | | Microsandbox / Apple Virtualization | | | | | |
-| macOS arm64 | | Tart / Apple Virtualization | | | | | |
 | macOS arm64 | | agent-vm / Lima | | | | | |
 | Linux amd64 | | Microsandbox / KVM | | | | | |
 | Linux arm64 | | Microsandbox / KVM | | | | | |
@@ -369,6 +369,35 @@ Sur chaque hôte Microsandbox explicitement visé par la prise en charge ACP :
    réponse en flux, annulation, reprise de session, modification limitée à
    `/workspace`, export relu et nettoyage. Une réussite du handshake ne vaut
    pas qualification de l'interface graphique.
+
+## Fumée pré-release macOS Apple Silicon
+
+Les runners GitHub Actions `macos-15` n'exposent pas la virtualisation imbriquée
+(`Hypervisor.framework`) : la preuve réelle d'une microVM `libkrun`, de `kqueue`
+sur stdin (`curl | sh`) et de `AttachInteractive` sur macOS s'exécute donc sur
+un poste Apple Silicon avant de fusionner une PR de publication `release-please`.
+
+Depuis un checkout de la révision candidate sur Mac Apple Silicon :
+
+```bash
+bash apps/codebox/tests/integration/qualification/macos-prerelease-smoke.sh --report /tmp/macos-smoke.md
+```
+
+Le script crée un `HOME`, un `MSB_HOME` et un dépôt Git temporaires jetables,
+scelle l'accès au Trousseau hôte, n'utilise que des marqueurs synthétiques,
+nettoie toute sandbox créée en sortie et produit un rapport Markdown rédigé
+(prêt à joindre à la PR de release) couvrant :
+
+1. inventaire binaire/plateforme/commit (`--binary` accepte aussi un binaire déjà compilé) ;
+2. installateur POSIX pipé (`curl | sh`) et contrôle `kqueue` sur `fd 0` (#560) ;
+3. parcours PTY sur le vrai binaire (`apps/codebox/tests/e2e`, lorsqu'il est présent) ;
+4. garde lecture seule de `codebox doctor --microsandbox`, `codebox init --yes` et non-chargement de `.env` ;
+5. démarrage réel `libkrun` avec le binaire candidat (`codebox start --microsandbox`), exclusion `.env`, attachement PTY `30x90` via `codebox shell --microsandbox`, arrêt/redémarrage, persistance, `codebox workspace export` et nettoyage (`codebox clean --microsandbox`) ;
+6. en option (`--with-guest-agents`), un projet isolé configuré sur le harnais Pi (`codebox init --harness pi`, démarrage, `pi --version` en PTY et nettoyage).
+
+En CI, `test-macos-prerelease-smoke.sh` valide la syntaxe, les gardes de
+plateforme, l'isolation et la rédaction du rapport en mode `--dry-run` ; ce
+contrôle CI ne remplace jamais une exécution réelle sur Apple Silicon.
 
 ## Interprétation
 

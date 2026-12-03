@@ -20,6 +20,14 @@ type Dispatcher struct {
 	// runtime; each backend carries its own.
 	Runner Runner
 	Launch *LaunchUX
+	// ProjectName is the readable project name displayed in conflict prompts
+	// and errors instead of the internal runtime identifier (#562).
+	ProjectName string
+	// ConfirmStopConflict asks the user whether to stop conflicting running
+	// instances before starting. When nil, Prepare falls back to a stdin TTY
+	// check and plain-text prompt; setting it lets the CLI layer render a Huh
+	// confirmation without pulling Huh into internal/codebox (#562).
+	ConfirmStopConflict func(title, description string) (bool, error)
 }
 
 // SetLaunchUX attaches the concise launch report to the supported runtime.
@@ -28,7 +36,7 @@ func (d *Dispatcher) SetLaunchUX(u *LaunchUX) {
 	if m, ok := d.backends[RuntimeMicrosandbox].(*MicrosandboxRuntime); ok {
 		m.Launch = u
 		if u != nil {
-			u.TimingKey = LaunchTimingKeyFor(m.cfg, msbImageForMCPs(m.OpenCodeOverlay.MCPConnectors))
+			u.TimingKey = LaunchTimingKeyFor(m.cfg, msbImageForConfig(m.cfg, m.OpenCodeOverlay.MCPConnectors))
 		}
 	}
 }
@@ -99,7 +107,6 @@ func (d *Dispatcher) WaitLaunchReady(ctx context.Context, b Backend) error {
 func NewDispatcher(cfg Config) *Dispatcher {
 	return NewDispatcherWith(cfg, map[Runtime]Backend{
 		RuntimeMicrosandbox: NewMicrosandboxRuntime(cfg),
-		RuntimeTart:         NewTart(cfg),
 		RuntimeAgentVM:      NewAgentVM(cfg),
 	})
 }
@@ -110,7 +117,6 @@ func NewDispatcher(cfg Config) *Dispatcher {
 func NewDispatcherForInstance(cfg Config, instance string) *Dispatcher {
 	return NewDispatcherWith(cfg, map[Runtime]Backend{
 		RuntimeMicrosandbox: NewMicrosandboxRuntimeForInstance(cfg, instance),
-		RuntimeTart:         NewTartForInstance(cfg, instance),
 		RuntimeAgentVM:      NewAgentVMForInstance(cfg, instance),
 	})
 }
@@ -127,8 +133,6 @@ func (d *Dispatcher) SetOpenCodeOverlay(o ManagedOverlay) {
 	for _, b := range d.backends {
 		switch v := b.(type) {
 		case *MicrosandboxRuntime:
-			v.OpenCodeOverlay = o
-		case *Tart:
 			v.OpenCodeOverlay = o
 		case *AgentVM:
 			v.OpenCodeOverlay = o
@@ -180,7 +184,7 @@ func (d *Dispatcher) SingleRunning(ctx context.Context) (Runtime, error) {
 
 // instanceBackend is the per-instance surface a backend exposes for the
 // global sweeps (StopAll, Prepare conflict detection). It is implemented by
-// the tart, agent-vm, and microsandbox backends.
+// the agent-vm and microsandbox backends.
 type instanceBackend interface {
 	RunningInstances(ctx context.Context) ([]string, error)
 	StopInstance(ctx context.Context, name string) error
@@ -322,44 +326,76 @@ func (d *Dispatcher) prepare(ctx context.Context, requested Runtime, recreating 
 			portSet[p] = true
 		}
 	}
-	names := strings.Join(namesList, " ")
+	names := strings.Join(namesList, ", ")
+	target := d.startTargetName(requested)
 	portSuffix := ""
-	portHint := ""
 	if len(portSet) > 0 {
 		ports := make([]uint16, 0, len(portSet))
 		for p := range portSet {
 			ports = append(ports, p)
 		}
-		portSuffix = fmt.Sprintf(" (ports hôte en conflit : %s)", formatPortList(ports))
-		portHint = " Configurez des ports distincts avec 'codebox ports' ou lancez `codebox stop` avant de démarrer %s."
+		portSuffix = fmt.Sprintf(" (ports du poste en conflit : %s)", formatPortList(ports))
 	}
-	if !isTerminal(os.Stdin) {
-		if portHint != "" {
-			return fmt.Errorf("%s est déjà en cours d'exécution%s."+portHint, names, portSuffix, requested)
+	verbRunning := "est déjà en cours d'exécution"
+	verbRemain := "reste en cours d'exécution"
+	if len(conflicts) > 1 {
+		verbRunning = "sont déjà en cours d'exécution"
+		verbRemain = "restent en cours d'exécution"
+	}
+	description := fmt.Sprintf("%s %s%s.", names, verbRunning, portSuffix)
+	title := fmt.Sprintf("Arrêter %s pour démarrer %s ?", names, target)
+
+	confirmed := false
+	if d.ConfirmStopConflict != nil {
+		var cerr error
+		confirmed, cerr = d.ConfirmStopConflict(title, description)
+		if cerr != nil {
+			return cerr
 		}
-		return fmt.Errorf("%s est déjà en cours d'exécution. Lancez `codebox stop` avant de démarrer %s.", names, requested)
-	}
-	fmt.Printf("%s est déjà en cours d'exécution%s. L'arrêter pour démarrer %s ? [o/N] ", names, portSuffix, requested)
-	reply, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-	switch strings.ToLower(strings.TrimSpace(reply)) {
-	case "o", "oui", "y", "yes":
-		for _, c := range conflicts {
-			if c.backend != nil {
-				if err := c.backend.StopInstance(ctx, c.name); err != nil {
-					return err
-				}
-				continue
+	} else {
+		if !isTerminal(os.Stdin) {
+			if len(portSet) > 0 {
+				return fmt.Errorf("%s Configurez des ports distincts avec 'codebox ports' ou lancez `codebox stop` avant de démarrer %s.", description, target)
 			}
-			if b, ok := d.backends[c.runtime]; ok {
-				if err := b.Stop(ctx); err != nil {
-					return err
-				}
+			return fmt.Errorf("%s Lancez `codebox stop` avant de démarrer %s.", description, target)
+		}
+		fmt.Printf("%s %s (o/N) ", description, title)
+		reply, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		switch strings.ToLower(strings.TrimSpace(reply)) {
+		case "o", "oui", "y", "yes":
+			confirmed = true
+		}
+	}
+	if !confirmed {
+		return fmt.Errorf("%s %s", names, verbRemain)
+	}
+	for _, c := range conflicts {
+		if c.backend != nil {
+			if err := c.backend.StopInstance(ctx, c.name); err != nil {
+				return err
+			}
+			continue
+		}
+		if b, ok := d.backends[c.runtime]; ok {
+			if err := b.Stop(ctx); err != nil {
+				return err
 			}
 		}
-		return nil
-	default:
-		return fmt.Errorf("%s reste en cours d'exécution", names)
 	}
+	return nil
+}
+
+func (d *Dispatcher) startTargetName(requested Runtime) string {
+	if name := strings.TrimSpace(d.ProjectName); name != "" {
+		return name
+	}
+	if d.Launch != nil && strings.TrimSpace(d.Launch.ProjectName) != "" {
+		return strings.TrimSpace(d.Launch.ProjectName)
+	}
+	if own := d.ownInstanceName(requested); own != "" {
+		return own
+	}
+	return string(requested)
 }
 
 // otherRunningInstances returns running managed instances that genuinely
@@ -448,7 +484,8 @@ func (d *Dispatcher) launchHostPorts(ctx context.Context, requested Runtime, own
 }
 
 // desiredHostPorts returns the host loopback TCP ports that creating requested
-// from the current manifest configuration will bind.
+// from the current manifest configuration will bind. Preview ports are
+// published on demand only (#562).
 func (d *Dispatcher) desiredHostPorts(requested Runtime) map[uint16]bool {
 	ports := make(map[uint16]bool)
 	switch requested {
@@ -456,11 +493,7 @@ func (d *Dispatcher) desiredHostPorts(requested Runtime) map[uint16]bool {
 		if d.cfg.Isolation == IsolationBackend {
 			ports[uint16(DefaultPort)] = true
 		}
-		if !d.cfg.PortsConfigured {
-			for p := uint16(3000); p <= 3010; p++ {
-				ports[p] = true
-			}
-		} else {
+		if d.cfg.PortsConfigured {
 			for _, pm := range d.cfg.Ports {
 				if pm.Host > 0 {
 					ports[pm.Host] = true
@@ -471,8 +504,6 @@ func (d *Dispatcher) desiredHostPorts(requested Runtime) map[uint16]bool {
 		if d.cfg.Isolation == IsolationBackend {
 			ports[uint16(DefaultPort)] = true
 		}
-	case RuntimeTart:
-		// Tart VMs use their own NAT IP rather than static host loopback binds.
 	}
 	return ports
 }
@@ -481,8 +512,6 @@ func (d *Dispatcher) desiredHostPorts(requested Runtime) map[uint16]bool {
 // collides with any host loopback port in wantPorts.
 func (d *Dispatcher) hostPortConflict(ctx context.Context, rt Runtime, b Backend, name string, wantPorts map[uint16]bool) ([]uint16, bool) {
 	switch rt {
-	case RuntimeTart:
-		return nil, false
 	case RuntimeMicrosandbox, RuntimeAgentVM:
 		ipb, ok := b.(instancePortsBackend)
 		if !ok {
@@ -548,8 +577,6 @@ func formatPortList(ports []uint16) string {
 // or "" when the backend is not instance-bound.
 func (d *Dispatcher) ownInstanceName(rt Runtime) string {
 	switch b := d.backends[rt].(type) {
-	case *Tart:
-		return b.VMName()
 	case *AgentVM:
 		return b.VMName()
 	case *MicrosandboxRuntime:
@@ -575,7 +602,7 @@ func (d *Dispatcher) Check(ctx context.Context, client *http.Client) error {
 			return err
 		}
 		fmt.Println(state)
-		fmt.Printf("isolation complète : la session %s s'exécute de façon interactive dans la sandbox (aucun point de terminaison de santé).\n", d.cfg.EffectiveHarness().DisplayName())
+		fmt.Printf("isolation complète : la session %s s'exécute de façon interactive dans la sandbox (aucun endpoint de santé).\n", d.cfg.EffectiveHarness().DisplayName())
 		if rt == RuntimeMicrosandbox {
 			d.probePublishedPorts(ctx)
 		}
@@ -714,11 +741,17 @@ func runtimeNames(rts []Runtime) []string {
 	return out
 }
 
-// isTerminal reports whether f is a character device (an interactive TTY).
+// isTerminal reports whether f is a character device other than /dev/null.
 func isTerminal(f *os.File) bool {
 	info, err := f.Stat()
-	if err != nil {
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
 		return false
 	}
-	return info.Mode()&os.ModeCharDevice != 0
+	if devNull, err := os.Open(os.DevNull); err == nil {
+		defer func() { _ = devNull.Close() }()
+		if nullInfo, err := devNull.Stat(); err == nil && os.SameFile(info, nullInfo) {
+			return false
+		}
+	}
+	return true
 }

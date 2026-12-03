@@ -308,9 +308,9 @@ func CheckBackend(ctx context.Context, client *http.Client, endpoint, username, 
 		}
 	}
 	if registered {
-		fmt.Println("fournisseur albert : enregistré")
+		fmt.Println("provider albert : enregistré")
 	} else {
-		fmt.Println("fournisseur albert : ABSENT")
+		fmt.Println("provider albert : ABSENT")
 	}
 	return nil
 }

@@ -79,7 +79,7 @@ func trustCmd(args []string, projectRoot string) (int, error) {
 			return 1, err
 		}
 		fmt.Println("Contenu actuel de chaque entrée d'exécution déclarée par ce projet approuvé.")
-		fmt.Println("La consignation reste locale au poste et ne voyage jamais avec le dépôt ; un fichier modifié exige une nouvelle approbation.")
+		fmt.Println("La consignation reste locale au poste et ne voyage jamais avec le repo ; un fichier modifié exige une nouvelle approbation.")
 		return 0, nil
 	default:
 		return 2, fmt.Errorf("commande trust inconnue : %s (attendu : status ou approve)", args[0])
@@ -109,7 +109,7 @@ func trustStatusCmd(projectRoot string) (int, error) {
 		for _, c := range inputs.MCPCommands {
 			fmt.Printf("  commande de serveur MCP déclarée dans la configuration du projet : %s\n", c)
 		}
-		fmt.Printf("  (approuvé en tant que fichier de configuration %s à son empreinte de contenu)\n", inputs.ConfigPath)
+		fmt.Printf("  (approuvé en tant que fichier de configuration %s à son hash de contenu)\n", inputs.ConfigPath)
 	}
 	for _, p := range inputs.AutoDiscoveredPlugins {
 		fmt.Printf("  greffon auto-découvert (s'exécute sans déclaration) : %s\n", p)

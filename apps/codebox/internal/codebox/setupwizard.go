@@ -142,7 +142,7 @@ func validateAlbertKeyAt(ctx context.Context, client *http.Client, key, url stri
 			Data []json.RawMessage `json:"data"`
 		}
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&raw); err != nil {
-			return CredentialProbe{Unreachable: true, Detail: "HTTP 200 avec un corps qui n'est pas un catalogue de modèles (point de terminaison mal configuré ?)"}
+			return CredentialProbe{Unreachable: true, Detail: "HTTP 200 avec un corps qui n'est pas un catalogue de modèles (endpoint mal configuré ?)"}
 		}
 		if raw.Data == nil {
 			return CredentialProbe{Unreachable: true, Detail: "HTTP 200 avec un corps qui n'est pas un catalogue de modèles (aucune donnée de modèles)"}
@@ -200,7 +200,7 @@ func validateGitHubTokenAt(ctx context.Context, client *http.Client, token, url 
 			Login string `json:"login"`
 		}
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&raw); err != nil {
-			return CredentialProbe{Unreachable: true, Detail: "HTTP 200 avec un corps qui n'est pas un utilisateur (point de terminaison mal configuré ?)"}
+			return CredentialProbe{Unreachable: true, Detail: "HTTP 200 avec un corps qui n'est pas un utilisateur (endpoint mal configuré ?)"}
 		}
 		if raw.Login == "" {
 			return CredentialProbe{Unreachable: true, Detail: "HTTP 200 avec un corps qui n'est pas un utilisateur (aucun identifiant de connexion)"}
@@ -213,7 +213,7 @@ func validateGitHubTokenAt(ctx context.Context, client *http.Client, token, url 
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
 		return CredentialProbe{Unreachable: true, Detail: fmt.Sprintf("HTTP %d (redirection non suivie : l'en-tête Authorization n'est jamais renvoyé vers un autre hôte)", resp.StatusCode)}
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return CredentialProbe{Rejected: true, Detail: fmt.Sprintf("HTTP %d : le jeton n'a pas été accepté", resp.StatusCode)}
+		return CredentialProbe{Rejected: true, Detail: fmt.Sprintf("HTTP %d : le token n'a pas été accepté", resp.StatusCode)}
 	default:
 		return CredentialProbe{Unreachable: true, Detail: fmt.Sprintf("HTTP %d", resp.StatusCode)}
 	}
@@ -476,7 +476,7 @@ func (w SetupWizard) store(ctx context.Context) (SetupStore, error) {
 	}
 	s := DefaultCredentialStore()
 	if s == nil {
-		return nil, fmt.Errorf("aucun magasin d'identifiants natif sur ce poste ; lancez 'codebox auth add --fallback' pour accepter le fichier réservé à votre utilisateur, ou relancez la configuration avec --fallback")
+		return nil, fmt.Errorf("aucun trousseau natif sur ce poste ; lancez 'codebox auth add --fallback' pour accepter le fichier réservé à votre utilisateur, ou relancez la configuration avec --fallback")
 	}
 	return s, nil
 }

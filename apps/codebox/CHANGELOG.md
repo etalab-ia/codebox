@@ -1,5 +1,65 @@
 # Changelog
 
+## [0.26.0](https://github.com/etalab-ia/codebox/compare/codebox-v0.25.0...codebox-v0.26.0) (2026-12-01)
+
+
+### Features
+
+* **guest:** add locked prebaked guest images, offline prep fast-path and digest overrides ([989c7d0](https://github.com/etalab-ia/codebox/commit/989c7d0461c2e522b1b895c77347177ba4b3f533)), closes [#549](https://github.com/etalab-ia/codebox/issues/549)
+* **network:** enforce Microsandbox strict allowlisted egress with temporary DX modes ([36af61c](https://github.com/etalab-ia/codebox/commit/36af61cbeb9b04c4554bf3d5ad518f0c4dad6269))
+* **network:** enforce Microsandbox strict allowlisted egress with temporary DX modes ([b04071d](https://github.com/etalab-ia/codebox/commit/b04071dd822f18e762840bcd46d62add5d2e9322)), closes [#552](https://github.com/etalab-ia/codebox/issues/552)
+
+
+### Bug Fixes
+
+* **guest:** reconcile OpenCode outside toolchain marker and install fallback browser MCPs in private npm prefix ([015e71e](https://github.com/etalab-ia/codebox/commit/015e71e7cc76169d7182769147fda835d6d2bdf7))
+* **network:** enable TLS interception for hostname allowlists, detect empty-allowlist additions, and reconcile revocations ([ea5627b](https://github.com/etalab-ia/codebox/commit/ea5627b0b4a180978b47bb805432d40be4106d39))
+* **network:** persist creation-fixed network policy on missing-instance restart and recreate ([19777ee](https://github.com/etalab-ia/codebox/commit/19777ee7153a607937222bd6e5cc87fc97b59b50))
+* **network:** preserve unbaked bootstrap hosts, reconcile revocations before recreate, and guard restart ([6a4e0ee](https://github.com/etalab-ia/codebox/commit/6a4e0ee27ff5361e1139391693f078d9b0011937))
+
+## [0.25.0](https://github.com/etalab-ia/codebox/compare/codebox-v0.24.0...codebox-v0.25.0) (2026-12-01)
+
+
+### Features
+
+* **cli:** offer local model server in step [2/6] and drop small_model ([2d96028](https://github.com/etalab-ia/codebox/commit/2d96028f63ce4d3c71adebfdc0a9da446e3f134a))
+
+
+### Bug Fixes
+
+* **init:** confirm replacement upfront and warn about sandbox recreation ([8ee2d2a](https://github.com/etalab-ia/codebox/commit/8ee2d2a522cfdd501fe2d72bbcbbbdc9a357c87f))
+* **ports:** publish Microsandbox preview ports on demand and improve conflict prompt ([16443f5](https://github.com/etalab-ia/codebox/commit/16443f5033618a050124ccfac47b15159226e095))
+* **qa:** isolate Go caches, clean read-only modcache, and fix workspace export flags ([1e49c95](https://github.com/etalab-ia/codebox/commit/1e49c950765ba7e091c96f819dbe3dc94290c885))
+* **wizard:** print one checked line per step, reuse saved models, and polish UX ([eea567d](https://github.com/etalab-ia/codebox/commit/eea567dd0b74971e09d49da713a232fde0b0e1d9))
+
+## [0.24.0](https://github.com/etalab-ia/codebox/compare/codebox-v0.23.0...codebox-v0.24.0) (2026-12-01)
+
+
+### Features
+
+* **ci:** automate periodic OpenCode and Pi version checks and update PRs ([6405f58](https://github.com/etalab-ia/codebox/commit/6405f58c44eafa48ef4cbc7c4cba8d6c1e46a2d4))
+* **ci:** automate periodic OpenCode and Pi version checks and update PRs ([49d1ec9](https://github.com/etalab-ia/codebox/commit/49d1ec9c0bef274dd9a91438ec615021a6641b1d)), closes [#567](https://github.com/etalab-ia/codebox/issues/567)
+
+
+### Bug Fixes
+
+* **installer:** attach real PTY device on piped install and guard home dir ([fc75499](https://github.com/etalab-ia/codebox/commit/fc75499782e5d4bf03888d2917c6f2985eff64e3))
+* **installer:** attach real PTY device on piped install and guard home dir ([c6e014a](https://github.com/etalab-ia/codebox/commit/c6e014afa03cc20302aa4f0bfb6ce22f5c52e84d)), closes [#560](https://github.com/etalab-ia/codebox/issues/560)
+* **opencode:** await location config plugin activation before probing /api/provider ([7cc0740](https://github.com/etalab-ia/codebox/commit/7cc07403862efd7fbd70871c885a5ff43ebb16d4))
+* **opencode:** await location config plugin activation before probing /api/provider ([daede91](https://github.com/etalab-ia/codebox/commit/daede9151a4f5b924b21ca7637090fbe5266bb28)), closes [#578](https://github.com/etalab-ia/codebox/issues/578) [#576](https://github.com/etalab-ia/codebox/issues/576)
+* **wizard:** display ~ for symlinked HOME paths in firstRunWelcome ([046bf4c](https://github.com/etalab-ia/codebox/commit/046bf4c2fa403c33adcb001a0cfe738d9e0c8c93))
+* **wizard:** resolve relative root paths before checking HOME directory ([1bbfc46](https://github.com/etalab-ia/codebox/commit/1bbfc46750d94d443a96a4e490ebf00e83809e01))
+
+
+### Miscellaneous Chores
+
+* **msb:** update Microsandbox runtime to v0.8.4 ([d39a04f](https://github.com/etalab-ia/codebox/commit/d39a04f94a0a1c0a20006808de2a6252f054a04e))
+* **msb:** update Microsandbox runtime to v0.8.4 ([bd9153d](https://github.com/etalab-ia/codebox/commit/bd9153d3144162ad949263bbc87e1a3a9f699e8c))
+* **opencode:** update OpenCode to v2.4.1 ([a028cc5](https://github.com/etalab-ia/codebox/commit/a028cc5796cab31fbb58ce49d9ad2c19b17b9657))
+* **opencode:** update OpenCode to v2.4.1 ([c752f94](https://github.com/etalab-ia/codebox/commit/c752f9474d71f89c45b64dc12ef8993707c52a07))
+* **pi:** update Pi to v1.6.0 ([30c69c7](https://github.com/etalab-ia/codebox/commit/30c69c72a51e886d7f231ef176125f0fff4982d8))
+* **pi:** update Pi to v1.6.0 ([285f09a](https://github.com/etalab-ia/codebox/commit/285f09a6b93ae5e5566e11e85c26a778f0d3eef2))
+
 ## [0.23.0](https://github.com/etalab-ia/codebox/compare/codebox-v0.22.0...codebox-v0.23.0) (2026-11-26)
 
 

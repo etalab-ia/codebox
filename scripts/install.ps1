@@ -90,6 +90,34 @@ function Test-CodeboxSetupComplete {
 	$LASTEXITCODE -eq 0
 }
 
+function Get-CodeboxInstalledVersion {
+	param([Parameter(Mandatory = $true)][string]$Path)
+
+	try {
+		$versionLine = (& $Path version 2>$null | Select-String -Pattern '^\s*version:\s*(\S+)' | Select-Object -First 1)
+		if ($versionLine) {
+			return ($versionLine.Matches[0].Groups[1].Value -replace '^v', '')
+		}
+	} catch {
+		return ''
+	}
+	return ''
+}
+
+function Get-CodeboxUpgradeMessage {
+	param(
+		[string]$PreviousVersion,
+		[Parameter(Mandatory = $true)][string]$Tag
+	)
+
+	$previous = ($PreviousVersion -replace '^v', '')
+	$version = ($Tag -replace '^codebox-', '' -replace '^v', '')
+	if ($previous -and ($previous -cne $version)) {
+		return "Mise à niveau de codebox $previous vers $version"
+	}
+	return "Installation existante remplacée par codebox $version"
+}
+
 function Replace-CodeboxBinary {
 	param(
 		[Parameter(Mandatory = $true)][string]$StagedPath,
@@ -190,9 +218,13 @@ function Install-Codebox {
 		}
 
 		$upgrading = Test-Path -LiteralPath $target -PathType Leaf
+		$previousVersion = ''
+		if ($upgrading) {
+			$previousVersion = Get-CodeboxInstalledVersion -Path $target
+		}
 		Replace-CodeboxBinary -StagedPath $binaryPath -TargetPath $target -BackupPath $backup
 		if ($upgrading) {
-			Write-Host "Mise à niveau vers codebox $tag"
+			Write-Host (Get-CodeboxUpgradeMessage -PreviousVersion $previousVersion -Tag $tag)
 		}
 
 		if (Test-CodeboxSetupComplete -Path $target) {

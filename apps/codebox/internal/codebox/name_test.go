@@ -2,16 +2,26 @@ package codebox
 
 import "testing"
 
-func TestVMName(t *testing.T) {
-	cases := map[string]string{
-		"ghcr.io/cirruslabs/macos-tahoe-base:latest":        "opencode-tahoe-base-latest",
-		"ghcr.io/cirruslabs/macos-sonoma-base:latest":       "opencode-sonoma-base-latest",
-		"ghcr.io/cirruslabs/macos-tahoe-base@sha256:abc123": "opencode-tahoe-base-sha256-abc123",
-		"registry.example.com/foo/macos-sonoma-base:1.2":    "opencode-sonoma-base-1.2",
+func TestManagedVMName(t *testing.T) {
+	if got := ManagedVMName("myproj-deadbeef"); got != "opencode-myproj-deadbeef" {
+		t.Fatalf("ManagedVMName = %q, want %q", got, "opencode-myproj-deadbeef")
 	}
-	for in, want := range cases {
-		if got := VMName(in); got != want {
-			t.Errorf("VMName(%q) = %q, want %q", in, got, want)
+}
+
+func TestIsManagedVM(t *testing.T) {
+	cases := []struct {
+		name string
+		want bool
+	}{
+		{"opencode-myproj-deadbeef", true},
+		{"opencode-", true},
+		{"default", false},
+		{"other-opencode-vm", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := IsManagedVM(c.name); got != c.want {
+			t.Errorf("IsManagedVM(%q) = %v, want %v", c.name, got, c.want)
 		}
 	}
 }

@@ -358,7 +358,7 @@ func LoadLockedSkillPackages(ids []string, locks map[string]SkillLock) ([]SkillP
 	for _, id := range ids {
 		lock, ok := locks[id]
 		if !ok {
-			return nil, fmt.Errorf("le skill %s n'a pas d'entrée de verrouillage ; relancez 'codebox init' en ligne pour l'épingler", id)
+			return nil, fmt.Errorf("le skill %s n'a pas d'entrée de verrouillage ; relancez 'codebox init' en ligne pour le pinner", id)
 		}
 		if lock.Repository != projectSkillsRepository || !isGitRevision(lock.Revision) || !isSHA256(lock.SHA256) {
 			return nil, fmt.Errorf("le skill %s a un verrouillage de source invalide", id)
@@ -387,7 +387,8 @@ func LoadLockedSkillPackages(ids []string, locks map[string]SkillLock) ([]SkillP
 // guest-side 127.0.0.1 bind is unreachable from the host, while the host side
 // of a Microsandbox forward binds loopback only, so a guest-side 0.0.0.0 bind
 // exposes nothing on the network.
-const webPreviewGuidance = "Web preview: a dev server must listen on 0.0.0.0 inside this workspace; " +
+const webPreviewGuidance = "Web preview: preview ports are published on demand with `codebox ports add <port>` " +
+	"(none are published by default). A dev server must listen on 0.0.0.0 inside this workspace; " +
 	"binding 127.0.0.1 makes it unreachable through the host port forward. " +
 	"Only the host's 127.0.0.1 can reach the forwarded port, so a 0.0.0.0 bind here does not expose anything on the network. " +
 	"A request from inside this workspace proves nothing about host reachability; " +
@@ -423,8 +424,8 @@ func RemoveManagedInstructions(existing string) (string, error) {
 
 // managedInstructionRuntime resolves a manifest's runtime name for managed
 // instruction rendering. The stored name is parsed without host compatibility
-// checks: a manifest written on macOS (tart) or Linux (agent-vm) must keep
-// its runtime-specific rendering when its instructions are regenerated on a
+// checks: a manifest written on Linux/macOS (agent-vm) must keep its
+// runtime-specific rendering when its instructions are regenerated on a
 // host where that runtime cannot execute — those checks belong to runtime
 // execution, not instruction rendering. An unparsable name falls back to the
 // wizard default (Microsandbox): these paths run during rollback and
@@ -432,8 +433,6 @@ func RemoveManagedInstructions(existing string) (string, error) {
 // hard failure.
 func managedInstructionRuntime(name string) Runtime {
 	switch name {
-	case string(RuntimeTart):
-		return RuntimeTart
 	case string(RuntimeAgentVM):
 		return RuntimeAgentVM
 	default:
@@ -718,7 +717,7 @@ func ValidateProjectSkillIDs(ids []string) error {
 
 func validateProjectSkillRuntime(runtime Runtime, ids []string) error {
 	if len(ids) > 0 && runtime != RuntimeMicrosandbox {
-		return fmt.Errorf("les skills de projet sélectionnés exigent le runtime microsandbox scellé")
+		return fmt.Errorf("les skills de projet sélectionnés exigent le runtime Microsandbox isolé")
 	}
 	return nil
 }
@@ -948,7 +947,7 @@ func cachedProjectSkillsRepoAt(ctx context.Context, revision string) (string, er
 		}
 		got, err := gitOutput(ctx, dest, "rev-parse", "FETCH_HEAD")
 		if err != nil || strings.TrimSpace(string(got)) != revision {
-			return "", fmt.Errorf("le cache source des skills %s ne correspond pas à la révision épinglée %s", dest, revision)
+			return "", fmt.Errorf("le cache source des skills %s ne correspond pas à la révision pinnée %s", dest, revision)
 		}
 		return dest, nil
 	} else if !os.IsNotExist(err) {
@@ -984,7 +983,7 @@ func cachedProjectSkillsRepoAt(ctx context.Context, revision string) (string, er
 				return dest, nil
 			}
 		}
-		return "", fmt.Errorf("mise en cache de la source des skills épinglée : %w", err)
+		return "", fmt.Errorf("mise en cache de la source des skills pinnée : %w", err)
 	}
 	return dest, nil
 }
@@ -1055,7 +1054,7 @@ func readCachedSkillArchive(name string, lock SkillLock) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("l'archive épinglée est absente du cache hors ligne ; lancez 'codebox init --replace --skill <category/%s>' en ligne", name)
+			return nil, fmt.Errorf("l'archive pinnée est absente du cache hors ligne ; lancez 'codebox init --replace --skill <category/%s>' en ligne", name)
 		}
 		return nil, err
 	}

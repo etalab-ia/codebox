@@ -290,12 +290,11 @@ func (a *AgentVM) waitForAgent(ctx context.Context) error {
 		}
 		time.Sleep(time.Second)
 	}
-	return fmt.Errorf("délai dépassé en attendant l'agent invité de %s", a.VMName())
+	return fmt.Errorf("délai dépassé en attendant l'agent de la sandbox de %s", a.VMName())
 }
 
 // StopBackend terminates a stale opencode process inside the VM: SIGTERM via
-// pkill, then SIGKILL after KillMaxPolls failed pgrep checks. Same recovery
-// pattern as the Tart backend.
+// pkill, then SIGKILL after KillMaxPolls failed pgrep checks.
 func (a *AgentVM) StopBackend(ctx context.Context) error {
 	vm := a.VMName()
 	// SIGTERM; "no process" (nonzero exit) is expected and ignored.
@@ -393,7 +392,7 @@ func (a *AgentVM) ensureOpenCode(ctx context.Context) error {
 }
 
 // launchBackend pushes the secrets env file into the guest and starts the
-// OpenCode server detached, mirroring the Tart launch flow.
+// OpenCode server detached inside the Lima VM.
 func (a *AgentVM) launchBackend(ctx context.Context) error {
 	if err := a.ensureOpenCode(ctx); err != nil {
 		return err
@@ -528,8 +527,6 @@ func (a *AgentVM) Start(ctx context.Context) error {
 	return a.launchBackend(ctx)
 }
 
-// Stop stops the managed VM. Unlike Tart (which stops every managed VM),
-// agent-vm has a single managed instance, so there is exactly one to stop.
 // Stop stops this backend's VM. It is project-scoped (P06); the
 // all-instance sweep is StopInstance over RunningInstances.
 func (a *AgentVM) Stop(ctx context.Context) error {
@@ -725,7 +722,7 @@ func (a *AgentVM) Restart(ctx context.Context) error {
 // Recreate is the explicit destructive rebuild of the VM (P07). It names the
 // loss before and after. No lifecycle path reaches it implicitly.
 func (a *AgentVM) Recreate(ctx context.Context) error {
-	fmt.Printf("Recréation de %s. Cela DÉTRUIT : les sessions de la sandbox, les outils installés dans l'invité et les fichiers propres à l'invité.\n", a.VMName())
+	fmt.Printf("Recréation de %s. Cela DÉTRUIT : les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox.\n", a.VMName())
 	if err := a.RestartPreflights(ctx); err != nil {
 		return err
 	}

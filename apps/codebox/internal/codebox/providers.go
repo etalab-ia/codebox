@@ -136,14 +136,13 @@ func DefaultProviderSettings() []ProviderSettings {
 }
 
 // ResolveProviders validates the configured platforms and applies their
-// built-in defaults. At least one remote platform is required.
+// built-in defaults. At least one platform (remote or local) is required.
 func ResolveProviders(settings []ProviderSettings) ([]InferenceProvider, error) {
 	if len(settings) == 0 {
 		settings = DefaultProviderSettings()
 	}
 	seen := map[ProviderKind]bool{}
 	hosts := map[string]ProviderKind{}
-	remoteCount := 0
 	out := make([]InferenceProvider, 0, len(settings))
 	for _, s := range settings {
 		if seen[s.Kind] {
@@ -158,7 +157,6 @@ func ResolveProviders(settings []ProviderSettings) ([]InferenceProvider, error) 
 			return nil, err
 		}
 		if !p.NoKey {
-			remoteCount++
 			if prev, dup := hosts[p.Host]; dup {
 				return nil, fmt.Errorf("les plateformes %s et %s partagent l'hôte %s : un identifiant ne doit avoir qu'une seule destination", prev, p.Kind, p.Host)
 			}
@@ -169,9 +167,6 @@ func ResolveProviders(settings []ProviderSettings) ([]InferenceProvider, error) 
 	if len(out) == 0 {
 		return nil, fmt.Errorf("au moins une plateforme d'inférence est requise")
 	}
-	if remoteCount == 0 {
-		return nil, fmt.Errorf("un serveur local ne peut pas être la seule plateforme : choisissez au moins une plateforme distante pour le modèle principal")
-	}
 	return out, nil
 }
 
@@ -180,7 +175,7 @@ func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
 	switch s.Kind {
 	case ProviderAlbert:
 		if strings.TrimSpace(s.BaseURL) != "" && normalizeBaseURL(s.BaseURL) != albertBaseURL {
-			return InferenceProvider{}, fmt.Errorf("Albert API utilise un point de terminaison fixe ; supprimez l'URL de base personnalisée")
+			return InferenceProvider{}, fmt.Errorf("Albert API utilise un endpoint fixe ; supprimez l'URL de base personnalisée")
 		}
 		return InferenceProvider{
 			Kind: ProviderAlbert, Name: "Albert API (État)", BaseURL: albertBaseURL,
@@ -189,7 +184,7 @@ func ResolveProvider(s ProviderSettings) (InferenceProvider, error) {
 		}, nil
 	case ProviderMistral:
 		if strings.TrimSpace(s.BaseURL) != "" && normalizeBaseURL(s.BaseURL) != mistralBaseURL {
-			return InferenceProvider{}, fmt.Errorf("Mistral AI utilise un point de terminaison fixe ; supprimez l'URL de base personnalisée")
+			return InferenceProvider{}, fmt.Errorf("Mistral AI utilise un endpoint fixe ; supprimez l'URL de base personnalisée")
 		}
 		host, err := providerHost(mistralBaseURL)
 		if err != nil {
@@ -417,7 +412,7 @@ func ValidateProjectProviders(projectProviders, userProviders []ProviderSettings
 		if p.Kind == ProviderLocal {
 			if !approvedLocalPorts[p.LocalPort] {
 				return fmt.Errorf(
-					"le serveur local du projet (port %d) n'est pas approuvé dans vos réglages locaux ; un dépôt ne peut pas ouvrir un port loopback du poste sans approbation hôte",
+					"le serveur local du projet (port %d) n'est pas approuvé dans vos réglages locaux ; un repo ne peut pas ouvrir un port loopback du poste sans approbation sur le poste",
 					p.LocalPort,
 				)
 			}
@@ -564,7 +559,7 @@ func validateModelsEndpointKey(ctx context.Context, client *http.Client, key, en
 	resp, err := client.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
-			return CredentialProbe{Unreachable: true, Detail: "délai dépassé : le point de terminaison n'a pas répondu à temps"}
+			return CredentialProbe{Unreachable: true, Detail: "délai dépassé : l'endpoint n'a pas répondu à temps"}
 		}
 		return CredentialProbe{Unreachable: true, Detail: err.Error()}
 	}

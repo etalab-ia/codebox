@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/etalab-ia/codebox/compare/codebox-server-v0.4.1...codebox-server-v0.5.0) (2026-12-01)
+
+
+### Features
+
+* **network:** enforce Microsandbox strict allowlisted egress with temporary DX modes ([36af61c](https://github.com/etalab-ia/codebox/commit/36af61cbeb9b04c4554bf3d5ad518f0c4dad6269))
+
+
+### Bug Fixes
+
+* **codebox-server:** harden ClientIP proxy parsing and isolate rate limiters ([93a532e](https://github.com/etalab-ia/codebox/commit/93a532e27a43bcf61cf186aeca1d940ffa7a414f)), closes [#553](https://github.com/etalab-ia/codebox/issues/553)
+
 ## [0.4.1](https://github.com/etalab-ia/codebox/compare/codebox-server-v0.4.0...codebox-server-v0.4.1) (2026-11-24)
 
 

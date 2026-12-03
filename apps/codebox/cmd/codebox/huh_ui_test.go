@@ -124,7 +124,7 @@ func TestInitSkillsAreTheSixDescribedOfficialEntries(t *testing.T) {
 	if got := initSkillsTitle(0, ""); !strings.Contains(got, "0 skills sélectionnées") {
 		t.Errorf("zero-skill title = %q", got)
 	}
-	for _, want := range []string{"Où enregistrer les skills ?", "Avec le projet", "Sur ce poste uniquement", "rien n'est ajouté au dépôt"} {
+	for _, want := range []string{"Où enregistrer les skills ?", "Avec le projet", "Sur ce poste uniquement", "rien n'est ajouté au repo"} {
 		if !strings.Contains(content, want) {
 			t.Errorf("skills screen missing storage detail %q: %s", want, content)
 		}
@@ -275,7 +275,7 @@ func TestInitHuhEmptySkillsAcceptedOnceAcrossMCPRetry(t *testing.T) {
 		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
 		view := ansi.Strip(form.View())
 		switch {
-		case strings.Contains(view, "Agent (harnais)"):
+		case strings.Contains(view, "OpenCode (complet) ou Pi (léger)"):
 			// Harness step: keep the default and move on.
 		case strings.Contains(view, "Sandbox"):
 			// VM step: keep the default and move on.
@@ -441,7 +441,7 @@ func TestAskInitAdvancedHuhEscKeepsAnswers(t *testing.T) {
 	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
 	runInitAdvancedForm = func(*huh.Form) (bool, error) { return true, nil }
 	t.Cleanup(func() { runInitAdvancedForm, runtimeInstallHintFn = originalRun, originalInstall })
-	before := codebox.InitAnswers{Root: "/tmp/example", Runtime: codebox.RuntimeTart, CPUs: 4}
+	before := codebox.InitAnswers{Root: "/tmp/example", Runtime: codebox.RuntimeAgentVM, CPUs: 4}
 	opts := initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384}
 	after, err := askInitAdvancedHuh(opts, before)
 	if err != nil {
@@ -460,7 +460,7 @@ func TestAskInitAdvancedHuhSubmitKeepsDefaults(t *testing.T) {
 	runInitAdvancedForm = func(form *huh.Form) (bool, error) {
 		picker := form.GetFocusedField().(*huh.Select[string])
 		picker.Focus()
-		for i := 0; i < 7; i++ {
+		for i := 0; i < 6; i++ {
 			picker.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 		}
 		picker.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -572,6 +572,31 @@ func TestInitHuhRepairsInheritedResources(t *testing.T) {
 	}
 }
 
+func TestInitHuhRepairsRemovedTartManifest(t *testing.T) {
+	root := initTestProject(t)
+	writeManifest(t, root, codebox.ProjectManifest{Runtime: "tart", Isolation: "full", CPUs: 2, MemoryMB: 4096})
+	originalHuh, originalRun := wizardHuhFn, huhRun
+	t.Cleanup(func() { wizardHuhFn, huhRun = originalHuh, originalRun })
+	wizardHuhFn = func() bool { return true }
+	calls := 0
+	huhRun = func(*huh.Form) error {
+		calls++
+		if calls > 10 {
+			t.Fatal("huh repair of removed tart runtime looped")
+		}
+		return nil
+	}
+	opts := initOptions{Root: root, Replace: true, Set: map[string]bool{"root": true, "github": true, "skills": true, "skills-storage": true, "mcps": true}}
+	code, err := initRun(opts, bufio.NewReader(strings.NewReader("")), true)
+	if err != nil || code != 0 {
+		t.Fatalf("huh repair of removed tart runtime failed: code=%d calls=%d err=%v", code, calls, err)
+	}
+	got, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
+	if err != nil || got.Runtime != string(codebox.RuntimeMicrosandbox) {
+		t.Fatalf("repaired manifest runtime = %q, want %q (err=%v)", got.Runtime, codebox.RuntimeMicrosandbox, err)
+	}
+}
+
 func TestInitAdvancedModelEditSurvivesEscape(t *testing.T) {
 	originalRun, originalInstall := runInitAdvancedForm, runtimeInstallHintFn
 	t.Cleanup(func() { runInitAdvancedForm, runtimeInstallHintFn = originalRun, originalInstall })
@@ -662,74 +687,6 @@ func TestInitAdvancedModelCustomInputFallback(t *testing.T) {
 	}
 }
 
-func TestInitSmallModelSelectorOffersMinistralAndInheritance(t *testing.T) {
-	value := ""
-	content := newInitSmallModelSelect("project", &value, nil).View()
-	for _, want := range []string{"Ministral 3 8B", "Même modèle que le modèle principal", "titres de session"} {
-		if !strings.Contains(content, want) {
-			t.Fatalf("small-model selector missing %q:\n%s", want, content)
-		}
-	}
-}
-
-func TestInitAdvancedSmallModelSelectionAndReset(t *testing.T) {
-	originalRun, originalInstall := runInitAdvancedForm, runtimeInstallHintFn
-	t.Cleanup(func() { runInitAdvancedForm, runtimeInstallHintFn = originalRun, originalInstall })
-	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
-	stubCatalogueCheck(t, func(root, model string) (string, error) {
-		if root != "/tmp/example" || model != codebox.MinistralSmallModelRef {
-			t.Fatalf("unexpected small-model validation: %q, %q", root, model)
-		}
-		return "", nil
-	})
-	for _, tc := range []struct {
-		name   string
-		before string
-		after  string
-		down   int
-	}{
-		{name: "select Ministral", before: "", after: codebox.MinistralSmallModelRef, down: 1},
-		{name: "restore main-model inheritance", before: codebox.MinistralSmallModelRef, after: "", down: -1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			calls := 0
-			runInitAdvancedForm = func(form *huh.Form) (bool, error) {
-				calls++
-				field := form.GetFocusedField()
-				field.Focus()
-				switch calls {
-				case 1:
-					for i := 0; i < 4; i++ {
-						field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-					}
-					field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-				case 2:
-					if _, ok := field.(*huh.Select[string]); !ok {
-						t.Fatalf("expected small-model selector, got %T", field)
-					}
-					for i := 0; i < tc.down; i++ {
-						field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-					}
-					for i := 0; i > tc.down; i-- {
-						field.Update(tea.KeyPressMsg{Code: tea.KeyUp})
-					}
-					field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-				case 3:
-					return true, nil
-				default:
-					t.Fatal("advanced screen failed to return after small-model edit")
-				}
-				return false, nil
-			}
-			before := codebox.InitAnswers{Root: "/tmp/example", Model: "albert/qwen3-coder", SmallModel: tc.before}
-			after, err := askInitAdvancedHuh(initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384}, before)
-			if err != nil || after.SmallModel != tc.after || after.Model != before.Model {
-				t.Fatalf("small-model edit = %+v, want %q, err=%v", after, tc.after, err)
-			}
-		})
-	}
-}
-
 func TestInitModelInputDefaultsAndValidation(t *testing.T) {
 	calls := 0
 	stubCatalogueCheck(t, func(root, model string) (string, error) {
@@ -813,7 +770,7 @@ func TestInitAdvancedEditorEscapeKeepsPriorValue(t *testing.T) {
 func TestInitRuntimeNoticeNamesOnlySharedRuntimes(t *testing.T) {
 	original := runtimeInstallHintFn
 	t.Cleanup(func() { runtimeInstallHintFn = original })
-	for _, rt := range []codebox.Runtime{codebox.RuntimeMicrosandbox, codebox.RuntimeTart, codebox.RuntimeAgentVM} {
+	for _, rt := range []codebox.Runtime{codebox.RuntimeMicrosandbox, codebox.RuntimeAgentVM} {
 		runtimeInstallHintFn = func(got codebox.Runtime) (bool, string) {
 			if got != rt {
 				t.Fatalf("probe = %q, want %q", got, rt)
@@ -909,7 +866,7 @@ func TestInitSkillsStepPrefixIsOmittedForPartialWizard(t *testing.T) {
 	if got := initSkillsStepTitle(initOptions{Set: map[string]bool{"root": true}}); got != "[3/5] " {
 		t.Fatalf("a displayed or explicit root must keep the beginner prefix = %q", got)
 	}
-	for _, field := range []string{"runtime", "isolation", "model", "small-model", "cpus", "memory-mb", "credential-ref", "github", "skills", "mcps"} {
+	for _, field := range []string{"runtime", "isolation", "model", "cpus", "memory-mb", "credential-ref", "github", "skills", "mcps"} {
 		if got := initSkillsStepTitle(initOptions{Set: map[string]bool{field: true}}); got != "" {
 			t.Errorf("prefix with %q supplied = %q", field, got)
 		}

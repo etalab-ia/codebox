@@ -48,7 +48,6 @@ func (f *fakeBackend) Status(context.Context) (string, error)   { return "fake i
 func TestDispatcherRunningAndMultiple(t *testing.T) {
 	d := NewDispatcherWith(Config{}, map[Runtime]Backend{
 		RuntimeMicrosandbox: &fakeBackend{id: RuntimeMicrosandbox, running: true},
-		RuntimeTart:         &fakeBackend{id: RuntimeTart, running: true},
 		RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM, running: true},
 	})
 	running, err := d.Running(context.Background())
@@ -64,7 +63,7 @@ func TestDispatcherRunningAndMultiple(t *testing.T) {
 		}
 		return
 	}
-	if len(running) != 3 || running[0] != RuntimeMicrosandbox || running[1] != RuntimeTart || running[2] != RuntimeAgentVM {
+	if len(running) != 2 || running[0] != RuntimeMicrosandbox || running[1] != RuntimeAgentVM {
 		t.Fatalf("Running = %v", running)
 	}
 	if _, err := d.SingleRunning(context.Background()); err == nil || !strings.Contains(err.Error(), "plusieurs runtimes codebox") {
@@ -73,16 +72,15 @@ func TestDispatcherRunningAndMultiple(t *testing.T) {
 }
 
 func TestDispatcherSingle(t *testing.T) {
-	// Tart is the "running" backend here only where it can actually run; on
+	// agent-vm is the "running" backend here only where it can actually run; on
 	// Windows the sweep is platform-gated, so the same intent uses microsandbox.
-	running := RuntimeTart
+	running := RuntimeAgentVM
 	if runtime.GOOS == "windows" {
 		running = RuntimeMicrosandbox
 	}
 	d := NewDispatcherWith(Config{}, map[Runtime]Backend{
 		RuntimeMicrosandbox: &fakeBackend{id: RuntimeMicrosandbox, running: running == RuntimeMicrosandbox},
-		RuntimeTart:         &fakeBackend{id: RuntimeTart, running: running == RuntimeTart},
-		RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
+		RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM, running: running == RuntimeAgentVM},
 	})
 	rt, err := d.SingleRunning(context.Background())
 	if err != nil || rt != running {
@@ -91,13 +89,12 @@ func TestDispatcherSingle(t *testing.T) {
 }
 
 // TestDispatcherSingleOnWindows exercises the platform-gated sweep without
-// rebuilding for Windows: with only microsandbox running and tart also present
-// in the map, the Windows sweep must report exactly one runtime.
+// rebuilding for Windows: with only microsandbox supported and agent-vm also
+// present in the map, the Windows sweep must report exactly one runtime.
 func TestDispatcherSingleOnWindows(t *testing.T) {
 	withGOOS(t, "windows")
 	d := NewDispatcherWith(Config{}, map[Runtime]Backend{
 		RuntimeMicrosandbox: &fakeBackend{id: RuntimeMicrosandbox, running: true},
-		RuntimeTart:         &fakeBackend{id: RuntimeTart, running: true},
 		RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM, running: true},
 	})
 	running, err := d.Running(context.Background())
@@ -114,41 +111,38 @@ func TestDispatcherSingleOnWindows(t *testing.T) {
 }
 
 func TestDispatcherStopAll(t *testing.T) {
-	// The set of runtimes actually swept is platform-gated: on Windows tart is
-	// invisible to stop, so it must not be marked stopped there.
+	// The set of runtimes actually swept is platform-gated: on Windows
+	// agent-vm is invisible to stop, so it must not be marked stopped there.
 	msb := &fakeBackend{id: RuntimeMicrosandbox, running: true}
-	tart := &fakeBackend{id: RuntimeTart, running: true}
 	avm := &fakeBackend{id: RuntimeAgentVM, running: true}
 	d := NewDispatcherWith(Config{}, map[Runtime]Backend{
 		RuntimeMicrosandbox: msb,
-		RuntimeTart:         tart,
 		RuntimeAgentVM:      avm,
 	})
 	if err := d.StopAll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.GOOS == "windows" {
-		if !msb.stopped || tart.stopped || avm.stopped {
-			t.Fatalf("windows: msb=%v tart=%v avm=%v (want msb stopped, others untouched)", msb.stopped, tart.stopped, avm.stopped)
+		if !msb.stopped || avm.stopped {
+			t.Fatalf("windows: msb=%v avm=%v (want msb stopped, agent-vm untouched)", msb.stopped, avm.stopped)
 		}
 		return
 	}
-	if !msb.stopped || !tart.stopped || !avm.stopped {
+	if !msb.stopped || !avm.stopped {
 		t.Fatalf("expected all running backends to be stopped")
 	}
 }
 
 func TestDispatcherPrepareNoConflict(t *testing.T) {
 	// Use the running backend that is actually visible to the sweep: on Windows
-	// tart is not probed, so the "no conflict" intent is exercised with msb.
-	running := RuntimeTart
+	// agent-vm is not probed, so the "no conflict" intent is exercised with msb.
+	running := RuntimeAgentVM
 	if runtime.GOOS == "windows" {
 		running = RuntimeMicrosandbox
 	}
 	d := NewDispatcherWith(Config{}, map[Runtime]Backend{
 		RuntimeMicrosandbox: &fakeBackend{id: RuntimeMicrosandbox, running: running == RuntimeMicrosandbox},
-		RuntimeTart:         &fakeBackend{id: RuntimeTart, running: running == RuntimeTart},
-		RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
+		RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM, running: running == RuntimeAgentVM},
 	})
 	if err := d.Prepare(context.Background(), running); err != nil {
 		t.Fatalf("Prepare: %v", err)
@@ -159,7 +153,7 @@ func TestDispatcherPrepareRefusesConflict(t *testing.T) {
 	if isTerminal(os.Stdin) {
 		t.Skip("stdin is a TTY; the non-interactive refusal path is not testable here")
 	}
-	// On Windows tart is invisible to the sweep, so there is no conflict to
+	// On Windows agent-vm is invisible to the sweep, so there is no conflict to
 	// refuse; that platform-gated behavior is covered by the windows-specific
 	// test above. Here we want the conflict path, which only exists off Windows.
 	if runtime.GOOS == "windows" {
@@ -167,10 +161,9 @@ func TestDispatcherPrepareRefusesConflict(t *testing.T) {
 	}
 	d := NewDispatcherWith(Config{}, map[Runtime]Backend{
 		RuntimeMicrosandbox: &fakeBackend{id: RuntimeMicrosandbox, running: true},
-		RuntimeTart:         &fakeBackend{id: RuntimeTart},
 		RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
 	})
-	err := d.Prepare(context.Background(), RuntimeTart)
+	err := d.Prepare(context.Background(), RuntimeAgentVM)
 	if err == nil || !strings.Contains(err.Error(), "déjà en cours d'exécution") {
 		t.Fatalf("expected conflict error, got %v", err)
 	}
@@ -182,7 +175,6 @@ func TestDispatcherCheckBackendModeProbesHealth(t *testing.T) {
 	// observable difference from the full-mode branch.
 	d := NewDispatcherWith(Config{}, map[Runtime]Backend{
 		RuntimeMicrosandbox: &fakeBackend{id: RuntimeMicrosandbox, running: true},
-		RuntimeTart:         &fakeBackend{id: RuntimeTart},
 		RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
 	})
 	if err := d.Check(context.Background(), nil); err == nil {
@@ -193,7 +185,6 @@ func TestDispatcherCheckBackendModeProbesHealth(t *testing.T) {
 func TestDispatcherCheckFullModeReportsVMState(t *testing.T) {
 	d := NewDispatcherWith(Config{Isolation: IsolationFull}, map[Runtime]Backend{
 		RuntimeMicrosandbox: &fakeBackend{id: RuntimeMicrosandbox, running: true},
-		RuntimeTart:         &fakeBackend{id: RuntimeTart},
 		RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
 	})
 	if err := d.Check(context.Background(), nil); err != nil {
@@ -234,7 +225,6 @@ func TestDispatcherCheckReportsConfiguredPortReachability(t *testing.T) {
 	}
 	d := NewDispatcherWith(cfg, map[Runtime]Backend{
 		RuntimeMicrosandbox: &fakeBackend{id: RuntimeMicrosandbox, running: true},
-		RuntimeTart:         &fakeBackend{id: RuntimeTart},
 		RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
 	})
 	var out string
@@ -266,7 +256,6 @@ func TestDispatcherCheckProbesPortsEvenWhenHealthFails(t *testing.T) {
 	}
 	d := NewDispatcherWith(cfg, map[Runtime]Backend{
 		RuntimeMicrosandbox: &fakeBackend{id: RuntimeMicrosandbox, running: true},
-		RuntimeTart:         &fakeBackend{id: RuntimeTart},
 		RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
 	})
 	var out string
@@ -282,11 +271,10 @@ func TestDispatcherCheckProbesPortsEvenWhenHealthFails(t *testing.T) {
 
 func TestDispatcherCheckDoesNotProbePortsOnOtherRuntimes(t *testing.T) {
 	// The configured port mappings describe Microsandbox host-loopback
-	// forwards. On Tart the agent connects to the VM IP directly and on
-	// agent-vm forwarding is dynamic, so a localhost probe there would hit
-	// an unrelated service and report a forward that does not exist.
-	// Tart is macOS-only, so the sweep is pointed at darwin to keep the
-	// tart path under test on every host (including the Windows CI leg).
+	// forwards. On agent-vm forwarding is dynamic, so a localhost probe there
+	// would hit an unrelated service and report a forward that does not exist.
+	// agent-vm is macOS/Linux only, so the sweep is pointed at darwin to keep
+	// the path under test on every host (including the Windows CI leg).
 	withGOOS(t, "darwin")
 	dead := freeLocalPort(t)
 	cfg := Config{
@@ -296,8 +284,7 @@ func TestDispatcherCheckDoesNotProbePortsOnOtherRuntimes(t *testing.T) {
 	}
 	d := NewDispatcherWith(cfg, map[Runtime]Backend{
 		RuntimeMicrosandbox: &fakeBackend{id: RuntimeMicrosandbox},
-		RuntimeTart:         &fakeBackend{id: RuntimeTart, running: true},
-		RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
+		RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM, running: true},
 	})
 	var out string
 	var checkErr error
@@ -305,10 +292,10 @@ func TestDispatcherCheckDoesNotProbePortsOnOtherRuntimes(t *testing.T) {
 		checkErr = d.Check(context.Background(), nil)
 	})
 	if checkErr != nil {
-		t.Fatalf("tart check failed: %v", checkErr)
+		t.Fatalf("agent-vm check failed: %v", checkErr)
 	}
 	if strings.Contains(out, "redirection du poste") || strings.Contains(out, "joignable (") {
-		t.Fatalf("port probe must not run on tart: %q", out)
+		t.Fatalf("port probe must not run on agent-vm: %q", out)
 	}
 }
 
@@ -363,7 +350,6 @@ func TestDispatcherCheckProbesOnlyAppliedPortMappings(t *testing.T) {
 				{Host: uint16(DefaultPort), Guest: uint16(DefaultPort)},
 			},
 		},
-		RuntimeTart:    &fakeBackend{id: RuntimeTart},
 		RuntimeAgentVM: &fakeBackend{id: RuntimeAgentVM},
 	})
 	var out string
@@ -422,7 +408,6 @@ func TestDispatcherCheckPortProbeBudgetBoundsStalledChecks(t *testing.T) {
 			fakeBackend: fakeBackend{id: RuntimeMicrosandbox, running: true},
 			applied:     mappings,
 		},
-		RuntimeTart:    &fakeBackend{id: RuntimeTart},
 		RuntimeAgentVM: &fakeBackend{id: RuntimeAgentVM},
 	})
 	start := time.Now()
@@ -459,7 +444,6 @@ func TestDispatcherCheckSkipsPortProbesWhenAppliedMappingsUnreadable(t *testing.
 			fakeBackend: fakeBackend{id: RuntimeMicrosandbox, running: true},
 			appliedErr:  errors.New("sandbox api unavailable"),
 		},
-		RuntimeTart:    &fakeBackend{id: RuntimeTart},
 		RuntimeAgentVM: &fakeBackend{id: RuntimeAgentVM},
 	})
 	var out string
@@ -496,7 +480,6 @@ func TestDispatcherCheckReportsStaleForwardAfterLastMappingRemoved(t *testing.T)
 				{Host: uint16(DefaultPort), Guest: uint16(DefaultPort)},
 			},
 		},
-		RuntimeTart:    &fakeBackend{id: RuntimeTart},
 		RuntimeAgentVM: &fakeBackend{id: RuntimeAgentVM},
 	})
 	var out string
@@ -536,7 +519,6 @@ func TestDispatcherCheckTreatsRedirectAnswerAsReachable(t *testing.T) {
 	}
 	d := NewDispatcherWith(cfg, map[Runtime]Backend{
 		RuntimeMicrosandbox: &fakeBackend{id: RuntimeMicrosandbox, running: true},
-		RuntimeTart:         &fakeBackend{id: RuntimeTart},
 		RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
 	})
 	var out string
@@ -557,7 +539,6 @@ func TestDispatcherCheckDoesNotProbeLegacyPortRange(t *testing.T) {
 	// check must stay quiet about them: they are defaults, not choices.
 	d := NewDispatcherWith(Config{Isolation: IsolationFull}, map[Runtime]Backend{
 		RuntimeMicrosandbox: &fakeBackend{id: RuntimeMicrosandbox, running: true},
-		RuntimeTart:         &fakeBackend{id: RuntimeTart},
 		RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
 	})
 	var out string
@@ -575,10 +556,11 @@ func TestDispatcherCheckDoesNotProbeLegacyPortRange(t *testing.T) {
 
 type fakeConcurrentMSBBackend struct {
 	fakeBackend
-	own        string
-	running    []string
-	portsByIns map[string][]PortMapping
-	portsErr   error
+	own              string
+	running          []string
+	stoppedInstances []string
+	portsByIns       map[string][]PortMapping
+	portsErr         error
 }
 
 func (f *fakeConcurrentMSBBackend) InstanceName() string { return f.own }
@@ -587,7 +569,10 @@ func (f *fakeConcurrentMSBBackend) RunningInstances(context.Context) ([]string, 
 	return append([]string(nil), f.running...), nil
 }
 
-func (f *fakeConcurrentMSBBackend) StopInstance(context.Context, string) error { return nil }
+func (f *fakeConcurrentMSBBackend) StopInstance(_ context.Context, name string) error {
+	f.stoppedInstances = append(f.stoppedInstances, name)
+	return nil
+}
 
 func (f *fakeConcurrentMSBBackend) InstancePortMappings(_ context.Context, name string) ([]PortMapping, error) {
 	if f.portsErr != nil {
@@ -631,7 +616,6 @@ func TestDispatcherPrepareConcurrentMicrosandboxProjects(t *testing.T) {
 		}
 		d := NewDispatcherWith(cfg, map[Runtime]Backend{
 			RuntimeMicrosandbox: msb,
-			RuntimeTart:         &fakeBackend{id: RuntimeTart},
 			RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
 		})
 		if err := d.Prepare(context.Background(), RuntimeMicrosandbox); err != nil {
@@ -652,7 +636,6 @@ func TestDispatcherPrepareConcurrentMicrosandboxProjects(t *testing.T) {
 		}
 		d := NewDispatcherWith(cfg, map[Runtime]Backend{
 			RuntimeMicrosandbox: msb,
-			RuntimeTart:         &fakeBackend{id: RuntimeTart},
 			RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
 		})
 		if err := d.Prepare(context.Background(), RuntimeMicrosandbox); err != nil {
@@ -660,30 +643,131 @@ func TestDispatcherPrepareConcurrentMicrosandboxProjects(t *testing.T) {
 		}
 	})
 
-	t.Run("overlapping host ports report conflicting instance and port range", func(t *testing.T) {
+	t.Run("two default full-mode Microsandbox projects run concurrently without port conflict", func(t *testing.T) {
 		legacyPorts := make([]PortMapping, 0, 11)
 		for p := uint16(3000); p <= 3010; p++ {
 			legacyPorts = append(legacyPorts, PortMapping{Host: p, Guest: p})
 		}
 		msb := &fakeConcurrentMSBBackend{
 			fakeBackend: fakeBackend{id: RuntimeMicrosandbox},
+			own:         "cb-proj-b-22222",
 			running:     []string{"cb-proj-a-11111"},
 			portsByIns: map[string][]PortMapping{
 				"cb-proj-a-11111": legacyPorts,
 			},
 		}
-		cfg := Config{Isolation: IsolationFull} // !PortsConfigured -> legacy 3000-3010
+		cfg := Config{Isolation: IsolationFull} // default: no preview ports configured
 		d := NewDispatcherWith(cfg, map[Runtime]Backend{
 			RuntimeMicrosandbox: msb,
-			RuntimeTart:         &fakeBackend{id: RuntimeTart},
 			RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
 		})
+		if err := d.Prepare(context.Background(), RuntimeMicrosandbox); err != nil {
+			t.Fatalf("Prepare for default full-mode Microsandbox project must not collide with another running project, got: %v", err)
+		}
+	})
+
+	t.Run("overlapping host ports report conflicting instance, project name, and port range", func(t *testing.T) {
+		explicitPorts := make([]PortMapping, 0, 11)
+		for p := uint16(3000); p <= 3010; p++ {
+			explicitPorts = append(explicitPorts, PortMapping{Host: p, Guest: p})
+		}
+		msb := &fakeConcurrentMSBBackend{
+			fakeBackend: fakeBackend{id: RuntimeMicrosandbox},
+			own:         "cb-proj-b-22222",
+			running:     []string{"cb-proj-a-11111"},
+			portsByIns: map[string][]PortMapping{
+				"cb-proj-a-11111": explicitPorts,
+			},
+		}
+		cfg := Config{
+			Isolation:       IsolationFull,
+			PortsConfigured: true,
+			Ports:           explicitPorts,
+		}
+		d := NewDispatcherWith(cfg, map[Runtime]Backend{
+			RuntimeMicrosandbox: msb,
+			RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
+		})
+		d.ProjectName = "mon-projet"
 		err := d.Prepare(context.Background(), RuntimeMicrosandbox)
 		if err == nil {
 			t.Fatal("Prepare must reject overlapping host ports")
 		}
 		if !strings.Contains(err.Error(), "cb-proj-a-11111") || !strings.Contains(err.Error(), "3000-3010") || !strings.Contains(err.Error(), "codebox ports") {
 			t.Fatalf("unexpected port conflict message: %v", err)
+		}
+		if !strings.Contains(err.Error(), "mon-projet") || strings.Contains(err.Error(), "démarrer microsandbox") {
+			t.Fatalf("conflict error must name the project instead of microsandbox: %v", err)
+		}
+	})
+
+	t.Run("ConfirmStopConflict uses project name and stops conflicting instance only when confirmed", func(t *testing.T) {
+		msb := &fakeConcurrentMSBBackend{
+			fakeBackend: fakeBackend{id: RuntimeMicrosandbox},
+			own:         "cb-proj-b-22222",
+			running:     []string{"cb-proj-a-11111"},
+			portsByIns: map[string][]PortMapping{
+				"cb-proj-a-11111": {{Host: 3000, Guest: 3000}},
+			},
+		}
+		cfg := Config{
+			Isolation:       IsolationFull,
+			PortsConfigured: true,
+			Ports:           []PortMapping{{Host: 3000, Guest: 3000}},
+		}
+		d := NewDispatcherWith(cfg, map[Runtime]Backend{
+			RuntimeMicrosandbox: msb,
+			RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
+		})
+		d.ProjectName = "mon-app"
+
+		var gotTitle, gotDesc string
+		d.ConfirmStopConflict = func(title, desc string) (bool, error) {
+			gotTitle, gotDesc = title, desc
+			return false, nil
+		}
+		err := d.Prepare(context.Background(), RuntimeMicrosandbox)
+		if err == nil || !strings.Contains(err.Error(), "cb-proj-a-11111") {
+			t.Fatalf("declined confirm must keep conflict running, got: %v", err)
+		}
+		if len(msb.stoppedInstances) != 0 {
+			t.Fatalf("declined confirm must not stop conflicting instance: stopped=%v", msb.stoppedInstances)
+		}
+		if !strings.Contains(gotTitle, "mon-app") || strings.Contains(gotTitle, "microsandbox") {
+			t.Fatalf("confirm title must name project instead of microsandbox, got %q", gotTitle)
+		}
+		if !strings.Contains(gotDesc, "cb-proj-a-11111") || !strings.Contains(gotDesc, "3000") {
+			t.Fatalf("confirm description must name conflicting instance and port, got %q", gotDesc)
+		}
+
+		// Aborting/erroring confirmation propagates the error without stopping anything.
+		abortErr := errors.New("aborted")
+		d.ConfirmStopConflict = func(string, string) (bool, error) { return false, abortErr }
+		if err := d.Prepare(context.Background(), RuntimeMicrosandbox); !errors.Is(err, abortErr) {
+			t.Fatalf("confirm error = %v, want %v", err, abortErr)
+		}
+		if len(msb.stoppedInstances) != 0 {
+			t.Fatalf("errored confirm must not stop conflicting instance: stopped=%v", msb.stoppedInstances)
+		}
+
+		// Confirming stops the conflicting instance and succeeds.
+		d.ConfirmStopConflict = func(string, string) (bool, error) { return true, nil }
+		if err := d.Prepare(context.Background(), RuntimeMicrosandbox); err != nil {
+			t.Fatalf("confirmed stop must succeed, got: %v", err)
+		}
+		if len(msb.stoppedInstances) != 1 || msb.stoppedInstances[0] != "cb-proj-a-11111" {
+			t.Fatalf("confirmed stop must stop cb-proj-a-11111, got stopped=%v", msb.stoppedInstances)
+		}
+	})
+
+	t.Run("isTerminal rejects /dev/null", func(t *testing.T) {
+		devNull, err := os.Open(os.DevNull)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = devNull.Close() })
+		if isTerminal(devNull) {
+			t.Fatal("isTerminal(/dev/null) = true, want false")
 		}
 	})
 
@@ -700,7 +784,6 @@ func TestDispatcherPrepareConcurrentMicrosandboxProjects(t *testing.T) {
 		}
 		d := NewDispatcherWith(cfg, map[Runtime]Backend{
 			RuntimeMicrosandbox: msb,
-			RuntimeTart:         &fakeBackend{id: RuntimeTart},
 			RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
 		})
 		err := d.Prepare(context.Background(), RuntimeMicrosandbox)
@@ -719,16 +802,15 @@ func TestDispatcherPrepareConcurrentMicrosandboxProjects(t *testing.T) {
 				"cb-proj-a-11111": nil,
 			},
 		}
-		tart := &fakeConcurrentMSBBackend{
-			fakeBackend: fakeBackend{id: RuntimeTart},
+		avm := &fakeConcurrentMSBBackend{
+			fakeBackend: fakeBackend{id: RuntimeAgentVM},
 			own:         "opencode-cb-proj-a-11111",
 		}
 		d := NewDispatcherWith(Config{Isolation: IsolationFull, PortsConfigured: true}, map[Runtime]Backend{
 			RuntimeMicrosandbox: msb,
-			RuntimeTart:         tart,
-			RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
+			RuntimeAgentVM:      avm,
 		})
-		err := d.Prepare(context.Background(), RuntimeTart)
+		err := d.Prepare(context.Background(), RuntimeAgentVM)
 		if err == nil || !strings.Contains(err.Error(), "cb-proj-a-11111") {
 			t.Fatalf("expected same-project cross-runtime conflict, got %v", err)
 		}
@@ -752,7 +834,6 @@ func TestDispatcherPrepareConcurrentMicrosandboxProjects(t *testing.T) {
 		}
 		d := NewDispatcherWith(cfg, map[Runtime]Backend{
 			RuntimeMicrosandbox: msb,
-			RuntimeTart:         &fakeBackend{id: RuntimeTart},
 			RuntimeAgentVM:      &fakeBackend{id: RuntimeAgentVM},
 		})
 		// Non-recreating Prepare (start/restart) must detect the persisted 8080 collision.
@@ -787,7 +868,6 @@ func TestDispatcherPrepareConcurrentMicrosandboxProjects(t *testing.T) {
 		}
 		d := NewDispatcherWith(cfg, map[Runtime]Backend{
 			RuntimeMicrosandbox: msb,
-			RuntimeTart:         &fakeBackend{id: RuntimeTart},
 			RuntimeAgentVM:      idleAgentVM,
 		})
 		if err := d.Prepare(context.Background(), RuntimeMicrosandbox); err != nil {
@@ -801,7 +881,7 @@ func TestDispatcherPrepareConcurrentMicrosandboxProjects(t *testing.T) {
 		}
 	})
 
-	t.Run("AgentVM preview port 3000 conflicts with default full-mode Microsandbox", func(t *testing.T) {
+	t.Run("AgentVM preview port 3000 allows default full-mode Microsandbox but conflicts when 3000 is published", func(t *testing.T) {
 		withGOOS(t, "darwin")
 		msb := &fakeConcurrentMSBBackend{
 			fakeBackend: fakeBackend{id: RuntimeMicrosandbox},
@@ -815,15 +895,26 @@ func TestDispatcherPrepareConcurrentMicrosandboxProjects(t *testing.T) {
 				"opencode-cb-proj-b-22222": {{Host: 3000, Guest: 3000}},
 			},
 		}
-		// Full mode with !PortsConfigured -> requests legacy 3000-3010 (not 4096).
-		d := NewDispatcherWith(Config{Isolation: IsolationFull}, map[Runtime]Backend{
+		// Default full mode publishes no preview ports -> no conflict.
+		dDefault := NewDispatcherWith(Config{Isolation: IsolationFull}, map[Runtime]Backend{
 			RuntimeMicrosandbox: msb,
-			RuntimeTart:         &fakeBackend{id: RuntimeTart},
 			RuntimeAgentVM:      previewAgentVM,
 		})
-		err := d.Prepare(context.Background(), RuntimeMicrosandbox)
+		if err := dDefault.Prepare(context.Background(), RuntimeMicrosandbox); err != nil {
+			t.Fatalf("default full-mode Microsandbox (no preview ports) must not conflict with AgentVM on 3000: %v", err)
+		}
+		// When project explicitly publishes port 3000, Prepare must detect the conflict.
+		dExplicit := NewDispatcherWith(Config{
+			Isolation:       IsolationFull,
+			PortsConfigured: true,
+			Ports:           []PortMapping{{Host: 3000, Guest: 3000}},
+		}, map[Runtime]Backend{
+			RuntimeMicrosandbox: msb,
+			RuntimeAgentVM:      previewAgentVM,
+		})
+		err := dExplicit.Prepare(context.Background(), RuntimeMicrosandbox)
 		if err == nil || !strings.Contains(err.Error(), "opencode-cb-proj-b-22222") || !strings.Contains(err.Error(), "3000") {
-			t.Fatalf("AgentVM listening on preview port 3000 must conflict with default full-mode Microsandbox, got %v", err)
+			t.Fatalf("AgentVM listening on preview port 3000 must conflict when Microsandbox publishes 3000, got %v", err)
 		}
 	})
 }

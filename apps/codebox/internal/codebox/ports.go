@@ -11,16 +11,16 @@ func ValidatePortMappings(ports []PortMapping) error {
 	seen := make(map[uint16]bool, len(ports))
 	for _, p := range ports {
 		if p.Host == 0 || p.Guest == 0 {
-			return fmt.Errorf("les ports hôte et invité doivent être compris entre 1 et 65535")
+			return fmt.Errorf("les ports du poste et de la sandbox doivent être compris entre 1 et 65535")
 		}
 		if p.Host == DefaultPort {
-			return fmt.Errorf("le port hôte %d est réservé au backend OpenCode", DefaultPort)
+			return fmt.Errorf("le port du poste %d est réservé au backend OpenCode", DefaultPort)
 		}
 		if p.Guest == DefaultPort {
-			return fmt.Errorf("le port invité %d est réservé au backend OpenCode", DefaultPort)
+			return fmt.Errorf("le port de la sandbox %d est réservé au backend OpenCode", DefaultPort)
 		}
 		if seen[p.Host] {
-			return fmt.Errorf("le port hôte %d est mappé plusieurs fois", p.Host)
+			return fmt.Errorf("le port du poste %d est mappé plusieurs fois", p.Host)
 		}
 		seen[p.Host] = true
 	}

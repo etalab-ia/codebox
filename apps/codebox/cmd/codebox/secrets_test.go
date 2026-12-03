@@ -136,7 +136,7 @@ func TestProjectSecretsImportCLIIsPreviewFirstAndNeverPrintsValues(t *testing.T)
 			t.Fatalf("preview: code=%d err=%v", code, err)
 		}
 	})
-	if strings.Contains(output, secret) || strings.Contains(output, "$LITERAL") || !strings.Contains(output, "API_KEY") || !strings.Contains(output, "Aperçu uniquement") {
+	if strings.Contains(output, secret) || strings.Contains(output, "$LITERAL") || !strings.Contains(output, "API_KEY") || !strings.Contains(output, "Preview uniquement") {
 		t.Fatalf("preview leaked values or omitted names (output=%q)", output)
 	}
 	if len(store.values) != 0 {
@@ -219,7 +219,7 @@ func TestProjectSecretsApplyRefusesSourceChangedAfterPreview(t *testing.T) {
 		projectSecretsTTYFn, projectSecretsStateDirFn, projectSecretsCredentialStoreFn, projectSecretsStoreFactoryFn, projectSecretsConfirmFn = originalTTY, originalState, originalCredential, originalFactory, originalConfirm
 	})
 	code, err := projectSecretsImportCmd([]string{"--root", root, "--profile", "development", "--file", ".env", "--apply"})
-	if code != 1 || err == nil || !strings.Contains(err.Error(), "changé après l'aperçu") {
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "changé après la preview") {
 		t.Fatalf("source change must invalidate preview: code=%d err=%v", code, err)
 	}
 	if len(store.values) != 0 {

@@ -67,7 +67,7 @@ func (m *MicrosandboxRuntime) validateExistingGitHubPublicationPolicy(ctx contex
 		return fmt.Errorf("impossible de lire le marqueur du flux de travail GitHub de la sandbox (code %d) : %s", code, strings.TrimSpace(stderr))
 	}
 	if strings.TrimSpace(marker) != m.cfg.GitHubRemote.URL {
-		return fmt.Errorf("le flux de travail GitHub de la sandbox est initialisé pour une autre origine ; exportez les modifications de la sandbox et examinez le changement de dépôt distant avant de recréer la sandbox")
+		return fmt.Errorf("le flux de travail GitHub de la sandbox est initialisé pour une autre origine ; exportez les modifications de la sandbox et examinez le changement de repo distant avant de recréer la sandbox")
 	}
 	origin, err := m.guestOutput(ctx, "git remote get-url origin")
 	if err != nil {
@@ -79,7 +79,7 @@ func (m *MicrosandboxRuntime) validateExistingGitHubPublicationPolicy(ctx contex
 	}
 	policy, err := m.guestOutput(ctx, "git config --local --get codebox.github-workflow-snapshot-policy")
 	if err != nil || strings.TrimSpace(policy) != "remote-only-v1" {
-		return fmt.Errorf("GitHub : cet environnement a été préparé avec une ancienne règle qui pouvait inclure des fichiers locaux dans les commits publiables. Aucun historique n’a été réécrit. Retirez l’accès GitHub avec 'codebox bindings revoke github' pour reprendre sans publication, puis récupérez les modifications non commitées avec 'codebox workspace apply'. Avant toute recréation, sauvegardez aussi les commits de l’invité : workspace apply ne les récupère pas")
+		return fmt.Errorf("GitHub : cet environnement a été préparé avec une ancienne règle qui pouvait inclure des fichiers locaux dans les commits publiables. Aucun historique n’a été réécrit. Retirez l’accès GitHub avec 'codebox bindings revoke github' pour reprendre sans publication, puis récupérez les modifications non commitées avec 'codebox workspace apply'. Avant toute recréation, sauvegardez aussi les commits de la sandbox : workspace apply ne les récupère pas")
 	}
 	return nil
 }
@@ -95,13 +95,13 @@ func (m *MicrosandboxRuntime) configureGitHubWorkspace(ctx context.Context, bind
 		return fmt.Errorf("l'association GitHub est approuvée mais le projet n'a pas d'origine github.com prise en charge ; configurez l'origine ou révoquez l'association GitHub")
 	}
 	if err := m.guestShell(ctx, githubCLIInstallScript()); err != nil {
-		return fmt.Errorf("l'installation du CLI GitHub épinglé dans la sandbox a échoué : %w", err)
+		return fmt.Errorf("l'installation du CLI GitHub pinné dans la sandbox a échoué : %w", err)
 	}
 
 	marker, markerErr := m.guestOutput(ctx, "git config --local --get codebox.github-workflow-origin")
 	if markerErr == nil {
 		if strings.TrimSpace(marker) != m.cfg.GitHubRemote.URL {
-			return fmt.Errorf("le flux de travail GitHub de la sandbox est initialisé pour une autre origine ; exportez les modifications de la sandbox et examinez le changement de dépôt distant avant de recréer la sandbox")
+			return fmt.Errorf("le flux de travail GitHub de la sandbox est initialisé pour une autre origine ; exportez les modifications de la sandbox et examinez le changement de repo distant avant de recréer la sandbox")
 		}
 		origin, err := m.guestOutput(ctx, "git remote get-url origin")
 		if err != nil {
@@ -113,7 +113,7 @@ func (m *MicrosandboxRuntime) configureGitHubWorkspace(ctx context.Context, bind
 		}
 		policy, err := m.guestOutput(ctx, "git config --local --get codebox.github-workflow-snapshot-policy")
 		if err != nil || strings.TrimSpace(policy) != "remote-only-v1" {
-			return fmt.Errorf("GitHub : cet environnement a été préparé avec une ancienne règle qui pouvait inclure des fichiers locaux dans les commits publiables. Aucun historique n’a été réécrit. Retirez l’accès GitHub avec 'codebox bindings revoke github' pour reprendre sans publication, puis récupérez les modifications non commitées avec 'codebox workspace apply'. Avant toute recréation, sauvegardez aussi les commits de l’invité : workspace apply ne les récupère pas")
+			return fmt.Errorf("GitHub : cet environnement a été préparé avec une ancienne règle qui pouvait inclure des fichiers locaux dans les commits publiables. Aucun historique n’a été réécrit. Retirez l’accès GitHub avec 'codebox bindings revoke github' pour reprendre sans publication, puis récupérez les modifications non commitées avec 'codebox workspace apply'. Avant toute recréation, sauvegardez aussi les commits de la sandbox : workspace apply ne les récupère pas")
 		}
 		return nil
 	}
@@ -121,16 +121,16 @@ func (m *MicrosandboxRuntime) configureGitHubWorkspace(ctx context.Context, bind
 	if origin, err := m.guestOutput(ctx, "git remote get-url origin"); err == nil && strings.TrimSpace(origin) != "" {
 		parsed, parseErr := ParseGitHubRemote(strings.TrimSpace(origin))
 		if parseErr != nil || parsed.URL != m.cfg.GitHubRemote.URL {
-			return fmt.Errorf("la sandbox a déjà un dépôt distant d'origine différent ; examinez-le avant d'activer le flux de travail GitHub")
+			return fmt.Errorf("la sandbox a déjà un repo distant d'origine différent ; examinez-le avant d'activer le flux de travail GitHub")
 		}
-		return fmt.Errorf("la sandbox a un dépôt distant d'origine mais aucun marqueur de flux de travail GitHub codebox ; refus de réinitialiser son historique de branches")
+		return fmt.Errorf("la sandbox a un repo distant d'origine mais aucun marqueur de flux de travail GitHub codebox ; refus de réinitialiser son historique de branches")
 	}
 	remotes, err := m.guestOutput(ctx, "git remote")
 	if err != nil {
-		return fmt.Errorf("impossible d'inspecter les dépôts distants Git de la sandbox : %w", err)
+		return fmt.Errorf("impossible d'inspecter les repos distants Git de la sandbox : %w", err)
 	}
 	if strings.TrimSpace(remotes) != "" {
-		return fmt.Errorf("la sandbox a un dépôt distant sans origine ; examinez sa configuration Git avant d'activer le flux de travail GitHub")
+		return fmt.Errorf("la sandbox a un repo distant sans origine ; examinez sa configuration Git avant d'activer le flux de travail GitHub")
 	}
 
 	// Validate the stored token and distinct permission layers before changing
@@ -143,21 +143,21 @@ func (m *MicrosandboxRuntime) configureGitHubWorkspace(ctx context.Context, bind
 	}
 	branchOutput, err := m.guestOutput(ctx, "GH_PROMPT_DISABLED=1 gh repo view "+shellQuote(m.cfg.GitHubRemote.Repo)+" --json defaultBranchRef --jq .defaultBranchRef.name")
 	if err != nil {
-		return fmt.Errorf("le compte GitHub est authentifié mais ne peut pas lire %s ; vérifiez l'accès au dépôt et l'approbation de l'organisation", m.cfg.GitHubRemote.Repo)
+		return fmt.Errorf("le compte GitHub est authentifié mais ne peut pas lire %s ; vérifiez l'accès au repo et l'approbation de l'organisation", m.cfg.GitHubRemote.Repo)
 	}
 	baseBranch := strings.TrimSpace(branchOutput)
 	if baseBranch == "" || baseBranch == "null" {
-		return fmt.Errorf("le dépôt GitHub %s n'a pas de branche par défaut", m.cfg.GitHubRemote.Repo)
+		return fmt.Errorf("le repo GitHub %s n'a pas de branche par défaut", m.cfg.GitHubRemote.Repo)
 	}
 	if _, err := m.guestOutput(ctx, "git check-ref-format --branch "+shellQuote(baseBranch)); err != nil {
 		return fmt.Errorf("GitHub a renvoyé une branche par défaut invalide pour %s", m.cfg.GitHubRemote.Repo)
 	}
 	pushPermission, err := m.guestOutput(ctx, "GH_PROMPT_DISABLED=1 gh api "+shellQuote("repos/"+m.cfg.GitHubRemote.Repo)+" --jq '.permissions.push // false'")
 	if err != nil {
-		return fmt.Errorf("le compte GitHub peut lire %s mais son droit d'écriture n'a pas pu être vérifié ; vérifiez la portée du jeton et l'approbation de l'organisation", m.cfg.GitHubRemote.Repo)
+		return fmt.Errorf("le compte GitHub peut lire %s mais son droit d'écriture n'a pas pu être vérifié ; vérifiez la portée du token et l'approbation de l'organisation", m.cfg.GitHubRemote.Repo)
 	}
 	if strings.TrimSpace(pushPermission) != "true" {
-		return fmt.Errorf("le compte GitHub authentifié n'a pas de rôle de poussée sur %s ; accordez un accès en écriture au dépôt. Un jeton à granularité fine doit aussi avoir Contents: read/write et Pull requests: read/write", m.cfg.GitHubRemote.Repo)
+		return fmt.Errorf("le compte GitHub authentifié n'a pas de droits de push sur %s ; accordez un accès en écriture au repo. Un token à granularité fine doit aussi avoir Contents: read/write et Pull requests: read/write", m.cfg.GitHubRemote.Repo)
 	}
 	branch, err := GitHubBranchName(m.InstanceName())
 	if err != nil {
@@ -173,7 +173,7 @@ func (m *MicrosandboxRuntime) configureGitHubWorkspace(ctx context.Context, bind
 	if err := m.recordRecoveryBase(ctx); err != nil {
 		return err
 	}
-	fmt.Printf("Flux de travail GitHub de la sandbox prêt pour %s sur la branche %s. L'historique d'origine de la sandbox est conservé sur %s-snapshot-backup. Poussez les commits relus de la sandbox avec 'git push -u origin HEAD', puis ouvrez une PR en brouillon avec 'gh pr create --draft'.\n", m.cfg.GitHubRemote.Repo, branch, branch)
+	fmt.Printf("Flux de travail GitHub de la sandbox prêt pour %s sur la branche %s. L'historique d'origine de la sandbox est conservé sur %s-snapshot-backup. Pushez les commits relus de la sandbox avec 'git push -u origin HEAD', puis ouvrez une PR en draft avec 'gh pr create --draft'.\n", m.cfg.GitHubRemote.Repo, branch, branch)
 	return nil
 }
 

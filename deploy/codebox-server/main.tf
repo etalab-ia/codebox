@@ -56,8 +56,7 @@ variable "gateway_token_seed" {
 
 variable "proconnect_issuer" {
   type        = string
-  description = "ProConnect OIDC issuer, including /api/v2."
-  default     = "https://fca.integ01.dev-agentconnect.fr/api/v2"
+  description = "Explicit ProConnect OIDC issuer, including /api/v2 (sandbox or production)."
 }
 
 variable "proconnect_client_id" {
@@ -136,11 +135,12 @@ resource "scaleway_container" "gateway" {
   https_connections_only  = true
 
   environment_variables = {
-    GATEWAY_PUBLIC_URL      = var.gateway_public_url
-    PROCONNECT_ISSUER       = var.proconnect_issuer
-    SCW_PROJECT_ID          = var.project_id
-    SCW_REGION              = var.region
-    GATEWAY_ALLOWED_SIRETS  = var.allowed_sirets
+    GATEWAY_PUBLIC_URL     = var.gateway_public_url
+    PROCONNECT_ISSUER      = var.proconnect_issuer
+    SCW_PROJECT_ID         = var.project_id
+    SCW_REGION             = var.region
+    GATEWAY_ALLOWED_SIRETS = var.allowed_sirets
+    TRUSTED_PROXY_HOPS     = "1"
   }
 
   secret_environment_variables = {

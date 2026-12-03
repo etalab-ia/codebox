@@ -697,7 +697,7 @@ func piPackageSourceIsRemote(source string) bool {
 func piDeclaredPathTargetFiles(root, settingsPath, kind, entry string) ([]string, error) {
 	declared := fmt.Sprintf("Pi %s %q déclaré", kind, entry)
 	if entry == "~" || strings.HasPrefix(entry, "~/") || strings.HasPrefix(entry, `~\`) {
-		return nil, fmt.Errorf("%s : un chemin relatif au dossier personnel ne peut pas être épinglé par contenu ; déplacez le fichier dans le projet", declared)
+		return nil, fmt.Errorf("%s : un chemin relatif au dossier personnel ne peut pas être pinné par contenu ; déplacez le fichier dans le projet", declared)
 	}
 	parent, isPattern := piExtensionPatternParent(entry)
 	target := parent
@@ -709,10 +709,10 @@ func piDeclaredPathTargetFiles(root, settingsPath, kind, entry string) ([]string
 		return nil, fmt.Errorf("%s: %w", declared, err)
 	}
 	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return nil, fmt.Errorf("%s : résout hors du projet ; seuls les chemins à l'intérieur du projet peuvent être épinglés par contenu", declared)
+		return nil, fmt.Errorf("%s : résout hors du projet ; seuls les chemins à l'intérieur du projet peuvent être pinnés par contenu", declared)
 	}
 	if isPattern && rel == "." {
-		return nil, fmt.Errorf("%s : un motif ancré à la racine du projet correspond à trop de fichiers pour être épinglé par contenu ; listez les fichiers explicitement", declared)
+		return nil, fmt.Errorf("%s : un motif ancré à la racine du projet correspond à trop de fichiers pour être pinné par contenu ; listez les fichiers explicitement", declared)
 	}
 	abs, err := confinedProjectPath(root, rel)
 	if os.IsNotExist(err) {

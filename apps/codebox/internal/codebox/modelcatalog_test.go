@@ -49,8 +49,8 @@ func TestCuratedAlbertModelDefaultsAndIDs(t *testing.T) {
 	if len(models) != 5 {
 		t.Fatalf("curated model count = %d, want 5", len(models))
 	}
-	if models[4].Ref() != MinistralSmallModelRef || models[4].ID != "ministral-3-8b-instruct-2512" || models[4].Default {
-		t.Fatalf("Ministral small-model choice = %+v", models[4])
+	if models[4].Ref() != "albert/ministral-3-8b" || models[4].ID != "ministral-3-8b-instruct-2512" || models[4].Default {
+		t.Fatalf("Ministral curated choice = %+v", models[4])
 	}
 	var defaults []string
 	for _, model := range models {

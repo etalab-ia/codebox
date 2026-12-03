@@ -23,8 +23,6 @@ var legacyEnvKeyMap = map[string]string{
 	"WORKSPACE_DIR":            "workspace_dir",
 	"PROJECT_DIR":              "workspace_dir", // deprecated alias
 	"OPENCODE_SERVER_USERNAME": "username",
-	"TART_IMAGE":               "tart_image",
-	"TART_MTU":                 "tart_mtu",
 	"AGENT_VM_TEMPLATE":        "agent_vm_template",
 	"AGENT_VM_VM":              "agent_vm_vm",
 	"AGENT_VM_IMAGE":           "agent_vm_image",
@@ -86,7 +84,7 @@ func ImportLegacyDotenv(content string) LegacyImport {
 		}
 		if isCredentialKey(k) {
 			if imp.CredentialAdvice == "" {
-				imp.CredentialAdvice = fmt.Sprintf("%s est un identifiant ; importez-le explicitement dans le magasin d'identifiants (auth add), jamais dans un fichier géré", k)
+				imp.CredentialAdvice = fmt.Sprintf("%s est un identifiant ; importez-le explicitement dans le trousseau (auth add), jamais dans un fichier géré", k)
 			}
 			continue
 		}

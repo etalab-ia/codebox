@@ -478,7 +478,7 @@ func TestVerifyProjectSkillsRejectsDuplicateDiscovery(t *testing.T) {
 	m := NewMicrosandboxRuntime(Config{ProjectSkills: []SkillPackage{{Name: "rgaa"}}})
 	m.Client = client
 	err := m.verifyProjectSkills(context.Background())
-	if err == nil || !strings.Contains(err.Error(), `signale le skill épinglé "rgaa" plus d'une fois`) {
+	if err == nil || !strings.Contains(err.Error(), `signale le skill pinné "rgaa" plus d'une fois`) {
 		t.Fatalf("duplicate discovery error = %v", err)
 	}
 }
@@ -1415,8 +1415,8 @@ func TestMSBCreateOptions(t *testing.T) {
 		t.Fatalf("workspace mount kind = %v, want Owned", ws.Kind())
 	}
 	for port := uint16(3000); port <= 3010; port++ {
-		if !hasMSBPortBinding(cfg.PortBindings, port, port) {
-			t.Fatalf("preview port %d missing: %v", port, cfg.PortBindings)
+		if hasMSBPortBinding(cfg.PortBindings, port, port) {
+			t.Fatalf("preview port %d must not be published by default: %v", port, cfg.PortBindings)
 		}
 	}
 	if !hasMSBPortBinding(cfg.PortBindings, uint16(DefaultPort), uint16(DefaultPort)) || cfg.Network == nil {
@@ -1440,9 +1440,8 @@ func TestMSBCreateOptions(t *testing.T) {
 }
 
 // TestMSBFullModeDoesNotPublishOpenCodeServerPort pins the P12 full-mode
-// boundary: the TUI runs in the guest, so no OpenCode server port should be
-// forwarded to the host. Development preview ports remain available on
-// loopback.
+// boundary and #562 on-demand preview ports: default full mode publishes
+// neither the OpenCode server port nor preview ports 3000-3010.
 func TestMSBFullModeDoesNotPublishOpenCodeServerPort(t *testing.T) {
 	spec := msbSandboxSpec{
 		Image:           msbImage,
@@ -1457,10 +1456,8 @@ func TestMSBFullModeDoesNotPublishOpenCodeServerPort(t *testing.T) {
 	if hasMSBPortBinding(cfg.PortBindings, uint16(DefaultPort), uint16(DefaultPort)) {
 		t.Fatalf("full mode must not forward the OpenCode server port %d: %v", DefaultPort, cfg.PortBindings)
 	}
-	for port := uint16(3000); port <= 3010; port++ {
-		if !hasMSBPortBinding(cfg.PortBindings, port, port) {
-			t.Fatalf("preview port %d missing from full-mode config: %v", port, cfg.PortBindings)
-		}
+	if len(cfg.PortBindings) != 0 {
+		t.Fatalf("default full mode must publish no preview ports until configured with codebox ports add: %v", cfg.PortBindings)
 	}
 }
 
@@ -2542,7 +2539,7 @@ func containsString(haystack []string, needle string) bool {
 // key is readable in the guest, and make clear that isolation backend is not
 // an escape hatch.
 func TestWarnUnprotectedRuntimeNamesTheRuntimeAndTheRisk(t *testing.T) {
-	for _, runtimeName := range []string{"Tart", "agent-vm"} {
+	for _, runtimeName := range []string{"agent-vm"} {
 		out := captureStderr(t, func() { warnUnprotectedRuntime(runtimeName) })
 		for _, want := range []string{runtimeName, "n'a pas d'injection de secrets", "identifiants d'inférence", "isolation backend comme complète"} {
 			if !strings.Contains(out, want) {

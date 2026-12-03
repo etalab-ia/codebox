@@ -64,6 +64,45 @@ func msbImageForMCPs(mcpIDs []string) string {
 	return msbImage
 }
 
+func msbImageForConfig(cfg Config, mcpIDs []string) string {
+	if len(browserMCPIDs(mcpIDs)) > 0 {
+		if cfg.BrowserImage != "" {
+			return cfg.BrowserImage
+		}
+		return msbBrowserImage
+	}
+	if cfg.GuestImage != "" {
+		return cfg.GuestImage
+	}
+	return msbImage
+}
+
+// ValidatePinnedImageRef verifies that an OCI image reference is pinned by a
+// lowercase sha256 digest and contains no whitespace or floating :latest tag.
+func ValidatePinnedImageRef(ref string) error {
+	if strings.ContainsAny(ref, " \t\r\n") {
+		return fmt.Errorf("ne doit pas contenir d'espaces")
+	}
+	idx := strings.LastIndex(ref, "@sha256:")
+	if idx <= 0 {
+		return fmt.Errorf("doit référencer une image épinglée par empreinte @sha256:... (reçu %q)", ref)
+	}
+	name := ref[:idx]
+	if strings.HasSuffix(name, ":latest") {
+		return fmt.Errorf("ne doit pas utiliser le tag flottant :latest (reçu %q)", ref)
+	}
+	digest := ref[idx+len("@sha256:"):]
+	if len(digest) != 64 {
+		return fmt.Errorf("doit contenir une empreinte sha256 de 64 caractères hexadécimaux (reçu %q)", ref)
+	}
+	for _, r := range digest {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+			return fmt.Errorf("doit contenir une empreinte sha256 hexadécimale en minuscules (reçu %q)", ref)
+		}
+	}
+	return nil
+}
+
 func browserGuestProfileRevision() string {
 	parts := []string{
 		msbBrowserImage,
@@ -154,7 +193,7 @@ func browserDevToolsStartScript() string {
 		"    attempt=0\n" +
 		"    until curl -fsS http://127.0.0.1:9222/json/version >/dev/null 2>&1; do\n" +
 		"      attempt=$((attempt + 1))\n" +
-		"      if [ \"$attempt\" -ge 30 ]; then echo \"le point de terminaison DevTools de Chromium dans la sandbox n'est pas devenu disponible\" >&2; exit 1; fi\n" +
+		"      if [ \"$attempt\" -ge 30 ]; then echo \"l'endpoint DevTools de Chromium dans la sandbox n'est pas devenu disponible\" >&2; exit 1; fi\n" +
 		"      sleep 1\n" +
 		"    done\n" +
 		"    ;;\n" +
@@ -170,14 +209,12 @@ func mustAsset(name string) string {
 }
 
 func msbPortMappings(isolation Isolation) map[uint16]uint16 {
-	ports := make(map[uint16]uint16, 12)
+	ports := make(map[uint16]uint16, 1)
 	// Full mode runs the TUI in the guest and has no OpenCode HTTP server.
 	// Keep the server port only for backend mode, where the host TUI attaches.
+	// Preview ports are published on demand via `codebox ports add` (#562).
 	if isolation == IsolationBackend {
 		ports[DefaultPort] = DefaultPort
-	}
-	for p := uint16(3000); p <= 3010; p++ {
-		ports[p] = p
 	}
 	return ports
 }
@@ -187,11 +224,7 @@ func msbProjectPortBindings(configured []PortMapping, portsConfigured bool, isol
 	if isolation == IsolationBackend {
 		bindings = append(bindings, msb.PortBinding{Bind: "127.0.0.1", HostPort: uint16(DefaultPort), GuestPort: uint16(DefaultPort)})
 	}
-	if !portsConfigured {
-		for p := uint16(3000); p <= 3010; p++ {
-			bindings = append(bindings, msb.PortBinding{Bind: "127.0.0.1", HostPort: p, GuestPort: p})
-		}
-	} else {
+	if portsConfigured {
 		for _, port := range configured {
 			bindings = append(bindings, msb.PortBinding{Bind: "127.0.0.1", HostPort: port.Host, GuestPort: port.Guest})
 		}
@@ -350,7 +383,7 @@ func msbCreateOptions(spec msbSandboxSpec) []msb.SandboxOption {
 		msb.WithRootDisk(msb.RootDisk.Managed(8 * 1024)),
 		msb.WithEnv(spec.Env),
 		msb.WithMounts(msbWorkspaceMounts(spec)),
-		msb.WithNetwork(msbNetworkConfig(spec.LocalModelPort, spec.DNSNameservers)),
+		msb.WithNetwork(msbNetworkConfigFor(spec.NetworkMode, spec.AllowedDestinations, spec.LocalModelPort, spec.DNSNameservers)),
 		msb.WithPortBindings(msbProjectPortBindings(spec.Ports, spec.PortsConfigured, spec.Isolation)...),
 		msb.WithSecrets(secrets...),
 		msb.WithScripts(map[string]string{"start": spec.StartScript}),
@@ -361,16 +394,84 @@ func msbCreateOptions(spec msbSandboxSpec) []msb.SandboxOption {
 	}
 }
 
-// msbNetworkConfig returns the Microsandbox network policy: public internet
-// by default, plus one narrow TCP egress rule for the host gateway on
-// localModelPort when a local model server is configured (#447), and optional
-// explicit DNS nameservers from CODEBOX_DNS_NAMESERVERS (#508). Inside the
-// guest, host.microsandbox.internal is a static /etc/hosts entry routed to the
-// host gateway IP (classified under destination group "host", not DNS), so
-// matching NetworkProfileHost on that single port mirrors Rule.AllowDNS()
-// without exposing other host ports.
+// msbNetworkConfig builds the default strict Microsandbox network policy
+// without extra destinations (used by tests exercising DNS and local-model
+// rules). Production sandbox creation calls msbNetworkConfigFor with the
+// resolved NetworkMode and allowlist destinations.
 func msbNetworkConfig(localModelPort int, dnsNameservers []string) *msb.NetworkConfig {
-	cfg := msb.NetworkPolicy.FromProfiles(msb.NetworkProfilePublic)
+	return msbNetworkConfigFor(NetworkModeStrict, nil, localModelPort, dnsNameservers)
+}
+
+// msbNetworkConfigFor returns the Microsandbox network policy (#552):
+//   - NetworkModeStrict (default): deny-by-default egress permitting only
+//     gateway DNS, the explicitly allowed destinations (LLM provider, approved
+//     bindings, enabled curated remote MCPs), and an optional narrow TCP rule
+//     for host.microsandbox.internal:<localModelPort> (#447).
+//   - NetworkModeRegistries: strict allowlist plus curated package registries
+//     over TCP/443 for temporary dependency installation.
+//   - NetworkModeOpen: public Internet profile (still blocking RFC1918,
+//     loopback, link-local, and cloud metadata) plus optional localModelPort.
+func msbNetworkConfigFor(mode NetworkMode, destinations []msbAllowedDestination, localModelPort int, dnsNameservers []string) *msb.NetworkConfig {
+	var cfg *msb.NetworkConfig
+	switch mode.Effective() {
+	case NetworkModeOpen:
+		cfg = msb.NetworkPolicy.FromProfiles(msb.NetworkProfilePublic)
+	default:
+		cfg = &msb.NetworkConfig{
+			DefaultEgress:  msb.PolicyActionDeny,
+			DefaultIngress: msb.PolicyActionAllow,
+			Rules:          []msb.PolicyRule{msb.Rule.AllowDNS()},
+		}
+		combined := destinations
+		if mode.Effective() == NetworkModeRegistries {
+			seen := make(map[msbAllowedDestination]struct{}, len(destinations)+len(curatedRegistryDestinations))
+			merged := make([]msbAllowedDestination, 0, len(destinations)+len(curatedRegistryDestinations))
+			for _, d := range destinations {
+				if _, dup := seen[d]; !dup {
+					seen[d] = struct{}{}
+					merged = append(merged, d)
+				}
+			}
+			for _, d := range curatedRegistryDestinations {
+				if _, dup := seen[d]; !dup {
+					seen[d] = struct{}{}
+					merged = append(merged, d)
+				}
+			}
+			sort.Slice(merged, func(i, j int) bool {
+				if merged[i].Host != merged[j].Host {
+					return merged[i].Host < merged[j].Host
+				}
+				return merged[i].Port < merged[j].Port
+			})
+			combined = merged
+		}
+		for _, dest := range combined {
+			host, ok := normalizeAllowedDestinationHost(dest.Host)
+			if !ok {
+				continue
+			}
+			port := strings.TrimSpace(dest.Port)
+			if port == "" {
+				port = "443"
+			}
+			cfg.Rules = append(cfg.Rules, msb.PolicyRule{
+				Action:      msb.PolicyActionAllow,
+				Direction:   msb.PolicyDirectionEgress,
+				Destination: host,
+				Protocols:   []msb.PolicyProtocol{msb.PolicyProtocolTCP},
+				Port:        port,
+			})
+		}
+		if len(cfg.Rules) > 1 {
+			// Microsandbox enables strict hostname enforcement by default and
+			// requires transparent TLS interception for hostname-only HTTPS
+			// allow rules. Setting TLS explicitly keeps HTTPS allowlisted hosts
+			// reachable even when no WithSecrets proxy entries are configured
+			// (for example, local-model-only sessions or hardware qualification).
+			cfg.TLS = &msb.TLSConfig{}
+		}
+	}
 	if localModelPort > 0 && localModelPort <= 65535 {
 		cfg.Rules = append(cfg.Rules, msb.PolicyRule{
 			Action:      msb.PolicyActionAllow,
@@ -697,10 +798,10 @@ func (sdkMSBClient) ExecCaptureStdin(ctx context.Context, name, command string, 
 	}
 	if _, err := sink.Write(stdin); err != nil {
 		_ = sink.Close()
-		return "", "", 0, fmt.Errorf("écriture sur l'entrée standard de la commande invitée : %w", err)
+		return "", "", 0, fmt.Errorf("écriture sur l'entrée standard de la commande dans la sandbox : %w", err)
 	}
 	if err := sink.Close(); err != nil {
-		return "", "", 0, fmt.Errorf("fermeture de l'entrée standard de la commande invitée : %w", err)
+		return "", "", 0, fmt.Errorf("fermeture de l'entrée standard de la commande dans la sandbox : %w", err)
 	}
 	out, err := h.Collect(ctx)
 	if err != nil {

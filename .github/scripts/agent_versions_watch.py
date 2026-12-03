@@ -166,11 +166,6 @@ AGENT_SPECS: dict[str, AgentSpec] = {
                 "OpenCode v{new}",
             ),
             ReplacementRule(
-                "docs/runtime-tart.md",
-                "**OpenCode v{old}**",
-                "**OpenCode v{new}**",
-            ),
-            ReplacementRule(
                 "docs/usage.md",
                 "**OpenCode v{old}**",
                 "**OpenCode v{new}**",

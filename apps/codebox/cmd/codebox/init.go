@@ -20,8 +20,8 @@ import (
 // decisions and the files they produce live in internal/codebox/initwizard.go;
 // this file renders the questions and owns the non-TTY contract.
 //
-//	init                                  # interactive, every question defaulted
-//	init --root <dir> --runtime tart ...  # non-interactive, all inputs on the command line
+//	init                                      # interactive, every question defaulted
+//	init --root <dir> --runtime agent-vm ...  # non-interactive, all inputs on the command line
 //	init --replace                        # allow replacing an existing manifest
 //	init --yes                            # accept the review without asking
 //
@@ -55,18 +55,51 @@ func initCmd(args []string) (int, error) {
 		// Keep one reader for any legacy credential-stage fallback. The combined
 		// interactive flow itself is Huh-only; scripts use flags and --yes.
 		in := bufio.NewReaderSize(os.Stdin, 1)
-		if opts.Advanced && !opts.Replace && projectManifestExistsAt(opts.Root) {
-			// Interactive `codebox init --advanced` on an already-configured
-			// project opens the expert settings screen directly and saves the
-			// updated manifest instead of repeating the 6 screens and failing
-			// before the expert screen (#506).
-			opts.Replace = true
-			opts.AdvancedOnly = true
-			return initRun(opts, in, tty)
+		if projectManifestExistsAt(opts.Root) {
+			if opts.Advanced && !opts.Replace {
+				// Interactive `codebox init --advanced` on an already-configured
+				// project opens the expert settings screen directly and saves the
+				// updated manifest instead of repeating the 6 screens and failing
+				// before the expert screen (#506).
+				opts.Replace = true
+				opts.AdvancedOnly = true
+				return initRun(opts, in, tty)
+			}
+			if !opts.Replace {
+				replace, err := confirmInitReplaceFn(opts.Root)
+				if err != nil {
+					return 1, err
+				}
+				if !replace {
+					fmt.Println("Configuration conservée ; rien n'a été modifié.")
+					return 0, nil
+				}
+				opts.Replace = true
+			}
 		}
 		return combinedFirstRunFn(opts, in)
 	}
 	return initRun(opts, bufio.NewReader(os.Stdin), tty)
+}
+
+var confirmInitReplaceFn = func(root string) (bool, error) {
+	manifestPath := codebox.ProjectManifestPath(root)
+	if pc, err := codebox.DiscoverProject(root); err == nil {
+		manifestPath = codebox.ProjectManifestPath(pc.Root)
+	}
+	desc := fmt.Sprintf("Ce projet est déjà configuré (%s).\nVos choix actuels seront pré-remplis.", manifestPath)
+	if wizardHuhFn() {
+		return huhConfirm("Remplacer la configuration ?", desc, true)
+	}
+	fmt.Fprintln(os.Stderr, desc)
+	fmt.Fprint(os.Stderr, "Remplacer la configuration ? (O/n) ")
+	reply, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	switch strings.ToLower(strings.TrimSpace(reply)) {
+	case "n", "non", "no":
+		return false, nil
+	default:
+		return true, nil
+	}
 }
 
 func projectManifestExistsAt(root string) bool {
@@ -165,11 +198,11 @@ Microsandbox (recommandé) travaille sur une copie filtrée : vos fichiers .env
 et les fichiers ignorés par git ne sont pas copiés.
 
 5 étapes :
-  1. Agent (harnais) : le moteur qui travaille dans la sandbox.
+  1. Agent : le moteur qui travaille dans la sandbox.
   2. Sandbox : le type d'environnement qui exécute l'agent.
   3. Skills (facultatif) : des savoir-faire pour l'agent (sécurité, accessibilité…).
   4. MCP (facultatif) : des services que l'agent peut interroger (data.gouv.fr, chrome-devtools…).
-  5. GitHub (facultatif) : autoriser l'agent à proposer ses modifications sur ce dépôt.
+  5. GitHub (facultatif) : autoriser l'agent à proposer ses modifications sur ce repo.
 
 Les réglages techniques (ressources, isolation…) ont des valeurs par défaut.
 Les autres types de sandbox et le partage du dossier qu'ils impliquent
@@ -191,7 +224,6 @@ type initOptions struct {
 	Harness         string
 	Model           string
 	Models          []string
-	SmallModel      string
 	LocalServer     string
 	CPUs            int
 	MemoryMB        int
@@ -324,12 +356,6 @@ func parseInitArgs(args []string) (initOptions, error) {
 				return opts, err
 			}
 			opts.Model, opts.Set["model"] = v, true
-		case a == "--small-model":
-			v, err := value()
-			if err != nil {
-				return opts, err
-			}
-			opts.SmallModel, opts.Set["small-model"] = v, true
 		case a == "--local-server":
 			v, err := value()
 			if err != nil {
@@ -343,9 +369,9 @@ func parseInitArgs(args []string) (initOptions, error) {
 			}
 			kind := codebox.ProviderKind(v)
 			switch kind {
-			case codebox.ProviderAlbert, codebox.ProviderMistral, codebox.ProviderOpenAICompatible:
+			case codebox.ProviderAlbert, codebox.ProviderMistral, codebox.ProviderOpenAICompatible, codebox.ProviderLocal:
 			default:
-				return opts, fmt.Errorf("--provider accepte albert, mistral ou openai-compatible, reçu %q", v)
+				return opts, fmt.Errorf("--provider accepte albert, mistral, openai-compatible ou local, reçu %q", v)
 			}
 			opts.Providers = append(opts.Providers, codebox.ProviderSettings{Kind: kind})
 			opts.Set["providers"] = true
@@ -397,7 +423,6 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		Model:              opts.Model,
 		Models:             append([]string(nil), opts.Models...),
 		ModelsSet:          opts.Set["models"],
-		SmallModel:         normalizeInitModelInput(opts.SmallModel),
 		CPUs:               opts.CPUs,
 		MemoryMB:           opts.MemoryMB,
 		CredentialRef:      opts.CredentialRef,
@@ -419,27 +444,47 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 	// nothing, and in a script it is the most likely thing to be wrong.
 	if !tty && !opts.Set["root"] {
 		return 1, fmt.Errorf("aucun terminal disponible : indiquez le projet explicitement, par exemple 'codebox init --root <dir> --yes'.\n" +
-			"Chaque question peut être répondue par une option : --runtime, --isolation, --model, --small-model, --cpus, --memory-mb, --credential-ref, --github, --skill, --clear-skills, --mcp, --clear-mcps, --local-only-skills, --versioned-skills, --replace, --yes")
+			"Chaque question peut être répondue par une option : --runtime, --isolation, --model, --local-server, --cpus, --memory-mb, --credential-ref, --github, --skill, --clear-skills, --mcp, --clear-mcps, --local-only-skills, --versioned-skills, --replace, --yes")
 	}
 	answers = seedInitAnswersFromManifest(opts, answers)
 	answers, err = resolveInitProviders(opts, answers)
 	if err != nil {
 		return 1, err
 	}
-	if !opts.Combined && opts.Set["providers"] && !opts.Set["model"] && opts.DefaultModel == "" {
+	if !opts.Combined && !opts.Set["model"] && opts.DefaultModel == "" && (opts.Set["providers"] || (answers.LocalServerCleared && answers.Model == "")) {
 		providers, err := codebox.ResolveProviders(answers.Providers)
 		if err != nil {
 			return 1, err
 		}
-		defaultModel, err := firstRunDefaultModel(answers.Root, providers)
-		if err != nil {
-			if !opts.Advanced || !tty || opts.Yes {
-				return 1, err
+		needDefault := opts.Set["providers"] || !providersContain(providers, codebox.ProviderAlbert)
+		if needDefault {
+			var defaultModel string
+			if answers.LocalServerCleared {
+				for _, m := range answers.Models {
+					if providersContain(providers, codebox.ModelRefProvider(m)) {
+						defaultModel = m
+						break
+					}
+				}
 			}
-			fmt.Fprintf(os.Stderr, "Attention : %v\n", err)
-		} else {
-			opts.DefaultModel = defaultModel
-			answers = seedInitAnswersFromManifest(opts, answers)
+			if defaultModel == "" {
+				var err error
+				defaultModel, err = firstRunDefaultModel(answers.Root, providers)
+				if err != nil {
+					if !opts.Advanced || !tty || opts.Yes {
+						return 1, err
+					}
+					fmt.Fprintf(os.Stderr, "Attention : %v\n", err)
+				}
+			}
+			if defaultModel != "" {
+				opts.DefaultModel = defaultModel
+				if answers.LocalServerCleared {
+					answers.Model = defaultModel
+				} else {
+					answers = seedInitAnswersFromManifest(opts, answers)
+				}
+			}
 		}
 	}
 
@@ -468,13 +513,6 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 				root = pc.Root
 			}
 			return catalogueModelWarningFn(root, model)
-		},
-		ValidateSmallModel: func(model string) (string, error) {
-			root := answers.Root
-			if pc, err := codebox.DiscoverProject(root); err == nil {
-				root = pc.Root
-			}
-			return validateInitSmallModelInputForProviders(root, model, answers.Providers)
 		},
 	}
 	if conciseCombined {
@@ -581,7 +619,6 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 				continue
 			}
 		}
-		answers = withBrowserResourceGuidance(answers)
 		guestCPUs := answers.CPUs
 		if guestCPUs <= 0 {
 			guestCPUs = codebox.RecommendedDefaultGuestCPUs(hostResources.CPUs)
@@ -602,14 +639,14 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 			var blocked error
 			switch {
 			case !status.HasOrigin:
-				blocked = fmt.Errorf("le projet n'a pas d'origine distante lisible ; configurez une origine GitHub.com pour permettre à l'agent de pousser")
+				blocked = fmt.Errorf("le projet n'a pas d'origine distante lisible ; configurez une origine GitHub.com pour permettre à l'agent de push")
 			case status.TokenError != nil:
 				// A store that cannot be read is not a missing token: the
 				// remedy is to unlock it, and saying "add a token" would send
 				// the user down the wrong path.
 				blocked = fmt.Errorf("le trousseau d'identifiants GitHub n'a pas pu être lu : %w", status.TokenError)
 			case !status.HasToken:
-				blocked = fmt.Errorf("aucun jeton GitHub n'est enregistré sur ce poste ; ajoutez-en un avec 'codebox auth add github'")
+				blocked = fmt.Errorf("aucun token GitHub n'est enregistré sur ce poste ; ajoutez-en un avec 'codebox auth add github'")
 			case status.Rights != codebox.GitHubRepoRightsOK:
 				blocked = errors.New(gitHubRightsMessage(status))
 			}
@@ -653,7 +690,6 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		}
 		allowReplace := opts.Replace || (tty && !opts.Yes && opts.Advanced)
 		if plan.ExistingManifest != nil && !allowReplace {
-			fmt.Print(codebox.FormatInitReview(plan))
 			return 1, fmt.Errorf("%s existe déjà ; relancez avec --replace pour le remplacer, ou modifiez-le directement", plan.ManifestPath)
 		}
 		// Interactive runs apply directly and get the recap afterwards
@@ -710,8 +746,8 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 	if hasLocalProvider && plan.Answers.Runtime != "" && plan.Answers.Runtime != codebox.RuntimeMicrosandbox {
 		return 1, fmt.Errorf("un serveur de modèles local n'est pris en charge qu'avec Microsandbox")
 	}
-	if plan.Answers.SmallModel != "" && codebox.ModelRefProvider(plan.Answers.SmallModel) == codebox.ProviderLocal && !hasLocalProvider {
-		return 1, fmt.Errorf("le petit modèle %q exige un serveur local (--local-server)", plan.Answers.SmallModel)
+	if plan.Answers.Model != "" && codebox.ModelRefProvider(plan.Answers.Model) == codebox.ProviderLocal && !hasLocalProvider {
+		return 1, fmt.Errorf("le modèle %q exige un serveur local (--local-server)", plan.Answers.Model)
 	}
 	allowReplace := opts.Replace || (tty && !opts.Yes && opts.Advanced)
 	if err := wizard.Apply(plan, allowReplace); err != nil {
@@ -755,8 +791,8 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 			for _, warning := range plan.Warnings {
 				fmt.Fprintf(os.Stderr, "Attention : %s\n", warning)
 			}
-			if plan.Answers.BrowserResourceGuidance != "" {
-				fmt.Fprintf(os.Stderr, "Conseil : %s\n", plan.Answers.BrowserResourceGuidance)
+			if codebox.InitPlanReplacesCreationFixed(plan) {
+				fmt.Println("Si une sandbox existe déjà, le prochain lancement proposera de sauvegarder votre travail puis de la recréer.")
 			}
 		} else {
 			// The interactive recap lands after the write (#333): the wizard
@@ -864,33 +900,7 @@ func invalidInheritedInitSetting(opts initOptions, answers codebox.InitAnswers) 
 			return "model", err
 		}
 	}
-	if !opts.Set["small-model"] && strings.TrimSpace(answers.SmallModel) != "" {
-		if _, err := validateInitSmallModelInputForProviders(answers.Root, answers.SmallModel, answers.Providers); err != nil {
-			return "small-model", err
-		}
-	}
 	return "", nil
-}
-
-func withBrowserResourceGuidance(answers codebox.InitAnswers) codebox.InitAnswers {
-	if !codebox.HasBrowserMCPSelection(answers.MCPConnectors) {
-		answers.BrowserResourceGuidance = ""
-		return answers
-	}
-	// Recompute on every review pass: the user may have changed CPU or
-	// memory settings in the edit form since the previous guidance was made.
-	host, err := detectHostResourcesFn()
-	guestCPUs, guestMemoryMB := answers.CPUs, answers.MemoryMB
-	if err == nil {
-		if guestCPUs <= 0 {
-			guestCPUs = codebox.RecommendedDefaultGuestCPUs(host.CPUs)
-		}
-		if guestMemoryMB <= 0 {
-			guestMemoryMB = codebox.RecommendedDefaultGuestMemoryMB(host.MemoryMB)
-		}
-	}
-	answers.BrowserResourceGuidance = codebox.BrowserResourceGuidance(host, guestCPUs, guestMemoryMB, err)
-	return answers
 }
 
 // reconcileInitDefaultModelWithHarness keeps automatic defaults distinct from
@@ -934,9 +944,6 @@ func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) 
 		answers.Models = nil
 		answers.ModelsSet = false
 	}
-	if !opts.Set["small-model"] {
-		answers.SmallModel = ""
-	}
 	if !opts.Set["cpus"] {
 		answers.CPUs = 0
 	}
@@ -953,7 +960,6 @@ func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) 
 		answers.GitHubWorkflow = false
 	}
 	answers.GitHubRemote = codebox.GitHubRemote{}
-	answers.BrowserResourceGuidance = ""
 	if !opts.Set["mcps"] {
 		answers.MCPConnectors = nil
 		answers.MCPsSet = false
@@ -1013,12 +1019,6 @@ func seedInitAnswersFromManifest(opts initOptions, answers codebox.InitAnswers) 
 			answers.Models = append([]string(nil), manifest.Models...)
 		}
 	}
-	if !opts.Set["small-model"] {
-		answers.SmallModel = manifest.SmallModel
-		if opts.Set["providers"] && answers.SmallModel != "" && !initProviderKindSelected(opts.Providers, codebox.ModelRefProvider(answers.SmallModel)) {
-			answers.SmallModel = ""
-		}
-	}
 	if !opts.Set["cpus"] {
 		answers.CPUs = manifest.CPUs
 	}
@@ -1061,8 +1061,18 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 		}
 		effectiveUserSettings = filteredUser
 		answers.LocalServerCleared = true
-		if answers.SmallModel != "" && codebox.ModelRefProvider(answers.SmallModel) == codebox.ProviderLocal {
-			answers.SmallModel = ""
+		if answers.Model != "" && codebox.ModelRefProvider(answers.Model) == codebox.ProviderLocal {
+			answers.Model = ""
+		}
+		if len(answers.Models) > 0 {
+			filteredModels := make([]string, 0, len(answers.Models))
+			for _, raw := range answers.Models {
+				if kind, _ := codebox.ProviderModelID(raw); kind == codebox.ProviderLocal {
+					continue
+				}
+				filteredModels = append(filteredModels, raw)
+			}
+			answers.Models = filteredModels
 		}
 	} else if opts.Set["local-server"] {
 		localPS, err := resolveInitLocalServer(context.Background(), opts.LocalServer)
@@ -1081,6 +1091,17 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 			filteredUser = append(filteredUser, p)
 		}
 		effectiveUserSettings = append(filteredUser, localPS)
+	} else if answers.LocalServerApproved {
+		if localPS, ok := localProviderSetting(answers.Providers); ok {
+			filteredUser := make([]codebox.ProviderSettings, 0, len(effectiveUserSettings)+1)
+			for _, p := range effectiveUserSettings {
+				if p.Kind == codebox.ProviderLocal {
+					continue
+				}
+				filteredUser = append(filteredUser, p)
+			}
+			effectiveUserSettings = append(filteredUser, localPS)
+		}
 	}
 	if opts.Set["providers"] {
 		available := effectiveUserSettings
@@ -1132,21 +1153,6 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 				filtered = append(filtered, p)
 			}
 			answers.Providers = append(filtered, *explicitLocal)
-		}
-		// Clearing --small-model to default without --local-server must not leave an
-		// orphaned ProviderLocal in the versioned project manifest (#510), and must
-		// prune it before ValidateProjectProviders so cloned manifests can drop it.
-		if !opts.Set["local-server"] && opts.Set["small-model"] && answers.SmallModel == "" && codebox.ModelRefProvider(answers.Model) != codebox.ProviderLocal {
-			filtered := make([]codebox.ProviderSettings, 0, len(answers.Providers))
-			for _, p := range answers.Providers {
-				if p.Kind == codebox.ProviderLocal {
-					continue
-				}
-				filtered = append(filtered, p)
-			}
-			if len(filtered) > 0 {
-				answers.Providers = filtered
-			}
 		}
 		if err := codebox.ValidateProjectProviders(answers.Providers, effectiveUserSettings); err != nil {
 			return answers, fmt.Errorf("impossible de résoudre les plateformes du projet : %w", err)
@@ -1244,6 +1250,41 @@ func approveLocalServerInUserSettings(localPS codebox.ProviderSettings) error {
 	return codebox.WriteUserSettings(codebox.DefaultFS, path, us)
 }
 
+// reconcileUserModelsWithoutLocal drops local/* entries from machine-wide
+// saved models and replaces a dangling local/* default model with the first
+// remaining model belonging to a remaining provider (or empty so the caller
+// falls back cleanly).
+func reconcileUserModelsWithoutLocal(models []string, defaultModel string, remaining []codebox.ProviderSettings) ([]string, string, bool) {
+	changed := false
+	filtered := make([]string, 0, len(models))
+	for _, raw := range models {
+		if codebox.ModelRefProvider(raw) == codebox.ProviderLocal {
+			changed = true
+			continue
+		}
+		filtered = append(filtered, raw)
+	}
+	resolvedDefault := defaultModel
+	if resolvedDefault != "" && codebox.ModelRefProvider(resolvedDefault) == codebox.ProviderLocal {
+		changed = true
+		resolvedDefault = ""
+		remainingKinds := map[codebox.ProviderKind]bool{}
+		for _, p := range remaining {
+			remainingKinds[p.Kind] = true
+		}
+		if len(remainingKinds) == 0 {
+			remainingKinds[codebox.ProviderAlbert] = true
+		}
+		for _, raw := range filtered {
+			if remainingKinds[codebox.ModelRefProvider(raw)] {
+				resolvedDefault = raw
+				break
+			}
+		}
+	}
+	return filtered, resolvedDefault, changed
+}
+
 func removeLocalServerFromUserSettings() error {
 	path, err := codebox.UserSettingsPath()
 	if err != nil {
@@ -1265,10 +1306,13 @@ func removeLocalServerFromUserSettings() error {
 		}
 		updated = append(updated, p)
 	}
-	if !removed {
+	filteredModels, reconciledDefault, modelsChanged := reconcileUserModelsWithoutLocal(us.Models, us.DefaultModel, updated)
+	if !removed && !modelsChanged {
 		return nil
 	}
 	us.Providers = updated
+	us.Models = filteredModels
+	us.DefaultModel = reconciledDefault
 	return codebox.WriteUserSettings(codebox.DefaultFS, path, us)
 }
 
@@ -1334,14 +1378,6 @@ func currentProjectSkillSelection(root string) ([]string, error) {
 // engine validates everything again; this is only about failing early with the
 // message a command-line user expects.
 func validateInitOptions(opts initOptions) error {
-	if opts.Set["model"] && codebox.ModelRefProvider(normalizeInitModelInput(opts.Model)) == codebox.ProviderLocal {
-		return fmt.Errorf("--model : un modèle local ne peut servir que de petit modèle (--small-model), pas de modèle principal")
-	}
-	if opts.Set["small-model"] {
-		if _, err := validateInitSmallModelInput(opts.Root, opts.SmallModel); err != nil {
-			return fmt.Errorf("--small-model: %w", err)
-		}
-	}
 	if opts.Set["skills"] {
 		if err := codebox.ValidateProjectSkillIDs(opts.Skills); err != nil {
 			return err
@@ -1355,11 +1391,14 @@ func validateInitOptions(opts initOptions) error {
 		if opts.Set["local-server"] && !isClearLocalServerValue(opts.LocalServer) && rt != codebox.RuntimeMicrosandbox {
 			return fmt.Errorf("--local-server n'est pris en charge qu'avec Microsandbox")
 		}
+		if opts.Set["providers"] && initProviderKindSelected(opts.Providers, codebox.ProviderLocal) && rt != codebox.RuntimeMicrosandbox {
+			return fmt.Errorf("un serveur de modèles local n'est pris en charge qu'avec Microsandbox")
+		}
 	}
 	if opts.Set["local-server"] {
 		if isClearLocalServerValue(opts.LocalServer) {
-			if opts.Set["small-model"] && codebox.ModelRefProvider(normalizeInitModelInput(opts.SmallModel)) == codebox.ProviderLocal {
-				return fmt.Errorf("la désactivation du serveur local (--local-server) est incompatible avec un petit modèle local (--small-model)")
+			if opts.Set["model"] && codebox.ModelRefProvider(normalizeInitModelInput(opts.Model)) == codebox.ProviderLocal {
+				return fmt.Errorf("la désactivation du serveur local (--local-server) est incompatible avec un modèle local (--model)")
 			}
 		} else if !strings.EqualFold(strings.TrimSpace(opts.LocalServer), "auto") {
 			if _, err := resolveInitLocalServer(context.Background(), opts.LocalServer); err != nil {
@@ -1397,7 +1436,7 @@ func askHarnessStepLine(in *bufio.Reader, opts initOptions, answers codebox.Init
 	fmt.Println("OpenCode : agent historique, avec ses greffons et ses MCP. Pi : agent en terminal plus léger, dans la même sandbox.")
 	current := effectiveInitHarness(answers)
 	for {
-		answer, ok := promptLine(in, "  harnais ["+current+"] (opencode/pi) : ")
+		answer, ok := promptLine(in, "  agent ["+current+"] (opencode/pi) : ")
 		if !ok {
 			return answers, errInitNoAnswer
 		}
@@ -1417,7 +1456,7 @@ func askHarnessStepLine(in *bufio.Reader, opts initOptions, answers codebox.Init
 }
 
 // askVMStepLine is the line-mode twin of askVMStepHuh (#333): Microsandbox is
-// recommended, Tart and agent-vm share the project folder with the VM. It is
+// recommended, agent-vm shares the project folder with the VM. It is
 // skipped when --runtime came from the command line, and a blank answer keeps
 // the current choice.
 func askVMStepLine(in *bufio.Reader, opts initOptions, answers codebox.InitAnswers) (codebox.InitAnswers, error) {
@@ -1425,13 +1464,16 @@ func askVMStepLine(in *bufio.Reader, opts initOptions, answers codebox.InitAnswe
 		return answers, nil
 	}
 	fmt.Printf("\n%s\n", initVMStepTitle(opts))
-	fmt.Println("Microsandbox : copie filtrée du projet (.env et secrets exclus), démarrage rapide. Tart et agent-vm : votre dossier est partagé avec la VM.")
+	fmt.Println("Microsandbox : copie filtrée du projet (.env et secrets exclus), démarrage rapide. agent-vm : votre dossier est partagé avec la VM.")
 	current := effectiveInitRuntime(answers)
+	if _, err := codebox.ResolveRuntime("", string(current)); err != nil {
+		current = codebox.RuntimeMicrosandbox
+	}
 	if notice := initRuntimeNotice(current); notice != "" {
 		fmt.Println(notice)
 	}
 	for {
-		answer, ok := promptLine(in, "  machine ["+string(current)+"] (microsandbox/tart/agent-vm) : ")
+		answer, ok := promptLine(in, "  sandbox ["+string(current)+"] (microsandbox/agent-vm) : ")
 		if !ok {
 			return answers, errInitNoAnswer
 		}
@@ -1492,7 +1534,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 	if !opts.Set["skills"] {
 		catalogue, catalogueErr := projectSkillCatalogueFn(context.Background())
 		if catalogueErr != nil {
-			fmt.Fprintf(os.Stderr, "Attention : le catalogue de skills épinglé du projet est indisponible : %v\n", catalogueErr)
+			fmt.Fprintf(os.Stderr, "Attention : le catalogue de skills pinné du projet est indisponible : %v\n", catalogueErr)
 		} else {
 			for _, skill := range catalogue {
 				answers.KnownSkills = append(answers.KnownSkills, skill.ID)
@@ -1570,7 +1612,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 		}
 		fmt.Println("Où enregistrer les skills ?")
 		fmt.Println("  Avec le projet : elles sont versionnées, un coéquipier qui clone le projet les retrouve.")
-		fmt.Println("  Sur ce poste uniquement : rien n'est ajouté au dépôt.")
+		fmt.Println("  Sur ce poste uniquement : rien n'est ajouté au repo.")
 		answer, ok := promptLine(in, "  stockage ["+defaultStorage+"]: ")
 		if !ok {
 			return answers, errInitNoAnswer
@@ -1658,11 +1700,6 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 			fmt.Println(codebox.BrowserDownloadNote)
 		}
 	}
-	if codebox.HasBrowserMCPSelection(answers.MCPConnectors) {
-		host, detectErr := detectHostResourcesFn()
-		answers.BrowserResourceGuidance = codebox.BrowserResourceGuidance(host, answers.CPUs, answers.MemoryMB, detectErr)
-		fmt.Println("\n" + answers.BrowserResourceGuidance)
-	}
 	if !opts.Set["github"] {
 		// The GitHub step verifies on this screen and renders one distinct
 		// screen per situation (#169): an approved repo+token, a project not
@@ -1676,7 +1713,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 			switch {
 			case !gitHubAvailableForRuntime(answers.Runtime):
 				// The Guest GitHub workflow is Microsandbox-only. Offering the
-				// approval under Tart or agent-vm would only fail at the end,
+				// approval under agent-vm would only fail at the end,
 				// after every other answer, which is the #155 symptom. Say so
 				// on this screen and keep the run going.
 				fmt.Println(gitHubRuntimeScreen(answers.Runtime, initGitHubStepTitle(opts)))
@@ -1780,7 +1817,6 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 	fmt.Println()
 	fmt.Println("Réglages avancés")
 	fmt.Println("Ces valeurs conviennent à la plupart des projets. Modifiez-les seulement si besoin.")
-	fmt.Println("Petit modèle : " + initSmallModelDisplayName(answers) + " — sert à générer les titres de session.")
 
 	if !opts.Set["isolation"] {
 		fmt.Println()
@@ -1807,7 +1843,7 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 			case "partiel", "backend":
 				if codebox.HarnessRequiresFullIsolation(initHarnessValue(answers)) {
 					fmt.Println("  Pi exige l'isolation complète : il n'a pas de mode serveur auquel s'attacher depuis votre poste.")
-					fmt.Println("  Choisissez « complet », ou revenez au harnais OpenCode.")
+					fmt.Println("  Choisissez « complet », ou revenez à l'agent OpenCode.")
 					continue
 				}
 				answers.Isolation = codebox.IsolationBackend
@@ -1903,27 +1939,6 @@ func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.Ini
 				continue
 			}
 			answers.Model = normalizeInitModelInput(answer)
-			if warning != "" {
-				fmt.Println("  " + warning)
-			}
-			break
-		}
-	}
-	if !opts.Set["small-model"] {
-		for {
-			answer, ok := promptLine(in, "  petit modèle ["+initSmallModelDisplayName(answers)+"] ('défaut' suit le modèle principal ; Entrée conserve le choix) : ")
-			if !ok {
-				return answers, errInitNoAnswer
-			}
-			if strings.TrimSpace(answer) == "" {
-				break
-			}
-			warning, err := validateInitSmallModelInput(answers.Root, answer)
-			if err != nil {
-				fmt.Printf("  %s\n", err)
-				continue
-			}
-			answers.SmallModel = normalizeInitModelInput(answer)
 			if warning != "" {
 				fmt.Println("  " + warning)
 			}
@@ -2096,7 +2111,7 @@ func gitHubRepoDisplay(r codebox.GitHubRemote) string {
 // rendering an empty "compte ,". Both UIs share this so they cannot drift.
 func gitHubAccountLabel(p codebox.GitHubProjectStatus) string {
 	if p.Login == "" {
-		return "jeton accepté"
+		return "token accepté"
 	}
 	return "compte " + p.Login
 }
@@ -2104,12 +2119,12 @@ func gitHubAccountLabel(p codebox.GitHubProjectStatus) string {
 func gitHubApprovedScreen(p codebox.GitHubProjectStatus, title string) string {
 	return fmt.Sprintf(`%s
 
-Dépôt détecté : %s
-Jeton GitHub : %s, droits vérifiés sur ce dépôt ✅
+Repo détecté : %s
+Token GitHub : %s, droits vérifiés sur ce repo ✅
 
-Autoriser l'agent à pousser ses modifications sur une branche
-et à ouvrir une pull request en brouillon sur ce dépôt ? (O/n)
-Vous gardez la main : rien n'est fusionné sans votre accord.
+Autoriser l'agent à push ses modifications sur une branche
+et à ouvrir une pull request en draft sur ce repo ? (O/n)
+Vous gardez la main : rien n'est mergé sans votre accord.
 `, title, gitHubRepoDisplay(p.Remote), gitHubAccountLabel(p))
 }
 
@@ -2117,7 +2132,7 @@ func gitHubStoreErrorScreen(err error, title string) string {
 	return fmt.Sprintf(`%s
 
 Le mot de passe de votre poste protège les identifiants, et il n'a pas pu être
-lu. Tant qu'il est verrouillé, codebox ne peut pas savoir si un jeton GitHub
+lu. Tant qu'il est verrouillé, codebox ne peut pas savoir si un token GitHub
 est disponible.
 
   > Continuer sans GitHub
@@ -2141,7 +2156,7 @@ dans votre dossier, vous les relirez puis les appliquerez avec : codebox workspa
 
 // gitHubAvailableForRuntime reports whether the chosen runtime can support the
 // GitHub workflow at all. Only Microsandbox seals the workspace and hands the
-// guest a proxied credential; Tart and agent-vm mount the project, so there is
+// guest a proxied credential; agent-vm mounts the project, so there is
 // no branch to push from a sealed copy.
 func gitHubAvailableForRuntime(runtime codebox.Runtime) bool {
 	if runtime == "" {
@@ -2158,8 +2173,8 @@ func gitHubRuntimeScreen(runtime codebox.Runtime, title string) string {
 	return fmt.Sprintf(`%s
 
 Le partage de modifications par GitHub n'est pas disponible avec %s.
-Il fonctionne avec Microsandbox, qui travaille sur une copie scellée du projet.
-Avec Tart et agent-vm, le dossier du projet est monté dans la machine : vous
+Il fonctionne avec Microsandbox, qui travaille sur une copie isolée du projet.
+Avec agent-vm, le dossier du projet est monté dans la sandbox : vous
 récupérez les modifications directement dans votre dossier.
 
   > Continuer sans GitHub
@@ -2170,18 +2185,18 @@ récupérez les modifications directement dans votre dossier.
 func gitHubNoTokenScreen(p codebox.GitHubProjectStatus, title string) string {
 	return fmt.Sprintf(`%s
 
-Dépôt détecté : %s
-Aucun jeton GitHub n'est enregistré sur ce poste.
+Repo détecté : %s
+Aucun token GitHub n'est enregistré sur ce poste.
 
   > Plus tard (codebox auth add github, puis codebox init)
-    Ajouter un jeton maintenant      → même écran qu'au setup (cf. 3.4)
+    Ajouter un token maintenant      → même écran qu'au setup (cf. 3.4)
 `, title, gitHubRepoDisplay(p.Remote))
 }
 
 func gitHubInsufficientScreen(p codebox.GitHubProjectStatus, title string) string {
 	return fmt.Sprintf(`%s
 
-Dépôt détecté : %s
+Repo détecté : %s
 %s
 
 [R] Revérifier  [C] Continuer sans GitHub
@@ -2191,30 +2206,30 @@ Dépôt détecté : %s
 func gitHubRightsMessage(p codebox.GitHubProjectStatus) string {
 	switch p.Rights {
 	case codebox.GitHubRepoRightsNoAccess:
-		return fmt.Sprintf("Votre jeton n'a pas accès à %s. Ajoutez ce dépôt au jeton sur GitHub.", p.Remote.Repo)
+		return fmt.Sprintf("Votre token n'a pas accès à %s. Ajoutez ce repo au token sur GitHub.", p.Remote.Repo)
 	case codebox.GitHubRepoRightsInsufficient:
-		return "Votre jeton n'a pas les droits nécessaires. Il lui faut Contents et Pull requests en lecture et écriture."
+		return "Votre token n'a pas les droits nécessaires. Il lui faut Contents et Pull requests en lecture et écriture."
 	case codebox.GitHubRepoRightsSSO:
 		owner := p.Remote.Repo
 		if parts := strings.SplitN(owner, "/", 2); len(parts) == 2 {
 			owner = parts[0]
 		}
-		return fmt.Sprintf("Votre jeton n'est pas autorisé pour l'organisation %s. Autorisez-le pour cette organisation sur GitHub (Single sign-on), puis revérifiez.", owner)
+		return fmt.Sprintf("Votre token n'est pas autorisé pour l'organisation %s. Autorisez-le pour cette organisation sur GitHub (Single sign-on), puis revérifiez.", owner)
 	case codebox.GitHubRepoRightsOrgPending:
 		owner := p.Remote.Repo
 		if parts := strings.SplitN(owner, "/", 2); len(parts) == 2 {
 			owner = parts[0]
 		}
-		return fmt.Sprintf("L'organisation %s n'a pas encore approuvé votre jeton.", owner)
+		return fmt.Sprintf("L'organisation %s n'a pas encore approuvé votre token.", owner)
 	case codebox.GitHubRepoRightsInvalid:
-		return "Votre jeton n'est plus accepté par GitHub. Vérifiez-le avec « codebox auth add github »."
+		return "Votre token n'est plus accepté par GitHub. Vérifiez-le avec « codebox auth add github »."
 	default:
-		return "Impossible de vérifier les droits de votre jeton pour le moment (réseau)."
+		return "Impossible de vérifier les droits de votre token pour le moment (réseau)."
 	}
 }
 
 var gitHubNoOriginPrompt = "Continuer (Entrée) ou Quitter (q) : "
-var gitHubNoTokenPrompt = "Plus tard (Entrée) ou Ajouter un jeton maintenant (a) : "
+var gitHubNoTokenPrompt = "Plus tard (Entrée) ou Ajouter un token maintenant (a) : "
 var gitHubRightsPrompt = "[R] Revérifier  [C] Continuer sans GitHub : "
 
 // gitHubYesDefault reads the case-1 (O/n) answer. Enter defaults to Oui;
@@ -2268,7 +2283,7 @@ func gitHubTokenLoop(in *bufio.Reader) (bool, error) {
 		switch strings.ToLower(strings.TrimSpace(answer)) {
 		case "", "p", "plus tard":
 			return false, nil
-		case "a", "ajouter", "ajouter un jeton maintenant":
+		case "a", "ajouter", "ajouter un token maintenant", "ajouter un jeton maintenant":
 			return true, nil
 		default:
 			fmt.Println("Réponse non reconnue. Plus tard (Entrée) ou Ajouter maintenant (a).")
@@ -2441,7 +2456,7 @@ func initUsage() {
 	fmt.Print(`Usage : codebox init [options]
 
 Configurez ce projet : où l'agent s'exécute, quel modèle il utilise, de quelle
-machine il dispose, quels MCP distants il peut employer, et quel identifiant il
+sandbox il dispose, quels MCP distants il peut employer, et quel identifiant il
 peut utiliser. Le résultat est .codebox/project.json (plus lock.json), lu par le
 chemin de lancement.
 
@@ -2449,29 +2464,27 @@ Options :
   --root <dir>            dossier du projet (par défaut : le dossier courant ;
                           la racine d'un worktree Git est utilisée quand le
                           dossier se trouve à l'intérieur d'un worktree)
-  --runtime <name>        microsandbox (par défaut), tart ou agent-vm
+  --runtime <name>        microsandbox (par défaut) ou agent-vm
   --isolation <level>     full (par défaut) ou backend
   --harness <name>        opencode (par défaut) ou pi ; pi exige l'isolation complète
-  --model <id>            modèle OpenCode ; vide conserve le défaut intégré
-  --small-model <id>      modèle léger pour les titres OpenCode (par exemple
-                          ministral-3-8b-instruct-2512 ou local/<modèle>) ;
-                          vide ou 'default' suit le modèle principal
+  --model <id>            modèle de l'agent (ex. albert/deepseek-v4-flash ou local/<modèle>) ;
+                          vide conserve le défaut intégré
   --local-server <val>    serveur local OpenAI-compatible (Microsandbox uniquement) :
                           'auto' (ports 11434, 1234, 8080), un port, http://localhost:<port>/v1
                           ou 'none' pour le retirer du projet et de ce poste
-  --advanced              ouvrir les réglages avancés (modèle, petit modèle, serveur local, ressources)
+  --advanced              ouvrir les réglages avancés (modèle, serveur local, ressources)
   --cpus <n>              processeurs de la sandbox (maximum : la capacité détectée du poste)
   --memory-mb <size>      mémoire de la sandbox en MiB ou GiB (ex. 4096, 4G, 2.5G ; maximum : la RAM détectée du poste)
   --credential-ref <ref>  référence d'identifiant Albert du projet (par défaut : la référence globale)
-  --provider <kind>       plateforme du projet, répétable : albert, mistral ou
-                          openai-compatible ; utilise une connexion enregistrée sur le poste
-  --github                autoriser l'envoi des modifications vers le dépôt GitHub du projet
+  --provider <kind>       plateforme du projet, répétable : albert, mistral,
+                          openai-compatible ou local ; utilise une connexion enregistrée sur le poste
+  --github                autoriser l'envoi des modifications vers le repo GitHub du projet
   --skill <id>            sélectionner une skill exacte du catalogue (répétable ; ex. official/rgaa)
   --clear-skills          retirer toutes les skills gérées du projet
   --mcp <id>              sélectionner data-gouv ou context7 (répétable)
   --clear-mcps            retirer tous les MCP distants gérés
-  --local-only-skills     garder la sélection et les épinglages de skills dans l'état du poste, pas dans le dépôt
-  --versioned-skills      enregistrer la sélection et les épinglages de skills dans .codebox/
+  --local-only-skills     garder la sélection et les versions pinnées des skills dans l'état du poste, pas dans le repo
+  --versioned-skills      enregistrer la sélection et les versions pinnées des skills dans .codebox/
   --replace               autoriser le remplacement d'un manifeste existant
   --yes, -y               appliquer la configuration sans parcours interactif
 
@@ -2525,7 +2538,7 @@ func offerProjectInitWithReader(projectRoot string, parsed parsedArgs, given *bu
 	}
 	// An explicit flag or variable means the caller already made the choices
 	// this offer would collect, so there is nothing to ask about.
-	// The environment counts: `RUNTIME=tart codebox start` in CI is a caller
+	// The environment counts: `RUNTIME=agent-vm codebox start` in CI is a caller
 	// who has answered, and prompting someone who cannot answer would turn a
 	// working launch into a failure. An empty exported value is not a choice
 	// (it selects nothing), which mirrors how the isolation resolution treats

@@ -80,7 +80,7 @@ func TestReservedMemoryPhrase(t *testing.T) {
 	}{
 		{"microsandbox sizes from MemoryMB", codebox.Config{MemoryMB: 4096}, codebox.RuntimeMicrosandbox, "4 Go"},
 		{"agent-vm sizes from its gigabytes", codebox.Config{AgentVMMemoryGB: 8}, codebox.RuntimeAgentVM, "8 Go"},
-		{"tart reports none", codebox.Config{}, codebox.RuntimeTart, ""},
+		{"zero agent-vm memory reports none", codebox.Config{}, codebox.RuntimeAgentVM, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -109,7 +109,7 @@ func TestResumeDurationPhrase(t *testing.T) {
 		launch *codebox.LaunchUX
 		want   string
 	}{
-		{"tart announces nothing", codebox.RuntimeTart, nil, ""},
+		{"agent-vm announces nothing", codebox.RuntimeAgentVM, nil, ""},
 		{"nil launch falls back", codebox.RuntimeMicrosandbox, nil, "environ 30 secondes"},
 		{"empty key falls back", codebox.RuntimeMicrosandbox, &codebox.LaunchUX{TimingStore: store}, "environ 30 secondes"},
 		{"nil store falls back", codebox.RuntimeMicrosandbox, &codebox.LaunchUX{TimingKey: "k"}, "environ 30 secondes"},
@@ -222,9 +222,9 @@ func TestExitStopQuestionCostLines(t *testing.T) {
 			stopLine: "  Oui : la mémoire est libérée.\n",
 		},
 		{
-			name:     "tart announces neither reserved memory nor resume delay",
+			name:     "agent-vm with zero memory announces neither reserved memory nor resume delay",
 			cfg:      codebox.Config{},
-			rt:       codebox.RuntimeTart,
+			rt:       codebox.RuntimeAgentVM,
 			d:        codebox.NewDispatcherWith(codebox.Config{}, nil),
 			keepLine: "  Non (recommandé) : la reprise est immédiate.\n",
 			stopLine: "  Oui : la mémoire est libérée.\n",
@@ -385,7 +385,7 @@ func TestExitScreenNotRunningSkipsEverything(t *testing.T) {
 func TestExitScreenWithoutBackendIsSilent(t *testing.T) {
 	d := codebox.NewDispatcherWith(codebox.Config{}, nil)
 	out := captureStdout(t, func() {
-		exitScreen(context.Background(), d, codebox.Config{}, codebox.RuntimeTart, "inst")
+		exitScreen(context.Background(), d, codebox.Config{}, codebox.RuntimeAgentVM, "inst")
 	})
 	if out != "" {
 		t.Errorf("exitScreen printed %q without a backend", out)
@@ -436,27 +436,27 @@ func TestGuestBranchLine(t *testing.T) {
 		{
 			"pushed with a draft PR",
 			codebox.GuestBranchStatus{Branch: "my-fix", Pushed: true, PRKnown: true, PRURL: "https://github.com/o/r/pull/12", PRDraft: true},
-			"Branche poussée : my-fix, pull request en brouillon : https://github.com/o/r/pull/12",
+			"Branche pushée : my-fix, pull request en draft : https://github.com/o/r/pull/12",
 		},
 		{
 			"pushed with a ready PR is not called a draft",
 			codebox.GuestBranchStatus{Branch: "my-fix", Pushed: true, PRKnown: true, PRURL: "https://github.com/o/r/pull/12", PRDraft: false},
-			"Branche poussée : my-fix, pull request : https://github.com/o/r/pull/12",
+			"Branche pushée : my-fix, pull request : https://github.com/o/r/pull/12",
 		},
 		{
 			"pushed with an unverifiable PR state",
 			codebox.GuestBranchStatus{Branch: "my-fix", Pushed: true, PRKnown: false},
-			"Branche poussée : my-fix (pull request non vérifiée : gh ou réseau indisponible)",
+			"Branche pushée : my-fix (pull request non vérifiée : gh ou réseau indisponible)",
 		},
 		{
 			"pushed without a PR",
 			codebox.GuestBranchStatus{Branch: "my-fix", Pushed: true, PRKnown: true},
-			"Branche poussée : my-fix",
+			"Branche pushée : my-fix",
 		},
 		{
 			"created but never pushed",
 			codebox.GuestBranchStatus{Branch: "my-fix"},
-			"Branche créée dans la sandbox mais non poussée : my-fix",
+			"Branche créée dans la sandbox mais non pushée : my-fix",
 		},
 	}
 	for _, tc := range cases {

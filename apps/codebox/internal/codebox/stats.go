@@ -157,7 +157,7 @@ func statsHTTPClient() *http.Client {
 				return fmt.Errorf("arrêt après 10 redirections")
 			}
 			if !statsEndpointSecure(req.URL.String()) {
-				return fmt.Errorf("redirection vers un point de terminaison non sécurisé refusée : %s", req.URL.Redacted())
+				return fmt.Errorf("redirection vers un endpoint non sécurisé refusée : %s", req.URL.Redacted())
 			}
 			return nil
 		},
@@ -588,7 +588,7 @@ func FlushStats(ctx context.Context, fs FS, stateDir string) error {
 	// endpoint must stop the flush outright. Letting it fall through to the
 	// other transport would still send the events over the same plaintext URL.
 	if !statsEndpointSecure(endpoint) {
-		return fmt.Errorf("le point de terminaison des statistiques n'est pas sécurisé : %s", endpoint)
+		return fmt.Errorf("l'endpoint des statistiques n'est pas sécurisé : %s", endpoint)
 	}
 	events, err := PendingStatsEvents(fs, stateDir)
 	if err != nil || len(events) == 0 {
@@ -619,7 +619,7 @@ func FlushStats(ctx context.Context, fs FS, stateDir string) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("le point de terminaison des statistiques a renvoyé HTTP %d", resp.StatusCode)
+		return fmt.Errorf("l'endpoint des statistiques a renvoyé HTTP %d", resp.StatusCode)
 	}
 	sent := make(map[string]bool, len(events))
 	for _, event := range events {
@@ -707,7 +707,7 @@ func flushStatsToGrist(ctx context.Context, endpoint string, fs FS, stateDir str
 			// whole dataset while reporting nothing, and the events become
 			// deliverable again as soon as the table is corrected.
 			if firstErr == nil {
-				firstErr = fmt.Errorf("le point de terminaison des statistiques a renvoyé HTTP %d : %s", status, statsGristErrorSummary(respBody))
+				firstErr = fmt.Errorf("l'endpoint des statistiques a renvoyé HTTP %d : %s", status, statsGristErrorSummary(respBody))
 			}
 			continue
 		}

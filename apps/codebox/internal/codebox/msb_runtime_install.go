@@ -366,7 +366,7 @@ func verifySHA256(r io.Reader, expected string) error {
 	}
 	actual := fmt.Sprintf("%x", hash.Sum(nil))
 	if actual != strings.ToLower(expected) {
-		return fmt.Errorf("empreinte SHA-256 non concordante : obtenue %s, attendue %s", actual, expected)
+		return fmt.Errorf("hash SHA-256 non concordant : obtenu %s, attendu %s", actual, expected)
 	}
 	return nil
 }

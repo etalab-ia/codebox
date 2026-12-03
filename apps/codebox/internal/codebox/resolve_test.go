@@ -103,11 +103,11 @@ func TestResolvePrecedence(t *testing.T) {
 			name:    "flag wins over everything",
 			key:     "runtime",
 			def:     "microsandbox",
-			flag:    map[string]string{"runtime": "tart"},
-			env:     map[string]string{"runtime": "agent-vm"},
+			flag:    map[string]string{"runtime": "agent-vm"},
+			env:     map[string]string{"runtime": "microsandbox"},
 			project: map[string]string{"runtime": "microsandbox"},
 			user:    map[string]string{"runtime": "microsandbox"},
-			want:    "tart",
+			want:    "agent-vm",
 			src:     SourceFlag,
 		},
 		{
@@ -162,13 +162,13 @@ func TestResolvePrecedence(t *testing.T) {
 func TestResolvePrecedenceValues(t *testing.T) {
 	// Value-level checks, separate from the source-level table above.
 	s := Settings{
-		Flag:    map[string]string{"runtime": "tart"},
+		Flag:    map[string]string{"runtime": "agent-vm"},
 		Env:     map[string]string{"isolation": "full"},
 		Project: map[string]string{"model": "albert/x"},
 		User:    map[string]string{"credential_ref": "main"},
 	}
-	if got := s.resolveValue("runtime", "microsandbox"); got.Value != "tart" || !got.Set {
-		t.Errorf("runtime = %+v, want tart/set", got)
+	if got := s.resolveValue("runtime", "microsandbox"); got.Value != "agent-vm" || !got.Set {
+		t.Errorf("runtime = %+v, want agent-vm/set", got)
 	}
 	if got := s.resolveValue("isolation", "backend"); got.Value != "full" {
 		t.Errorf("isolation = %+v, want full", got)
@@ -215,15 +215,15 @@ func TestResolveUnsetVsExplicitEmptyDistinct(t *testing.T) {
 
 func TestEnvSettingsOnlyNamespaced(t *testing.T) {
 	lookup := lookupFrom(map[string]string{
-		"CODEBOX_RUNTIME":   "tart",
+		"CODEBOX_RUNTIME":   "agent-vm",
 		"CODEBOX_ISOLATION": "full",
-		"RUNTIME":           "agent-vm", // legacy: must NOT be read
-		"ISOLATION":         "backend",  // legacy: must NOT be read
-		"CODEBOX_UNKNOWN":   "x",        // unknown namespaced: ignored
+		"RUNTIME":           "microsandbox", // legacy: must NOT be read
+		"ISOLATION":         "backend",      // legacy: must NOT be read
+		"CODEBOX_UNKNOWN":   "x",            // unknown namespaced: ignored
 	})
 	env := EnvSettings(lookup)
-	if env["runtime"] != "tart" {
-		t.Errorf("runtime = %q, want tart", env["runtime"])
+	if env["runtime"] != "agent-vm" {
+		t.Errorf("runtime = %q, want agent-vm", env["runtime"])
 	}
 	if env["isolation"] != "full" {
 		t.Errorf("isolation = %q, want full", env["isolation"])
@@ -249,7 +249,7 @@ func TestReadUserSettingsMissingFileIsDefaults(t *testing.T) {
 func TestReadUserSettingsRoundTrip(t *testing.T) {
 	fs := newMapFS()
 	path := "/x/settings.json"
-	in := UserSettings{DefaultRuntime: "tart", DefaultModel: "albert/x", CredentialRef: "main"}
+	in := UserSettings{DefaultRuntime: "agent-vm", DefaultModel: "albert/x", CredentialRef: "main"}
 	if err := WriteUserSettings(fs, path, in); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -257,7 +257,7 @@ func TestReadUserSettingsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if us.DefaultRuntime != "tart" || us.DefaultModel != "albert/x" || us.CredentialRef != "main" {
+	if us.DefaultRuntime != "agent-vm" || us.DefaultModel != "albert/x" || us.CredentialRef != "main" {
 		t.Errorf("round trip = %+v", us)
 	}
 	if us.SchemaVersion != userSettingsSchemaVersion {
@@ -267,7 +267,7 @@ func TestReadUserSettingsRoundTrip(t *testing.T) {
 
 func TestReadUserSettingsNewerSchemaRejected(t *testing.T) {
 	fs := newMapFS()
-	fs.WriteFile("/x/settings.json", []byte(`{"schemaVersion": 99, "defaultRuntime": "tart"}`), 0o600)
+	fs.WriteFile("/x/settings.json", []byte(`{"schemaVersion": 99, "defaultRuntime": "agent-vm"}`), 0o600)
 	_, err := ReadUserSettings(fs, "/x/settings.json")
 	if err == nil || !strings.Contains(err.Error(), "plus récent que ce que cette version prend en charge") {
 		t.Fatalf("err = %v, want unsupported-schema error", err)
@@ -276,7 +276,7 @@ func TestReadUserSettingsNewerSchemaRejected(t *testing.T) {
 
 func TestReadUserSettingsMissingSchemaVersionRejected(t *testing.T) {
 	fs := newMapFS()
-	fs.WriteFile("/x/settings.json", []byte(`{"defaultRuntime": "tart"}`), 0o600)
+	fs.WriteFile("/x/settings.json", []byte(`{"defaultRuntime": "agent-vm"}`), 0o600)
 	_, err := ReadUserSettings(fs, "/x/settings.json")
 	if err == nil || !strings.Contains(err.Error(), "schemaVersion manquant ou invalide") {
 		t.Fatalf("err = %v, want missing-schema error", err)
@@ -428,9 +428,9 @@ func TestExplainShowsSourcePerField(t *testing.T) {
 }
 
 func TestImportLegacyDotenvMapsRecognizedKeys(t *testing.T) {
-	imp := ImportLegacyDotenv("RUNTIME=tart\nISOLATION=full\nWORKSPACE_DIR=/tmp/p\n")
-	if imp.Mapped["runtime"] != "tart" {
-		t.Errorf("runtime = %q, want tart", imp.Mapped["runtime"])
+	imp := ImportLegacyDotenv("RUNTIME=agent-vm\nISOLATION=full\nWORKSPACE_DIR=/tmp/p\n")
+	if imp.Mapped["runtime"] != "agent-vm" {
+		t.Errorf("runtime = %q, want agent-vm", imp.Mapped["runtime"])
 	}
 	if imp.Mapped["isolation"] != "full" {
 		t.Errorf("isolation = %q, want full", imp.Mapped["isolation"])
@@ -444,7 +444,7 @@ func TestImportLegacyDotenvMapsRecognizedKeys(t *testing.T) {
 }
 
 func TestImportLegacyDotenvListsVariableNamesWithoutValues(t *testing.T) {
-	imp := ImportLegacyDotenv("RUNTIME=tart\nCONTEXT7_API_KEY=context-secret\nUNKNOWN=value\nRUNTIME=other\n")
+	imp := ImportLegacyDotenv("RUNTIME=agent-vm\nCONTEXT7_API_KEY=context-secret\nUNKNOWN=value\nRUNTIME=other\n")
 	if got, want := strings.Join(imp.Keys, ","), "CONTEXT7_API_KEY,RUNTIME,UNKNOWN"; got != want {
 		t.Fatalf("Keys = %q, want %q", got, want)
 	}
@@ -462,18 +462,18 @@ func TestImportLegacyDotenvCredentialIsAdviceNotValue(t *testing.T) {
 	if strings.Contains(out, "sk-super-secret") || strings.Contains(out, "abc") {
 		t.Errorf("preview leaked secret bytes: %q", out)
 	}
-	if !strings.Contains(out, "magasin d'identifiants") {
+	if !strings.Contains(out, "trousseau") {
 		t.Errorf("preview missing credential advice: %q", out)
 	}
 }
 
 func TestImportLegacyDotenvUnrecognizedReported(t *testing.T) {
-	imp := ImportLegacyDotenv("SOME_RANDOM_FLAG=1\nANOTHER=2\n")
+	imp := ImportLegacyDotenv("SOME_RANDOM_FLAG=1\nANOTHER=2\nTART_IMAGE=ghcr.io/example/macos:latest\nTART_MTU=1400\n")
 	if len(imp.Mapped) != 0 {
 		t.Errorf("Mapped = %v, want empty", imp.Mapped)
 	}
-	if len(imp.Unrecognized) != 2 {
-		t.Errorf("Unrecognized = %v, want 2 entries", imp.Unrecognized)
+	if len(imp.Unrecognized) != 4 {
+		t.Errorf("Unrecognized = %v, want 4 entries (including removed Tart keys)", imp.Unrecognized)
 	}
 }
 
@@ -493,9 +493,9 @@ func TestImportLegacyDotenvCredentialShapedUnknownKeyIsAdvice(t *testing.T) {
 }
 
 func TestImportLegacyDotenvDuplicateFirstWins(t *testing.T) {
-	imp := ImportLegacyDotenv("RUNTIME=tart\nRUNTIME=agent-vm\n")
-	if imp.Mapped["runtime"] != "tart" {
-		t.Errorf("runtime = %q, want first definition (tart)", imp.Mapped["runtime"])
+	imp := ImportLegacyDotenv("RUNTIME=microsandbox\nRUNTIME=agent-vm\n")
+	if imp.Mapped["runtime"] != "microsandbox" {
+		t.Errorf("runtime = %q, want first definition (microsandbox)", imp.Mapped["runtime"])
 	}
 }
 
@@ -525,11 +525,11 @@ func TestExplainShowsDefaultsAndExplicitEmptyWins(t *testing.T) {
 
 func TestExplainFlagIsHighestPrecedence(t *testing.T) {
 	s := Settings{
-		Flag:    map[string]string{"runtime": "tart"},
+		Flag:    map[string]string{"runtime": "agent-vm"},
 		Env:     map[string]string{"runtime": "microsandbox"},
-		Project: map[string]string{"runtime": "agent-vm"},
+		Project: map[string]string{"runtime": "microsandbox"},
 	}
-	if got := s.setting("runtime"); got.Value != "tart" || got.source != SourceFlag {
+	if got := s.setting("runtime"); got.Value != "agent-vm" || got.source != SourceFlag {
 		t.Errorf("flag must win: %+v", got)
 	}
 }

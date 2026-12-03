@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -23,7 +21,7 @@ func TestParseArgs(t *testing.T) {
 		version bool
 	}{
 		{"bare attaches", nil, "attach", "", false},
-		{"leading runtime flag attaches", []string{"--tart"}, "attach", "--tart", false},
+		{"leading runtime flag attaches", []string{"--microsandbox"}, "attach", "--microsandbox", false},
 		{"agent-vm leading runtime flag", []string{"--agent-vm"}, "attach", "--agent-vm", false},
 		{"runtime flag then command", []string{"--microsandbox", "start"}, "start", "--microsandbox", false},
 		{"agent-vm command then runtime flag", []string{"start", "--agent-vm"}, "start", "--agent-vm", false},
@@ -31,7 +29,7 @@ func TestParseArgs(t *testing.T) {
 		{"explicit start", []string{"start", "--microsandbox"}, "start", "--microsandbox", false},
 		{"stop", []string{"stop"}, "stop", "", false},
 		{"check", []string{"check"}, "check", "", false},
-		{"logs", []string{"logs", "--tart"}, "logs", "--tart", false},
+		{"logs", []string{"logs", "--agent-vm"}, "logs", "--agent-vm", false},
 		{"help", []string{"help"}, "help", "", false},
 		{"help flag", []string{"--help"}, "help", "", false},
 		{"version subcommand", []string{"version"}, "version", "", false},
@@ -76,6 +74,34 @@ func TestParseArgsLogsFollow(t *testing.T) {
 	}
 	if _, err := parseArgs([]string{"start", "--follow"}); err == nil {
 		t.Fatal("--follow must be rejected outside logs")
+	}
+}
+
+func TestParseArgsNetworkFlag(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"start", "--network", "strict"}, "strict"},
+		{[]string{"--network=registries", "start"}, "registries"},
+		{[]string{"acp", "--network", "open"}, "open"},
+	} {
+		parsed, err := parseArgs(tc.args)
+		if err != nil {
+			t.Fatalf("parseArgs(%v): %v", tc.args, err)
+		}
+		if parsed.networkMode != tc.want {
+			t.Fatalf("parseArgs(%v).networkMode = %q, want %q", tc.args, parsed.networkMode, tc.want)
+		}
+	}
+	for _, bad := range [][]string{
+		{"start", "--network"},
+		{"start", "--network="},
+		{"start", "--network", "strict", "--network", "open"},
+	} {
+		if _, err := parseArgs(bad); err == nil {
+			t.Fatalf("parseArgs(%v) should fail", bad)
+		}
 	}
 }
 
@@ -219,114 +245,156 @@ func TestResolveModelSelectionCanonicalizesLegacyAlbertReference(t *testing.T) {
 	}
 }
 
-func TestResolveSmallModelSelectionAndComposedOpenCodeConfig(t *testing.T) {
+func TestLocalProviderOverlayFeedsBothOpenCodeAndPi(t *testing.T) {
 	setupTestEnv(t)
 	root := t.TempDir()
+	localPS := codebox.ProviderSettings{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
-		Model: "albert/qwen3-coder", SmallModel: "ministral-3-8b-instruct-2512",
+		SchemaVersion: 8,
+		Model:         "local/qwen2.5:3b",
+		Models:        []string{"local/qwen2.5:3b", "local/llama3.2:3b"},
+		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}, localPS},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := resolveSmallModelSelection(root); got != codebox.MinistralSmallModelRef {
-		t.Fatalf("small-model reference = %q", got)
+	providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}, localPS})
+	if err != nil {
+		t.Fatal(err)
 	}
-	models := resolveEnabledAlbertModels(resolveModelSelection(root), codebox.MinistralSmallModelRef)
-	var minimistral *codebox.AlbertModelConfig
-	for i := range models {
-		if models[i].ID == "ministral-3-8b" {
-			minimistral = &models[i]
+	overlays := resolveProviderOverlaysForProject(root, providers, resolveModelSelection(root))
+	if len(overlays) != 1 || overlays[0].Kind != string(codebox.ProviderLocal) || len(overlays[0].Models) != 2 {
+		t.Fatalf("local provider overlays = %+v", overlays)
+	}
+	managed := codebox.ManagedOverlay{
+		Model:         resolveModelSelection(root),
+		AlbertEnabled: true,
+		Models:        resolveEnabledAlbertModelsForProject(root, resolveModelSelection(root)),
+		Providers:     overlays,
+	}
+	ocContent, err := codebox.ComposeConfigContent(managed)
+	if err != nil {
+		t.Fatalf("ComposeConfigContent: %v", err)
+	}
+	var oc map[string]any
+	if err := json.Unmarshal([]byte(ocContent), &oc); err != nil {
+		t.Fatal(err)
+	}
+	if oc["model"] != "local/qwen2.5:3b" {
+		t.Fatalf("OpenCode model = %v", oc["model"])
+	}
+	if _, hasSmall := oc["small_model"]; hasSmall {
+		t.Fatalf("small_model must not be emitted: %v", oc["small_model"])
+	}
+	piContent, err := codebox.ComposePiModelsConfig(managed)
+	if err != nil {
+		t.Fatalf("ComposePiModelsConfig: %v", err)
+	}
+	if !strings.Contains(piContent, `"local"`) || !strings.Contains(piContent, `"qwen2.5:3b"`) || !strings.Contains(piContent, `"llama3.2:3b"`) {
+		t.Fatalf("Pi models.json missing local provider/models:\n%s", piContent)
+	}
+}
+
+func TestResolveProviderOverlaysProbesLocalServerWhenNoModelsConfigured(t *testing.T) {
+	t.Run("probes when no explicit model selection exists", func(t *testing.T) {
+		setupTestEnv(t)
+		root := t.TempDir()
+		if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
+			SchemaVersion: 8,
+			Model:         "albert/deepseek-v4-flash",
+			Providers: []codebox.ProviderSettings{
+				{Kind: codebox.ProviderAlbert},
+				{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
+			},
+		}); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if minimistral == nil || minimistral.ModelID != "ministral-3-8b-instruct-2512" {
-		t.Fatalf("Ministral must be available even without global selection: %+v", models)
-	}
-	content, err := codebox.ComposeConfigContent(codebox.ManagedOverlay{
-		Model: resolveModelSelection(root), SmallModel: resolveSmallModelSelection(root), Models: models,
+		origProbe := probeLocalModelServerFn
+		t.Cleanup(func() { probeLocalModelServerFn = origProbe })
+		probeLocalModelServerFn = func(context.Context, string) ([]string, error) {
+			return []string{"qwen2.5:3b"}, nil
+		}
+		providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{
+			{Kind: codebox.ProviderAlbert},
+			{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		overlays := resolveProviderOverlaysForProject(root, providers, "albert/deepseek-v4-flash")
+		if len(overlays) != 1 || overlays[0].Kind != string(codebox.ProviderLocal) || len(overlays[0].Models) != 1 || overlays[0].Models[0].ID != "qwen2.5:3b" {
+			t.Fatalf("expected probed Ollama model in overlays, got %+v", overlays)
+		}
+		piContent, err := codebox.ComposePiModelsConfig(codebox.ManagedOverlay{
+			Model:         "albert/deepseek-v4-flash",
+			AlbertEnabled: true,
+			Providers:     overlays,
+		})
+		if err != nil {
+			t.Fatalf("ComposePiModelsConfig: %v", err)
+		}
+		if !strings.Contains(piContent, `"local"`) || !strings.Contains(piContent, `"qwen2.5:3b"`) {
+			t.Fatalf("Pi models.json missing probed Ollama model:\n%s", piContent)
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var config map[string]any
-	if err := json.Unmarshal([]byte(content), &config); err != nil {
-		t.Fatal(err)
-	}
-	if config["small_model"] != codebox.MinistralSmallModelRef {
-		t.Fatalf("small_model = %v", config["small_model"])
-	}
-	if !strings.Contains(content, `"ministral-3-8b"`) {
-		t.Fatalf("Ministral provider definition missing from launch config: %s", content)
-	}
+
+	t.Run("honors explicit remote-only model selection without probing local server", func(t *testing.T) {
+		setupTestEnv(t)
+		root := t.TempDir()
+		if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
+			SchemaVersion: 8,
+			Model:         "albert/deepseek-v4-flash",
+			Models:        []string{"albert/deepseek-v4-flash"},
+			Providers: []codebox.ProviderSettings{
+				{Kind: codebox.ProviderAlbert},
+				{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		origProbe := probeLocalModelServerFn
+		t.Cleanup(func() { probeLocalModelServerFn = origProbe })
+		probeLocalModelServerFn = func(context.Context, string) ([]string, error) {
+			t.Fatal("must not probe local server when an explicit model selection excluded local models")
+			return []string{"qwen2.5:3b"}, nil
+		}
+		providers, err := codebox.ResolveProviders([]codebox.ProviderSettings{
+			{Kind: codebox.ProviderAlbert},
+			{Kind: codebox.ProviderLocal, Name: "Ollama", BaseURL: "http://localhost:11434/v1"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		overlays := resolveProviderOverlaysForProject(root, providers, "albert/deepseek-v4-flash")
+		if len(overlays) != 0 {
+			t.Fatalf("expected local models to stay excluded when explicit selection omitted them, got %+v", overlays)
+		}
+	})
 }
 
-func TestModelsListAcceptsCuratedSmallModelAPIReference(t *testing.T) {
+func TestModelsListSupportsKeylessLocalServer(t *testing.T) {
 	setupTestEnv(t)
-	root := t.TempDir()
-	t.Chdir(root)
-	t.Setenv("ALBERT_API_KEY", "test-albert-key")
-	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
-		SmallModel: "ministral-3-8b-instruct-2512",
-	}); err != nil {
-		t.Fatal(err)
+	origProbe := probeLocalModelServerFn
+	t.Cleanup(func() { probeLocalModelServerFn = origProbe })
+	probeLocalModelServerFn = func(context.Context, string) ([]string, error) {
+		return []string{"qwen2.5:3b", "llama3.2:3b"}, nil
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"data":[{"id":"ministral-3-8b-instruct-2512","type":"image-text-to-text","max_context_length":262144,"aliases":["openweight-small"]}]}`))
-	}))
-	defer server.Close()
-	originalFetch := catalogueModelFetchFn
-	catalogueModelFetchFn = func(ctx context.Context, client *http.Client, apiKey, _ string) (codebox.Catalogue, error) {
-		return codebox.FetchCatalogue(ctx, client, apiKey, server.URL)
-	}
-	t.Cleanup(func() { catalogueModelFetchFn = originalFetch })
-	var err error
-	stderr := captureStderr(t, func() {
-		err = modelsListProvider(context.Background(), codebox.InferenceProvider{Kind: codebox.ProviderAlbert, Name: "Albert API"}, codebox.UserSettings{}, "")
+	localProv, err := codebox.ResolveProvider(codebox.ProviderSettings{
+		Kind:    codebox.ProviderLocal,
+		Name:    "Ollama",
+		BaseURL: "http://localhost:11434/v1",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(stderr, "small model") || strings.Contains(stderr, "may have been removed") {
-		t.Fatalf("valid small model reported as removed: %s", stderr)
-	}
-}
-
-func TestResolveSmallModelDefaultsToMainModel(t *testing.T) {
-	root := t.TempDir()
-	if got := resolveSmallModelSelection(root); got != "" {
-		t.Fatalf("no explicit small model expected, got %q", got)
-	}
-	content, err := codebox.ComposeConfigContent(codebox.ManagedOverlay{Model: "albert/gpt-oss-120b", SmallModel: resolveSmallModelSelection(root)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var config map[string]any
-	if err := json.Unmarshal([]byte(content), &config); err != nil {
-		t.Fatal(err)
-	}
-	if config["small_model"] != config["model"] {
-		t.Fatalf("small model must inherit main-model changes: %v", config)
-	}
-}
-
-func TestParseGuestAlbertModels(t *testing.T) {
-	choice := codebox.CuratedAlbertModels()[1]
-	want := choice.AlbertModelConfig()
-	data, err := json.Marshal([]codebox.AlbertModelConfig{want})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := parseGuestAlbertModels(string(data))
-	if err != nil || len(got) != 1 {
-		t.Fatalf("parse guest model configs: models=%v err=%v", got, err)
-	}
-	if got[0].ID != want.ID || got[0].ModelID != want.ModelID || got[0].Output != want.Output || got[0].RequestBody["tool_choice"] != "auto" {
-		t.Fatalf("guest model config = %+v, want %+v", got[0], want)
-	}
-	if parsed, err := parseGuestAlbertModels("null"); err != nil || len(parsed) != 0 {
-		t.Fatalf("empty guest model config = %v, err=%v", parsed, err)
-	}
-	if _, err := parseGuestAlbertModels(`[{"id":""}]`); err == nil {
-		t.Fatal("empty model ID should be rejected")
+	out := captureStdout(t, func() {
+		if err := modelsListProvider(context.Background(), localProv, codebox.UserSettings{Models: []string{"local/qwen2.5:3b"}}, "local/qwen2.5:3b"); err != nil {
+			t.Fatalf("modelsListProvider(local): %v", err)
+		}
+	})
+	for _, want := range []string{"modèles Ollama (live)", "qwen2.5:3b", "llama3.2:3b"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("models list output missing %q:\n%s", want, out)
+		}
 	}
 }
 
@@ -388,19 +456,6 @@ func TestUpdateRecoveryFlagValidationAndPreview(t *testing.T) {
 	}
 	if code, err := updateCmd([]string{"--recover", "--rollback"}, t.TempDir()); code != 0 || err != nil {
 		t.Fatalf("non-approved rollback preview = (%d, %v); want read-only preview", code, err)
-	}
-}
-
-func TestParseGuestMCPIDs(t *testing.T) {
-	ids, err := parseGuestMCPIDs("data-gouv,context7")
-	if err != nil || strings.Join(ids, ",") != "context7,data-gouv" {
-		t.Fatalf("guest MCP IDs = %v, %v", ids, err)
-	}
-	if ids, err := parseGuestMCPIDs(" "); err != nil || len(ids) != 0 {
-		t.Fatalf("empty guest MCP IDs = %v, %v", ids, err)
-	}
-	if ids, err := parseGuestMCPIDs("context7,unknown"); err == nil || len(ids) != 0 {
-		t.Fatalf("invalid guest MCP IDs = %v, %v; want an error", ids, err)
 	}
 }
 
@@ -476,7 +531,7 @@ func TestParseArgsRejectsCode(t *testing.T) {
 }
 
 func TestParseArgsRejectsUnknown(t *testing.T) {
-	for _, args := range [][]string{{"foo"}, {"--podman"}, {"start", "stop"}, {"--docker", "--tart"}} {
+	for _, args := range [][]string{{"foo"}, {"--podman"}, {"start", "stop"}, {"--docker", "--agent-vm"}} {
 		if _, err := parseArgs(args); err == nil {
 			t.Errorf("parseArgs(%v): expected an error", args)
 		}
@@ -492,8 +547,19 @@ func TestParseArgsRejectsDocker(t *testing.T) {
 	}
 }
 
+// TestParseArgsRejectsTart covers the removal of the Tart runtime: --tart and
+// the removed Tart guest subcommands must be rejected as unknown arguments.
+func TestParseArgsRejectsTart(t *testing.T) {
+	for _, arg := range []string{"--tart", "__guest-bootstrap", "__guest-prepare", "__guest-secrets"} {
+		_, err := parseArgs([]string{arg})
+		if err == nil || !strings.Contains(err.Error(), "Argument inconnu : "+arg) {
+			t.Fatalf("parseArgs([%q]) = %v, want an unknown-argument error", arg, err)
+		}
+	}
+}
+
 func TestParseArgsConflictingRuntimes(t *testing.T) {
-	for _, args := range [][]string{{"--microsandbox", "--tart"}, {"--tart", "--agent-vm"}} {
+	for _, args := range [][]string{{"--microsandbox", "--agent-vm"}, {"--agent-vm", "--microsandbox"}} {
 		_, err := parseArgs(args)
 		if err == nil || !strings.Contains(err.Error(), "Sélectionnez exactement un runtime") {
 			t.Fatalf("parseArgs(%v) = %v, want the runtime conflict message", args, err)
@@ -503,7 +569,7 @@ func TestParseArgsConflictingRuntimes(t *testing.T) {
 
 // TestRunNeedsNoRuntimeForLocalActions guards a regression where the dispatch
 // resolved a runtime before handling actions that do not need one: `codebox
-// version` used to fail with "select --microsandbox or --tart, ...".
+// version` used to fail with "select --microsandbox or --agent-vm, ...".
 func TestRunNeedsNoRuntimeForLocalActions(t *testing.T) {
 	t.Setenv("RUNTIME", "")
 	for _, args := range [][]string{{"version"}, {"help"}, {"-V"}} {
@@ -771,11 +837,11 @@ func TestEnforceHostResourceLimits(t *testing.T) {
 }
 
 func TestRuntimeUsesMicrosandbox(t *testing.T) {
-	t.Setenv("RUNTIME", "tart")
+	t.Setenv("RUNTIME", "agent-vm")
 	if runtimeUsesMicrosandbox("", codebox.RuntimeMicrosandbox) {
 		t.Fatal("environment runtime should override the manifest")
 	}
-	if !runtimeUsesMicrosandbox("microsandbox", codebox.RuntimeTart) {
+	if !runtimeUsesMicrosandbox("microsandbox", codebox.RuntimeAgentVM) {
 		t.Fatal("explicit runtime flag should override the environment")
 	}
 	t.Setenv("RUNTIME", "")
@@ -794,12 +860,12 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 	// value; do not let a developer shell's ISOLATION alter the manifest case.
 	t.Setenv("ISOLATION", "")
 	root := t.TempDir()
-	pm := codebox.ProjectManifest{SchemaVersion: 1, Runtime: "tart", Isolation: "backend"}
+	pm := codebox.ProjectManifest{SchemaVersion: 1, Runtime: "agent-vm", Isolation: "backend"}
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), pm); err != nil {
 		t.Fatal(err)
 	}
 	runtimeChoice, isolationChoice := projectRuntimeIsolation(root)
-	if runtimeChoice != codebox.RuntimeTart || isolationChoice != codebox.IsolationBackend {
+	if runtimeChoice != codebox.RuntimeAgentVM || isolationChoice != codebox.IsolationBackend {
 		t.Fatalf("manifest choices = %q / %q", runtimeChoice, isolationChoice)
 	}
 
@@ -832,14 +898,16 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 		t.Fatalf("isolation = %q, want the flag to win", got.Isolation)
 	}
 
-	// A hand-edited manifest naming an unknown runtime is reported, not ignored.
-	pm.Runtime = "podman"
-	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), pm); err != nil {
-		t.Fatal(err)
-	}
-	runtimeChoice, _ = projectRuntimeIsolation(root)
-	if _, err := codebox.ResolveRuntime("", string(runtimeChoice)); err == nil {
-		t.Fatal("an unknown runtime in the manifest must be reported at launch")
+	// A hand-edited or legacy manifest naming an unknown/removed runtime is reported, not ignored.
+	for _, unsupported := range []string{"podman", "tart"} {
+		pm.Runtime = unsupported
+		if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), pm); err != nil {
+			t.Fatal(err)
+		}
+		runtimeChoice, _ = projectRuntimeIsolation(root)
+		if _, err := codebox.ResolveRuntime("", string(runtimeChoice)); err == nil {
+			t.Fatalf("unsupported runtime %q in the manifest must be reported at launch", unsupported)
+		}
 	}
 
 	// No manifest is the normal zero-flag state.
@@ -851,13 +919,15 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 
 func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 	out := captureStdout(t, func() { usage() })
-	for _, hidden := range []string{"\n  secrets ", "\n  import ", "\n  ports ", "\n  models ", "import-env"} {
+	for _, hidden := range []string{"\n  secrets ", "\n  import ", "\n  models ", "import-env", "--tart", "Tart"} {
 		if strings.Contains(out, hidden) {
 			t.Errorf("default usage() must hide %q, got:\n%s", hidden, out)
 		}
 	}
-	if !strings.Contains(out, "\n  stats ") {
-		t.Errorf("default usage() should list stats command, got:\n%s", out)
+	for _, visible := range []string{"\n  stats ", "\n  ports "} {
+		if !strings.Contains(out, visible) {
+			t.Errorf("default usage() should list %q, got:\n%s", visible, out)
+		}
 	}
 	// Hidden compatibility commands remain directly invocable.
 	for _, args := range [][]string{
@@ -870,5 +940,51 @@ func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 		if _, err := parseArgs(args); err != nil {
 			t.Errorf("hidden compatibility command %v failed to parse: %v", args, err)
 		}
+	}
+}
+
+func TestPortsListDefaultShowsOnDemandMessage(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		manifest codebox.ProjectManifest
+	}{
+		{
+			name:     "unset ports",
+			manifest: codebox.ProjectManifest{Runtime: "microsandbox", Isolation: "full"},
+		},
+		{
+			name:     "explicitly empty ports",
+			manifest: codebox.ProjectManifest{Runtime: "microsandbox", Isolation: "full", PortsConfigured: true},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(dir), tc.manifest); err != nil {
+				t.Fatal(err)
+			}
+			origWD, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chdir(dir); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+			var code int
+			var cmdErr error
+			out := captureStdout(t, func() {
+				code, cmdErr = portsCommand([]string{"list"})
+			})
+			if code != 0 || cmdErr != nil {
+				t.Fatalf("portsCommand(list) = (%d, %v), want (0, nil)", code, cmdErr)
+			}
+			if strings.Contains(out, "3000-3010") {
+				t.Fatalf("ports list must not claim default 3000-3010 range, got: %q", out)
+			}
+			if !strings.Contains(out, "codebox ports add") {
+				t.Fatalf("ports list should guide user to codebox ports add, got: %q", out)
+			}
+		})
 	}
 }

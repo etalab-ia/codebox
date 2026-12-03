@@ -54,15 +54,15 @@ func exitScreen(ctx context.Context, d *codebox.Dispatcher, cfg codebox.Config, 
 func guestBranchLine(status codebox.GuestBranchStatus) string {
 	switch {
 	case status.Pushed && status.PRURL != "" && status.PRDraft:
-		return fmt.Sprintf("Branche poussée : %s, pull request en brouillon : %s", status.Branch, status.PRURL)
+		return fmt.Sprintf("Branche pushée : %s, pull request en draft : %s", status.Branch, status.PRURL)
 	case status.Pushed && status.PRURL != "":
-		return fmt.Sprintf("Branche poussée : %s, pull request : %s", status.Branch, status.PRURL)
+		return fmt.Sprintf("Branche pushée : %s, pull request : %s", status.Branch, status.PRURL)
 	case status.Pushed && !status.PRKnown:
-		return fmt.Sprintf("Branche poussée : %s (pull request non vérifiée : gh ou réseau indisponible)", status.Branch)
+		return fmt.Sprintf("Branche pushée : %s (pull request non vérifiée : gh ou réseau indisponible)", status.Branch)
 	case status.Pushed:
-		return fmt.Sprintf("Branche poussée : %s", status.Branch)
+		return fmt.Sprintf("Branche pushée : %s", status.Branch)
 	case status.Branch != "":
-		return fmt.Sprintf("Branche créée dans la sandbox mais non poussée : %s", status.Branch)
+		return fmt.Sprintf("Branche créée dans la sandbox mais non pushée : %s", status.Branch)
 	default:
 		return ""
 	}
@@ -193,6 +193,9 @@ func reservedMemoryPhrase(cfg codebox.Config, rt codebox.Runtime) string {
 	case codebox.RuntimeMicrosandbox:
 		return formatMemoryMB(cfg.MemoryMB)
 	case codebox.RuntimeAgentVM:
+		if cfg.AgentVMMemoryGB <= 0 {
+			return ""
+		}
 		return fmt.Sprintf("%d Go", cfg.AgentVMMemoryGB)
 	}
 	return ""

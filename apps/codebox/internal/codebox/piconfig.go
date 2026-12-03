@@ -285,7 +285,10 @@ func piProviders(o ManagedOverlay) map[string]piProvider {
 		}
 	}
 	for _, provider := range o.Providers {
-		if provider.Kind == "" || provider.APIKeyEnv == "" || provider.BaseURL == "" {
+		if provider.Kind == "" || provider.BaseURL == "" {
+			continue
+		}
+		if provider.APIKeyEnv == "" && provider.Kind != string(ProviderLocal) {
 			continue
 		}
 		models := make([]piModel, 0, len(provider.Models))
@@ -313,10 +316,18 @@ func piProviders(o ManagedOverlay) map[string]piProvider {
 			continue
 		}
 		sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
+		// Pi hides a custom provider from /model unless apiKey resolves to a
+		// non-empty string; for keyless local servers (Ollama, LM Studio,
+		// llama.cpp) a literal non-secret token satisfies Pi without reading
+		// any guest environment variable.
+		apiKey := "local"
+		if provider.APIKeyEnv != "" {
+			apiKey = "$" + provider.APIKeyEnv
+		}
 		providers[provider.Kind] = piProvider{
 			BaseURL: provider.BaseURL,
 			API:     piAPI,
-			APIKey:  "$" + provider.APIKeyEnv,
+			APIKey:  apiKey,
 			Models:  models,
 		}
 	}

@@ -37,6 +37,8 @@ gateway disables the previous version when it writes a new one.
 | `PROCONNECT_CLIENT_SECRET` | **yes** | OIDC client secret. |
 | `PROCONNECT_SCOPES` | no | Comma-separated scopes; defaults to `openid,email,given_name,usual_name,uid,siret`. |
 | `GATEWAY_ALLOWED_SIRETS` | no | Comma-separated SIRET allowlist for project **creation**. Empty means "any recognised public-sector domain". |
+| `TRUSTED_PROXY_HOPS` | no | Non-negative integer number of trusted reverse-proxy hops appending to the right of `X-Forwarded-For`. Default `0` ignores `X-Forwarded-For` and uses `RemoteAddr`; set to `1` behind a single managed edge proxy such as Scaleway Serverless Containers. |
+| `TRUSTED_PROXY_CIDRS` | no | Optional comma-separated list of IP addresses or CIDR prefixes allowed to supply `X-Forwarded-For` when `TRUSTED_PROXY_HOPS > 0`. |
 | `SCW_SECRET_KEY` | **yes** | Scaleway API secret key of the `codebox-dev-secrets` IAM application. |
 | `SCW_PROJECT_ID` | **yes** | Scaleway project ID of `codebox-dev-secrets`. |
 | `SCW_REGION` | no | `fr-par` (default), `nl-ams` or `pl-waw`. |

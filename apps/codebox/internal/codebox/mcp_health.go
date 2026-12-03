@@ -55,14 +55,14 @@ func ProbeRemoteMCP(ctx context.Context, client *http.Client, connector MCPConne
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, connector.Endpoint, bytes.NewReader(body))
 	if err != nil {
-		result.State, result.Detail = MCPDrift, "point de terminaison du catalogue invalide"
+		result.State, result.Detail = MCPDrift, "endpoint du catalogue invalide"
 		return result
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	resp, err := client.Do(req)
 	if err != nil {
-		result.State, result.Detail = MCPOffline, "point de terminaison distant injoignable"
+		result.State, result.Detail = MCPOffline, "endpoint distant injoignable"
 		return result
 	}
 	defer resp.Body.Close()
@@ -75,7 +75,7 @@ func ProbeRemoteMCP(ctx context.Context, client *http.Client, connector MCPConne
 		return result
 	}
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusUnsupportedMediaType {
-		result.State, result.Detail = MCPDrift, fmt.Sprintf("le contrat du point de terminaison MCP a renvoyé HTTP %d", resp.StatusCode)
+		result.State, result.Detail = MCPDrift, fmt.Sprintf("le contrat de l'endpoint MCP a renvoyé HTTP %d", resp.StatusCode)
 		return result
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
