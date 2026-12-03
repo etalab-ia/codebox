@@ -1,26 +1,11 @@
 package codebox
 
-import (
-	"path"
-	"strings"
-)
+import "strings"
 
-// managedVMPrefix marks VMs owned by codebox. `stop` removes every local
-// Tart VM carrying this prefix, so it must not be reused for VMs created
-// outside codebox.
+// managedVMPrefix marks VMs owned by codebox. `stop` targets managed VMs
+// carrying this prefix, so it must not be reused for VMs created outside
+// codebox.
 const managedVMPrefix = "opencode-"
-
-// VMName derives the stable Tart VM name from an image reference. It mirrors
-// the justfile expression:
-//
-//	"opencode-" + replace(replace(trim_start_matches(file_name(image), "macos-"), ":", "-"), "@sha256", "-sha256")
-func VMName(imageRef string) string {
-	base := path.Base(imageRef)
-	base = strings.TrimPrefix(base, "macos-")
-	base = strings.ReplaceAll(base, ":", "-")
-	base = strings.ReplaceAll(base, "@sha256", "-sha256")
-	return managedVMPrefix + base
-}
 
 // ManagedVMName is the project-derived VM name for a project instance (P06):
 // "opencode-" + instance. The prefix is what the lifecycle sweeps filter on,

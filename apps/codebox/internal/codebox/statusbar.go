@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -18,9 +17,8 @@ import (
 )
 
 const (
-	statusBarDirName          = "codebox-status"
-	statusBarVersionFile      = ".codebox-version"
-	statusBarStagedConfigName = "status-bar-config.json"
+	statusBarDirName     = "codebox-status"
+	statusBarVersionFile = ".codebox-version"
 )
 
 var (
@@ -247,8 +245,8 @@ func (m *MicrosandboxRuntime) installManagedStatusBar(ctx context.Context) error
 }
 
 // statusBarGuestShellScript returns a self-contained POSIX shell script that
-// installs the managed status bar inside a Tart or agent-vm guest without
-// relying on host-side file transfer helpers.
+// installs the managed status bar inside an agent-vm guest without relying on
+// host-side file transfer helpers.
 func statusBarGuestShellScript(harness Harness, cfg Config) (string, error) {
 	archive, versionDigest, _, err := statusBarArchive(harness, cfg)
 	if err != nil {
@@ -280,128 +278,4 @@ func statusBarGuestShellScript(harness Harness, cfg Config) (string, error) {
 	b.WriteString("rm -rf -- \"$stage\"\n")
 	b.WriteString("trap - EXIT HUP INT TERM\n")
 	return b.String(), nil
-}
-
-// InstallLocalStatusBar writes the managed status bar directly onto the local
-// guest filesystem (used by the in-guest Tart Go bootstrap/prepare helpers).
-func InstallLocalStatusBar(home, xdgConfigHome string, harness Harness, cfg Config) error {
-	configJSON, err := statusBarConfigJSON(cfg)
-	if err != nil {
-		return err
-	}
-	return InstallLocalStatusBarWithConfigJSON(home, xdgConfigHome, harness, configJSON)
-}
-
-// readStagedStatusBarConfig loads non-secret status bar metadata staged by the
-// host into the read-only Tart share, returning nil when absent or invalid so
-// preparation falls back to defaults.
-func readStagedStatusBarConfig(path string) []byte {
-	raw, err := os.ReadFile(path)
-	if err != nil || len(raw) == 0 || len(raw) > 64<<10 {
-		return nil
-	}
-	var parsed statusBarConfig
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return nil
-	}
-	canonical, err := json.Marshal(parsed)
-	if err != nil {
-		return nil
-	}
-	return append(canonical, '\n')
-}
-
-// InstallLocalStatusBarWithConfigJSON installs the managed status bar locally
-// using the supplied canonical config.json payload.
-func InstallLocalStatusBarWithConfigJSON(home, xdgConfigHome string, harness Harness, configJSON []byte) error {
-	if strings.TrimSpace(home) == "" {
-		return fmt.Errorf("HOME n'est pas défini dans la sandbox")
-	}
-	configHome := strings.TrimSpace(xdgConfigHome)
-	if configHome == "" {
-		configHome = filepath.Join(home, ".config")
-	}
-	if !filepath.IsAbs(configHome) {
-		return fmt.Errorf("XDG_CONFIG_HOME doit être un chemin absolu")
-	}
-	var components []string
-	var parent string
-	if harness == HarnessPi {
-		components = []string{
-			filepath.Join(home, ".pi"),
-			filepath.Join(home, ".pi", "agent"),
-			filepath.Join(home, ".pi", "agent", "extensions"),
-		}
-		parent = components[len(components)-1]
-	} else {
-		components = []string{
-			configHome,
-			filepath.Join(configHome, "opencode"),
-			filepath.Join(configHome, "opencode", "plugins"),
-		}
-		parent = components[len(components)-1]
-	}
-	for _, p := range components {
-		if fi, err := os.Lstat(p); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("lien symbolique refusé dans le chemin de la barre d'état gérée : %s", p)
-		}
-	}
-	dest := filepath.Join(parent, statusBarDirName)
-	files, digest, err := statusBarFilesWithConfigJSON(harness, configJSON)
-	if err != nil {
-		return err
-	}
-	if fi, err := os.Lstat(dest); err == nil {
-		if fi.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("lien symbolique refusé au chemin de la barre d'état gérée : %s", dest)
-		}
-		if !fi.IsDir() {
-			return fmt.Errorf("le chemin de la barre d'état gérée entre en conflit avec des données utilisateur : %s", dest)
-		}
-		verPath := filepath.Join(dest, statusBarVersionFile)
-		vfi, verr := os.Lstat(verPath)
-		if verr != nil || vfi.Mode()&os.ModeSymlink != 0 || !vfi.Mode().IsRegular() {
-			return fmt.Errorf("le chemin de la barre d'état gérée entre en conflit avec des données utilisateur : %s", dest)
-		}
-		if raw, rerr := os.ReadFile(verPath); rerr == nil && strings.TrimSpace(string(raw)) == digest {
-			return nil
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-
-	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return err
-	}
-	stagingBase := filepath.Join(configHome, "codebox", "status-staging")
-	if err := os.MkdirAll(stagingBase, 0o755); err != nil {
-		return err
-	}
-	stageDir, err := os.MkdirTemp(stagingBase, statusBarDirName+".")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(stageDir)
-
-	newDir := filepath.Join(stageDir, "new")
-	if err := os.Mkdir(newDir, 0o755); err != nil {
-		return err
-	}
-	for name, body := range files {
-		if err := os.WriteFile(filepath.Join(newDir, name), body, 0o644); err != nil {
-			return err
-		}
-	}
-	if _, err := os.Lstat(dest); err == nil {
-		oldDir := filepath.Join(stageDir, "old")
-		if err := os.Rename(dest, oldDir); err != nil {
-			return err
-		}
-		if err := os.Rename(newDir, dest); err != nil {
-			_ = os.Rename(oldDir, dest)
-			return err
-		}
-		return nil
-	}
-	return os.Rename(newDir, dest)
 }

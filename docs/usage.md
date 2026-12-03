@@ -3,24 +3,23 @@
 ## Commandes
 
 ```bash
-codebox                        # démarre (RUNTIME) et attache le TUI
-codebox --tart                 # démarre Tart et attache le TUI
-codebox --microsandbox         # démarre Microsandbox et attache le TUI
-codebox --agent-vm             # démarre agent-vm et attache le TUI
-codebox start --tart           # démarre un backend sans attacher le TUI
-codebox stop                   # arrête l'instance du projet courant
-codebox stop --all             # arrête toutes les instances codebox
-codebox check                  # santé du backend actif + provider Albert + ports forwardés (Microsandbox)
-codebox logs --tart            # affiche les journaux puis quitte
-codebox logs --follow --tart   # suit les journaux jusqu'à interruption
-codebox shell --tart           # shell dans un runtime explicite
-codebox restart --tart         # arrête puis relance l'instance existante
-codebox recreate --tart        # recrée le sandbox (destructif, demande confirmation)
-codebox clean --tart            # supprime le sandbox et son état local
-codebox doctor --tart           # vérifie l'installation du runtime
-codebox stats show              # état des statistiques d'usage optionnelles (on, off, show)
-codebox version                # identifie le binaire (version, commit, plateforme)
-codebox help                   # liste les commandes
+codebox                            # démarre (RUNTIME) et attache le TUI
+codebox --microsandbox             # démarre Microsandbox et attache le TUI
+codebox --agent-vm                 # démarre agent-vm et attache le TUI
+codebox start --microsandbox       # démarre un backend sans attacher le TUI
+codebox stop                       # arrête l'instance du projet courant
+codebox stop --all                 # arrête toutes les instances codebox
+codebox check                      # santé du backend actif + provider Albert + ports forwardés (Microsandbox)
+codebox logs --microsandbox        # affiche les journaux puis quitte
+codebox logs --follow --microsandbox # suit les journaux jusqu'à interruption
+codebox shell --microsandbox       # shell dans un runtime explicite
+codebox restart --microsandbox     # arrête puis relance l'instance existante
+codebox recreate --microsandbox    # recrée le sandbox (destructif, demande confirmation)
+codebox clean --microsandbox       # supprime le sandbox et son état local
+codebox doctor --microsandbox      # vérifie l'installation du runtime
+codebox stats show                 # état des statistiques d'usage optionnelles (on, off, show)
+codebox version                    # identifie le binaire (version, commit, plateforme)
+codebox help                       # liste les commandes
 ```
 
 Les commandes avancées ou de compatibilité (`codebox secrets`, `codebox models`, `codebox import`, `codebox config import-env`) ne figurent plus dans l'aide par défaut afin de garder le parcours principal lisible, mais restent pleinement fonctionnelles en invocation directe (voir [Configuration](config.md) et [Identifiants et secrets](credentials.md)).
@@ -41,9 +40,9 @@ La durée complète d'un démarrage réussi, y compris la mise à jour de la con
 
 La version gérée est **OpenCode v2.4.1**, distribuée par `@opencode/cli` (et non par l'ancien paquet `opencode-ai`). En mode `full`, les sondes de session et le TUI utilisent `--standalone` : aucun service OpenCode autonome ne doit survivre au propriétaire du terminal. En mode `backend`, `opencode --server <url>` remplace `opencode attach`, avec un mot de passe transmis uniquement dans l'environnement (`OPENCODE_PASSWORD`) et l'identité fixe `opencode`. La santé utilise `/api/info` et les sessions l'API v2 paginée, limitée au projet de la sandbox.
 
-**Migration depuis v1.** Sur le poste, désinstaller `opencode-ai` avant d'installer `@opencode/cli@2.4.1` évite la collision npm sur le binaire `opencode`. Les VM Tart et agent-vm gérées sont mises à jour en place au lancement, sans supprimer leurs sessions ; un template agent-vm personnalisé doit fournir v2.4.1 lui-même. Les anciens sandboxes Microsandbox ont un script d'entrée immuable : codebox refuse de les réutiliser et demande `codebox recreate --microsandbox`. Exporter d'abord les sessions et les changements utiles : cette recréation est destructive et n'est jamais automatique. La reprise automatique concerne les sessions du magasin v2 ; codebox n'effectue pas de conversion des anciennes bases v1. Conserver des exports réalisés avec l'ancien CLI si leur historique doit être importé dans v2 (`opencode session import <fichier>`). `codebox shell` et `codebox stop` restent utilisables sur un ancien sandbox pour récupérer les données avant toute recréation. Les projets peuvent conserver leur JSONC v1 : OpenCode traduit les champs historiques ; codebox émet des providers et permissions natifs v2 et contrôle aussi les déclarations `plugins` et `mcp.servers` dans sa revue de confiance.
+**Migration depuis v1.** Sur le poste, désinstaller `opencode-ai` avant d'installer `@opencode/cli@2.4.1` évite la collision npm sur le binaire `opencode`. Les VM agent-vm gérées sont mises à jour en place au lancement, sans supprimer leurs sessions ; un template agent-vm personnalisé doit fournir v2.4.1 lui-même. Les anciens sandboxes Microsandbox ont un script d'entrée immuable : codebox refuse de les réutiliser et demande `codebox recreate --microsandbox`. Exporter d'abord les sessions et les changements utiles : cette recréation est destructive et n'est jamais automatique. La reprise automatique concerne les sessions du magasin v2 ; codebox n'effectue pas de conversion des anciennes bases v1. Conserver des exports réalisés avec l'ancien CLI si leur historique doit être importé dans v2 (`opencode session import <fichier>`). `codebox shell` et `codebox stop` restent utilisables sur un ancien sandbox pour récupérer les données avant toute recréation. Les projets peuvent conserver leur JSONC v1 : OpenCode traduit les champs historiques ; codebox émet des providers et permissions natifs v2 et contrôle aussi les déclarations `plugins` et `mcp.servers` dans sa revue de confiance.
 
-OpenCode conserve la version installée dans la sandbox : la vérification de mise à jour est désactivée au lancement, quel que soit le runtime (Microsandbox, Tart, agent-vm), par la variable d'environnement `OPENCODE_DISABLE_AUTOUPDATE=1`. Le service de mise à jour v2 lit cette variable de processus ; codebox ne s'appuie pas sur un champ de configuration historique `autoupdate` et ne réécrit pas les fichiers globaux de l'utilisateur. `opencode upgrade` reste disponible pour une mise à jour volontaire.
+OpenCode conserve la version installée dans la sandbox : la vérification de mise à jour est désactivée au lancement, quel que soit le runtime (Microsandbox, agent-vm), par la variable d'environnement `OPENCODE_DISABLE_AUTOUPDATE=1`. Le service de mise à jour v2 lit cette variable de processus ; codebox ne s'appuie pas sur un champ de configuration historique `autoupdate` et ne réécrit pas les fichiers globaux de l'utilisateur. `opencode upgrade` reste disponible pour une mise à jour volontaire.
 
 ## Niveaux d'isolation
 
@@ -51,7 +50,7 @@ OpenCode conserve la version installée dans la sandbox : la vérification de mi
 
 ```bash
 codebox --microsandbox --isolation full    # tout l'agent tourne dans la microVM
-codebox --tart --isolation backend         # comportement historique
+codebox --agent-vm --isolation backend     # serveur dans la VM, TUI sur le poste
 ```
 
 En mode `full` (défaut sur un poste/projet non configuré), le TUI lui-même tourne dans la sandbox et le poste n'est qu'un passe-plat terminal ; `codebox check` rapporte alors l'état de la VM au lieu de sonder un endpoint de santé, qui n'existe pas dans ce mode. Le mode `backend` est un choix explicite : `opencode serve` tourne dans la sandbox et le TUI s'y attache depuis le poste ; seul le processus serveur est confiné, le TUI et les identifiants de connexion restent côté poste. Sur le runtime Microsandbox, `check` sonde aussi chaque port explicitement configuré par le projet depuis le poste : toute réponse HTTP est une preview joignable, aucune réponse suggère le correctif côté sandbox (bind `0.0.0.0`). Les autres runtimes n'ont pas de forward de port du poste et ne sont pas sondés.
@@ -63,7 +62,7 @@ codebox check --isolation full             # état de la VM, pas de health check
 
 ## Répertoire de travail
 
-Sans `WORKSPACE_DIR` explicite, la racine du projet courant est utilisée : Microsandbox en transfère une copie filtrée vers la sandbox ; Tart et agent-vm la montent sur `/workspace`. Pour choisir une autre source/racine :
+Sans `WORKSPACE_DIR` explicite, la racine du projet courant est utilisée : Microsandbox en transfère une copie filtrée vers la sandbox ; agent-vm la monte sur `/workspace`. Pour choisir une autre source/racine :
 
 ```bash
 export WORKSPACE_DIR="$HOME/Code/mon-projet"

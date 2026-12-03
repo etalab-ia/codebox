@@ -107,7 +107,6 @@ func (d *Dispatcher) WaitLaunchReady(ctx context.Context, b Backend) error {
 func NewDispatcher(cfg Config) *Dispatcher {
 	return NewDispatcherWith(cfg, map[Runtime]Backend{
 		RuntimeMicrosandbox: NewMicrosandboxRuntime(cfg),
-		RuntimeTart:         NewTart(cfg),
 		RuntimeAgentVM:      NewAgentVM(cfg),
 	})
 }
@@ -118,7 +117,6 @@ func NewDispatcher(cfg Config) *Dispatcher {
 func NewDispatcherForInstance(cfg Config, instance string) *Dispatcher {
 	return NewDispatcherWith(cfg, map[Runtime]Backend{
 		RuntimeMicrosandbox: NewMicrosandboxRuntimeForInstance(cfg, instance),
-		RuntimeTart:         NewTartForInstance(cfg, instance),
 		RuntimeAgentVM:      NewAgentVMForInstance(cfg, instance),
 	})
 }
@@ -135,8 +133,6 @@ func (d *Dispatcher) SetOpenCodeOverlay(o ManagedOverlay) {
 	for _, b := range d.backends {
 		switch v := b.(type) {
 		case *MicrosandboxRuntime:
-			v.OpenCodeOverlay = o
-		case *Tart:
 			v.OpenCodeOverlay = o
 		case *AgentVM:
 			v.OpenCodeOverlay = o
@@ -188,7 +184,7 @@ func (d *Dispatcher) SingleRunning(ctx context.Context) (Runtime, error) {
 
 // instanceBackend is the per-instance surface a backend exposes for the
 // global sweeps (StopAll, Prepare conflict detection). It is implemented by
-// the tart, agent-vm, and microsandbox backends.
+// the agent-vm and microsandbox backends.
 type instanceBackend interface {
 	RunningInstances(ctx context.Context) ([]string, error)
 	StopInstance(ctx context.Context, name string) error
@@ -508,8 +504,6 @@ func (d *Dispatcher) desiredHostPorts(requested Runtime) map[uint16]bool {
 		if d.cfg.Isolation == IsolationBackend {
 			ports[uint16(DefaultPort)] = true
 		}
-	case RuntimeTart:
-		// Tart VMs use their own NAT IP rather than static host loopback binds.
 	}
 	return ports
 }
@@ -518,8 +512,6 @@ func (d *Dispatcher) desiredHostPorts(requested Runtime) map[uint16]bool {
 // collides with any host loopback port in wantPorts.
 func (d *Dispatcher) hostPortConflict(ctx context.Context, rt Runtime, b Backend, name string, wantPorts map[uint16]bool) ([]uint16, bool) {
 	switch rt {
-	case RuntimeTart:
-		return nil, false
 	case RuntimeMicrosandbox, RuntimeAgentVM:
 		ipb, ok := b.(instancePortsBackend)
 		if !ok {
@@ -585,8 +577,6 @@ func formatPortList(ports []uint16) string {
 // or "" when the backend is not instance-bound.
 func (d *Dispatcher) ownInstanceName(rt Runtime) string {
 	switch b := d.backends[rt].(type) {
-	case *Tart:
-		return b.VMName()
 	case *AgentVM:
 		return b.VMName()
 	case *MicrosandboxRuntime:

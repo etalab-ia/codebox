@@ -73,9 +73,6 @@ type Config struct {
 	// distinguishing "unset" (use default) from "set empty" (no auth).
 	Password    string
 	PasswordSet bool
-	TartImage   string
-	TartVM      string
-	TartMTU     string
 	// AgentVMTemplate is the Lima base template the managed VM is cloned from.
 	// The default name is owned by codebox, which builds it on first use;
 	// any other value is treated as user-managed and never built or replaced.
@@ -111,8 +108,8 @@ type Config struct {
 	// only when this project's host-local GitHub binding is approved (P13).
 	GitHubRemote GitHubRemote
 	// GuestCredentialsAcknowledged records the explicit
-	// --acknowledge-guest-credentials flag (P09): Tart and agent-vm transport
-	// the credential into the guest in plaintext, so starting them requires
+	// --acknowledge-guest-credentials flag (P09): agent-vm transports
+	// the credential into the guest in plaintext, so starting it requires
 	// this acknowledgement.
 	GuestCredentialsAcknowledged bool
 	// StartTimeout bounds the backend health wait for the attach flow and the
@@ -137,11 +134,9 @@ type Config struct {
 type EnvLookup func(string) (string, bool)
 
 const (
-	DefaultUsername  = "opencode"
-	DefaultPassword  = "albert-dev-pass"
-	DefaultPort      = 4096
-	DefaultTartImage = "ghcr.io/cirruslabs/macos-tahoe-base:latest"
-	DefaultTartMTU   = "1280"
+	DefaultUsername = "opencode"
+	DefaultPassword = "albert-dev-pass"
+	DefaultPort     = 4096
 	// DefaultAgentVMTemplate is the base template codebox builds and owns
 	// when it is absent. Any other AGENT_VM_TEMPLATE value is treated as
 	// user-managed and is never built or overwritten.
@@ -309,8 +304,6 @@ func LoadConfig(lookup EnvLookup) Config {
 	}
 	cfg := Config{
 		Username:     envDefault(lookup, "OPENCODE_SERVER_USERNAME", DefaultUsername),
-		TartImage:    envDefault(lookup, "TART_IMAGE", DefaultTartImage),
-		TartMTU:      envDefault(lookup, "TART_MTU", DefaultTartMTU),
 		WorkspaceDir: envDefault(lookup, "WORKSPACE_DIR", envDefault(lookup, "PROJECT_DIR", "./workspace")),
 		StartTimeout: DefaultStartTimeout,
 	}
@@ -446,7 +439,6 @@ func LoadConfig(lookup EnvLookup) Config {
 		cfg.WorkspaceDirSet = true
 		cfg.WorkspaceDirEnv = "PROJECT_DIR"
 	}
-	cfg.TartVM = VMName(cfg.TartImage)
 	return cfg
 }
 

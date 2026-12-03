@@ -274,73 +274,26 @@ func TestStatusBarGuestShellScriptInlineInstall(t *testing.T) {
 	}
 }
 
-func TestInstallLocalStatusBarLifecycleAndSafety(t *testing.T) {
-	root := t.TempDir()
-	home := filepath.Join(root, "home")
-	xdg := filepath.Join(root, "xdg")
-	if err := os.MkdirAll(home, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := InstallLocalStatusBar(home, xdg, HarnessOpenCode, Config{WorkspaceDir: "/a/proj1"}); err != nil {
-		t.Fatalf("initial InstallLocalStatusBar: %v", err)
-	}
-	dest := filepath.Join(xdg, "opencode", "plugins", statusBarDirName)
-	for _, f := range []string{"tui.tsx", "status-core.ts", "config.json", statusBarVersionFile} {
-		if _, err := os.Stat(filepath.Join(dest, f)); err != nil {
-			t.Fatalf("missing %s: %v", f, err)
-		}
-	}
-
-	// Upgrade in place.
-	if err := InstallLocalStatusBar(home, xdg, HarnessOpenCode, Config{WorkspaceDir: "/a/proj2"}); err != nil {
-		t.Fatalf("upgrade InstallLocalStatusBar: %v", err)
-	}
-	raw, err := os.ReadFile(filepath.Join(dest, "config.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(raw), "proj2") {
-		t.Fatalf("expected proj2 in config.json, got %s", string(raw))
-	}
-
-	// Refuse user-owned directory without version marker.
-	if err := os.Remove(filepath.Join(dest, statusBarVersionFile)); err != nil {
-		t.Fatal(err)
-	}
-	if err := InstallLocalStatusBar(home, xdg, HarnessOpenCode, Config{WorkspaceDir: "/a/proj2"}); err == nil {
-		t.Fatal("expected refusal for user-owned directory")
-	}
-
-	// Refuse symlinked parent directory (Unix).
-	if runtime.GOOS != "windows" {
-		symRoot := t.TempDir()
-		realTarget := filepath.Join(symRoot, "real")
-		if err := os.MkdirAll(realTarget, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		symXDG := filepath.Join(symRoot, "xdg")
-		if err := os.Symlink(realTarget, symXDG); err != nil {
-			t.Fatal(err)
-		}
-		if err := InstallLocalStatusBar(home, symXDG, HarnessOpenCode, Config{}); err == nil {
-			t.Fatal("expected refusal for symlinked XDG_CONFIG_HOME")
-		}
-	}
-}
-
 func TestManagedStatusBarDoesNotTriggerProjectTrustPrompt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script test runs on Unix")
+	}
 	projectRoot := t.TempDir()
 	stateDir := t.TempDir()
 	home := t.TempDir()
 	xdg := filepath.Join(home, ".config")
 
 	// Install both managed status bars in global harness directories.
-	if err := InstallLocalStatusBar(home, xdg, HarnessOpenCode, Config{WorkspaceDir: projectRoot}); err != nil {
-		t.Fatal(err)
-	}
-	if err := InstallLocalStatusBar(home, xdg, HarnessPi, Config{WorkspaceDir: projectRoot}); err != nil {
-		t.Fatal(err)
+	for _, harness := range []Harness{HarnessOpenCode, HarnessPi} {
+		script, err := statusBarGuestShellScript(harness, Config{WorkspaceDir: projectRoot})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", "-c", script)
+		cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+xdg)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s install failed: %v\n%s", harness, err, string(out))
+		}
 	}
 
 	unapproved, err := DiscoverUnapprovedInputs(DefaultFS, stateDir, projectRoot)
@@ -401,104 +354,5 @@ func TestReconcileNoOpInstallsStatusBarInPlaceWhenMissingOrOutdated(t *testing.T
 	}
 	if len(client.written) != writesBefore {
 		t.Fatalf("second Reconcile unexpectedly wrote %d files", len(client.written)-writesBefore)
-	}
-}
-
-func TestReadStagedStatusBarConfigAndInstallLocal(t *testing.T) {
-	stateDir := t.TempDir()
-	tt := &Tart{
-		StateDir: stateDir,
-		Config: Config{
-			WorkspaceDir: filepath.Join(t.TempDir(), "mon-projet-staged"),
-			Providers: []InferenceProvider{
-				{Kind: ProviderAlbert, Name: "Albert API (État)"},
-				{Kind: ProviderOpenAICompatible, Name: "Scaleway"},
-			},
-		},
-	}
-	if err := tt.stageStatusBarConfig(); err != nil {
-		t.Fatalf("stageStatusBarConfig: %v", err)
-	}
-	staged := readStagedStatusBarConfig(filepath.Join(tt.StageDir(), statusBarStagedConfigName))
-	if len(staged) == 0 {
-		t.Fatal("readStagedStatusBarConfig returned empty payload")
-	}
-	home := t.TempDir()
-	xdg := filepath.Join(home, ".config")
-	if err := InstallLocalStatusBarWithConfigJSON(home, xdg, HarnessOpenCode, staged); err != nil {
-		t.Fatalf("InstallLocalStatusBarWithConfigJSON: %v", err)
-	}
-	raw, err := os.ReadFile(filepath.Join(xdg, "opencode", "plugins", statusBarDirName, "config.json"))
-	if err != nil {
-		t.Fatalf("read installed config.json: %v", err)
-	}
-	var got statusBarConfig
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatalf("unmarshal config.json: %v", err)
-	}
-	if got.ProjectName != "mon-projet-staged" || got.ProviderNames["openai-compatible"] != "Scaleway" {
-		t.Fatalf("installed config.json = %#v", got)
-	}
-}
-
-func TestTartStagesProjectMetadataForRunGuestPrepare(t *testing.T) {
-	skipUnixGuest(t)
-	stateDir := t.TempDir()
-	tt := &Tart{
-		StateDir: stateDir,
-		Config: Config{
-			WorkspaceDir: filepath.Join(t.TempDir(), "mon-projet-tart"),
-			Providers: []InferenceProvider{
-				{Kind: ProviderAlbert, Name: "Albert API (État)"},
-				{Kind: ProviderOpenAICompatible, Name: "Scaleway"},
-			},
-		},
-	}
-	if err := tt.stageStatusBarConfig(); err != nil {
-		t.Fatalf("stageStatusBarConfig: %v", err)
-	}
-	stagedPath := filepath.Join(tt.StageDir(), statusBarStagedConfigName)
-
-	guestHome := t.TempDir()
-	guestXDG := filepath.Join(guestHome, ".config")
-	fakeBinDir := filepath.Join(guestHome, ".opencode", "bin")
-	if err := os.MkdirAll(fakeBinDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(fakeBinDir, "opencode"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	runner := &fakeRunner{onRun: func(name string, args []string) ExecResult {
-		if strings.HasSuffix(name, "opencode") && len(args) == 1 && args[0] == "--version" {
-			return ExecResult{ExitCode: 0, Stdout: "opencode v" + OpenCodeVersion + "\n"}
-		}
-		return ExecResult{ExitCode: 0}
-	}}
-
-	err := RunGuestPrepare(context.Background(), GuestConfig{
-		Home:                guestHome,
-		Environ:             []string{"PATH=" + fakeBinDir, "XDG_CONFIG_HOME=" + guestXDG},
-		Runner:              runner,
-		Stdout:              io.Discard,
-		Stderr:              io.Discard,
-		StatusBarConfigPath: stagedPath,
-	})
-	if err != nil {
-		t.Fatalf("RunGuestPrepare: %v", err)
-	}
-
-	raw, err := os.ReadFile(filepath.Join(guestXDG, "opencode", "plugins", statusBarDirName, "config.json"))
-	if err != nil {
-		t.Fatalf("read installed config.json: %v", err)
-	}
-	var got statusBarConfig
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatalf("unmarshal config.json: %v", err)
-	}
-	if got.ProjectName != "mon-projet-tart" {
-		t.Fatalf("projectName = %q, want mon-projet-tart", got.ProjectName)
-	}
-	if got.ProviderNames["openai-compatible"] != "Scaleway" {
-		t.Fatalf("providerNames = %#v, want Scaleway", got.ProviderNames)
 	}
 }

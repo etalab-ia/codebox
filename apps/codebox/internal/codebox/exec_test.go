@@ -2,6 +2,7 @@ package codebox
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -120,7 +121,7 @@ func TestOpenCodeRemoteHasSessionsUsesAuthenticatedSessionRoute(t *testing.T) {
 // finished, so the guest fell back to the default password and an empty key.
 func TestStartDeliversStdinToDetachedChild(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("OSStarter exercises Unix detached-process semantics via /bin/sh; the detach path is Tart-only (macOS), so this is not a Windows behavior")
+		t.Skip("OSStarter exercises Unix detached-process semantics via /bin/sh; not a Windows behavior")
 	}
 	dir := t.TempDir()
 	out := filepath.Join(dir, "received")
@@ -166,7 +167,7 @@ func TestStartRejectsOversizedStdin(t *testing.T) {
 
 func TestStartHandlesNilStdin(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("OSStarter exercises Unix detached-process semantics via /bin/sh; the detach path is Tart-only (macOS), so this is not a Windows behavior")
+		t.Skip("OSStarter exercises Unix detached-process semantics via /bin/sh; not a Windows behavior")
 	}
 	dir := t.TempDir()
 	out := filepath.Join(dir, "out")
@@ -236,4 +237,73 @@ func TestInteractiveCommandWindowsBatch(t *testing.T) {
 	if len(cmd.Args) < 3 || cmd.Args[1] != "/c" || !strings.EqualFold(cmd.Args[2], shim) {
 		t.Errorf("expected `cmd.exe /c <shim>`; args = %v", cmd.Args)
 	}
+}
+
+// fakeRunner scripts host-command results via an optional callback.
+type fakeRunner struct {
+	onRun   func(name string, args []string) ExecResult
+	calls   []string
+	lastEnv []string
+}
+
+func (f *fakeRunner) run(name string, args ...string) (ExecResult, error) {
+	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
+	result := ExecResult{ExitCode: 0}
+	if f.onRun != nil {
+		result = f.onRun(name, args)
+	}
+	if result.ExitCode == 0 && result.Stdout == "" && strings.HasSuffix(name+" "+strings.Join(args, " "), "opencode --version") {
+		result.Stdout = "opencode v" + OpenCodeVersion + "\n"
+	}
+	return result, nil
+}
+
+func (f *fakeRunner) Run(_ context.Context, name string, args ...string) (ExecResult, error) {
+	return f.run(name, args...)
+}
+
+func (f *fakeRunner) RunEnv(_ context.Context, env []string, name string, args ...string) (ExecResult, error) {
+	f.lastEnv = env
+	return f.run(name, args...)
+}
+
+func (f *fakeRunner) RunStdin(_ context.Context, _ io.Reader, name string, args ...string) (ExecResult, error) {
+	return f.run(name, args...)
+}
+
+// hasCall reports whether any recorded call contains the given substring.
+func (f *fakeRunner) hasCall(substr string) bool {
+	for _, c := range f.calls {
+		if strings.Contains(c, substr) {
+			return true
+		}
+	}
+	return false
+}
+
+// fakeStarter records the last started command and its stdin.
+type fakeStarter struct {
+	lastStdin []byte
+	lastName  string
+	lastArgs  []string
+	starts    int
+}
+
+func (f *fakeStarter) Start(stdin io.Reader, _ string, name string, args ...string) error {
+	if stdin != nil {
+		f.lastStdin, _ = io.ReadAll(stdin)
+	}
+	f.lastName = name
+	f.lastArgs = args
+	f.starts++
+	return nil
+}
+
+func envHas(env []string, want string) bool {
+	for _, kv := range env {
+		if kv == want {
+			return true
+		}
+	}
+	return false
 }

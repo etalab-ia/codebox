@@ -8,17 +8,16 @@ Le niveau d'isolation ne détermine pas à lui seul ce qu'un agent peut lire : c
 | Runtime | Injection protégée | Portée |
 |---|---|---|
 | Microsandbox | Oui, en `backend` **et** en `full` | La clé n'existe que côté poste ; la sandbox reçoit le placeholder `$MSB_ALBERT_API_KEY`, remplacé par le proxy réseau uniquement vers `albert.api.etalab.gouv.fr` |
-| Tart | Non | La clé est lisible dans la sandbox, en `backend` comme en `full` |
-| agent-vm | Non | Idem |
+| agent-vm | Non | La clé est lisible dans la sandbox, en `backend` comme en `full` |
 
 Les clés Mistral AI et de la plateforme compatible OpenAI suivent la même règle
 par runtime : substituées par le proxy vers leur seul hôte sur Microsandbox,
-lisibles dans la sandbox sur Tart et agent-vm (l'acquittement
+lisibles dans la sandbox sur agent-vm (l'acquittement
 `--acknowledge-guest-credentials` couvre l'ensemble des clés d'inférence).
 
 Sur Microsandbox, le secret est déclaré via l'API de secrets du runtime et la substitution réseau se fait à la frontière : passer en `full` place le TUI dans la microVM sans exposer la clé pour autant. Une sandbox créée par une version antérieure, qui persistait la clé en clair dans l'environnement de la sandbox, est refusée au démarrage avec la commande de recréation à lancer ; l'ancienne valeur ne peut pas être remplacée sur place. Si l'environnement de la sandbox ne peut pas être relu, le démarrage est refusé de la même façon : sans cette lecture, rien ne distingue une sandbox saine d'une sandbox qui expose encore la clé.
 
-Sur Tart et agent-vm, les secrets ne passent jamais par la ligne de commande : en mode `full` ils sont transmis sur l'entrée standard (Tart) ou par un fichier `0600` copié dans la sandbox (agent-vm), et le TUI les lit depuis ce fichier. Le fichier porte aussi la configuration du provider Albert, sans quoi le TUI n'aurait pas de modèle à utiliser. Ces deux runtimes n'ont pas de proxy audité : la clé y est en clair dans la sandbox, quel que soit le niveau d'isolation. Le démarrage l'exige donc explicitement : sans `--acknowledge-guest-credentials`, `start` est refusé ; avec, l'avertissement reste affiché à chaque démarrage. Réservez-les aux travaux qui n'ont pas besoin de la clé, ou traitez la sandbox comme portant un identifiant vivant.
+Sur agent-vm, les secrets ne passent jamais par la ligne de commande : en mode `full` ils sont transmis par un fichier `0600` copié dans la sandbox, et le TUI les lit depuis ce fichier. Le fichier porte aussi la configuration du provider Albert, sans quoi le TUI n'aurait pas de modèle à utiliser. Ce runtime n'a pas de proxy audité : la clé y est en clair dans la sandbox, quel que soit le niveau d'isolation. Le démarrage l'exige donc explicitement : sans `--acknowledge-guest-credentials`, `start` est refusé ; avec, l'avertissement reste affiché à chaque démarrage. Réservez-le aux travaux qui n'ont pas besoin de la clé, ou traitez la sandbox comme portant un identifiant vivant.
 
 
 ## Stockage global des identifiants (`auth`)
@@ -487,7 +486,7 @@ approuvées. Un client qui signe localement le marqueur reste hors périmètre.
 
 ## Révocation
 
-`codebox auth remove` révoque l'accès avant de supprimer l'entrée du trousseau : sur les instances Microsandbox en cours d'exécution, la liaison proxy est supprimée à chaud (la sandbox garde un placeholder inerte jusqu'au prochain redémarrage — un avertissement le signale) ; sur les instances arrêtées, la référence persistée est retirée pour le prochain démarrage. La révocation raisonne par **entrée de stockage**, pas par nom de liaison : un `credentialRef` peut alimenter la liaison Albert depuis une entrée nommée autrement, et c'est la liaison de la sandbox effectivement alimentée qui est retirée (l'instantané le consigne sous la forme `entrée@magasin#liaison`). Supprimer l'entrée d'un stockage ne touche pas les instances liées à l'autre stockage ; une instance dont la clé venait de l'environnement (variable `ALBERT_API_KEY`) est ignorée, cette variable n'appartenant pas à codebox ; une source non confirmable est révoquée puis signalée. Sur Tart et agent-vm, la clé est lisible en clair dans la sandbox : la suppression est **refusée** tant qu'une telle instance tourne — y compris lorsque l'entrée supprimée n'est pas nommée `albert` mais alimente la liaison Albert — car retirer la copie du stockage ne révoquerait rien.
+`codebox auth remove` révoque l'accès avant de supprimer l'entrée du trousseau : sur les instances Microsandbox en cours d'exécution, la liaison proxy est supprimée à chaud (la sandbox garde un placeholder inerte jusqu'au prochain redémarrage — un avertissement le signale) ; sur les instances arrêtées, la référence persistée est retirée pour le prochain démarrage. La révocation raisonne par **entrée de stockage**, pas par nom de liaison : un `credentialRef` peut alimenter la liaison Albert depuis une entrée nommée autrement, et c'est la liaison de la sandbox effectivement alimentée qui est retirée (l'instantané le consigne sous la forme `entrée@magasin#liaison`). Supprimer l'entrée d'un stockage ne touche pas les instances liées à l'autre stockage ; une instance dont la clé venait de l'environnement (variable `ALBERT_API_KEY`) est ignorée, cette variable n'appartenant pas à codebox ; une source non confirmable est révoquée puis signalée. Sur agent-vm, la clé est lisible en clair dans la sandbox : la suppression est **refusée** tant qu'une telle instance tourne — y compris lorsque l'entrée supprimée n'est pas nommée `albert` mais alimente la liaison Albert — car retirer la copie du stockage ne révoquerait rien.
 
 ## Profils
 

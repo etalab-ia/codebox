@@ -640,7 +640,7 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 	// the zone, and so does a stale zone left by an earlier versioned
 	// setup (a local-only strip removes it, a merge refreshes it). A
 	// local-only plan never merges, so it claims only for an actual stale
-	// zone. A pin-less Tart or agent-vm project without a zone renders
+	// zone. A pin-less agent-vm project without a zone renders
 	// nothing to change, so its AGENTS.md is neither validated nor
 	// claimed — a symlinked AGENTS.md must not block an init that touches
 	// nothing.
@@ -1079,9 +1079,8 @@ func FormatInitReview(plan InitPlan) string {
 	}
 	// No claim is made here about where the credential VALUE lives: the
 	// manifest records a reference, and what each runtime then does with the
-	// secret differs (Microsandbox proxies it, Tart and agent-vm hand it to
-	// the guest). Promising "it stays on the host" would be false for two of
-	// the three.
+	// secret differs (Microsandbox proxies it, agent-vm hands it to the
+	// guest). Promising "it stays on the host" would be false for agent-vm.
 	b.WriteString("               (le manifeste enregistre la référence, jamais la valeur)\n")
 	if a.GitHubWorkflow {
 		fmt.Fprintf(&b, "  GitHub       l'agent peut push ses modifications sur une branche de %s et ouvrir une pull request en draft\n", a.GitHubRemote.Repo)

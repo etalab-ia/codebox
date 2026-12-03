@@ -441,7 +441,7 @@ func TestAskInitAdvancedHuhEscKeepsAnswers(t *testing.T) {
 	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
 	runInitAdvancedForm = func(*huh.Form) (bool, error) { return true, nil }
 	t.Cleanup(func() { runInitAdvancedForm, runtimeInstallHintFn = originalRun, originalInstall })
-	before := codebox.InitAnswers{Root: "/tmp/example", Runtime: codebox.RuntimeTart, CPUs: 4}
+	before := codebox.InitAnswers{Root: "/tmp/example", Runtime: codebox.RuntimeAgentVM, CPUs: 4}
 	opts := initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384}
 	after, err := askInitAdvancedHuh(opts, before)
 	if err != nil {
@@ -569,6 +569,31 @@ func TestInitHuhRepairsInheritedResources(t *testing.T) {
 	got, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
 	if err != nil || got.CPUs != 3 {
 		t.Fatalf("huh repair not applied: %+v, %v", got, err)
+	}
+}
+
+func TestInitHuhRepairsRemovedTartManifest(t *testing.T) {
+	root := initTestProject(t)
+	writeManifest(t, root, codebox.ProjectManifest{Runtime: "tart", Isolation: "full", CPUs: 2, MemoryMB: 4096})
+	originalHuh, originalRun := wizardHuhFn, huhRun
+	t.Cleanup(func() { wizardHuhFn, huhRun = originalHuh, originalRun })
+	wizardHuhFn = func() bool { return true }
+	calls := 0
+	huhRun = func(*huh.Form) error {
+		calls++
+		if calls > 10 {
+			t.Fatal("huh repair of removed tart runtime looped")
+		}
+		return nil
+	}
+	opts := initOptions{Root: root, Replace: true, Set: map[string]bool{"root": true, "github": true, "skills": true, "skills-storage": true, "mcps": true}}
+	code, err := initRun(opts, bufio.NewReader(strings.NewReader("")), true)
+	if err != nil || code != 0 {
+		t.Fatalf("huh repair of removed tart runtime failed: code=%d calls=%d err=%v", code, calls, err)
+	}
+	got, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
+	if err != nil || got.Runtime != string(codebox.RuntimeMicrosandbox) {
+		t.Fatalf("repaired manifest runtime = %q, want %q (err=%v)", got.Runtime, codebox.RuntimeMicrosandbox, err)
 	}
 }
 
@@ -745,7 +770,7 @@ func TestInitAdvancedEditorEscapeKeepsPriorValue(t *testing.T) {
 func TestInitRuntimeNoticeNamesOnlySharedRuntimes(t *testing.T) {
 	original := runtimeInstallHintFn
 	t.Cleanup(func() { runtimeInstallHintFn = original })
-	for _, rt := range []codebox.Runtime{codebox.RuntimeMicrosandbox, codebox.RuntimeTart, codebox.RuntimeAgentVM} {
+	for _, rt := range []codebox.Runtime{codebox.RuntimeMicrosandbox, codebox.RuntimeAgentVM} {
 		runtimeInstallHintFn = func(got codebox.Runtime) (bool, string) {
 			if got != rt {
 				t.Fatalf("probe = %q, want %q", got, rt)

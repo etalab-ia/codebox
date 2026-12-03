@@ -15,9 +15,9 @@ import (
 
 // sealMicrosandbox replaces the real SDK seam on every Microsandbox backend
 // with a fake that reports no sandboxes. The lifecycle tests below exercise the
-// dispatcher over faked tart/agent-vm backends, but supportedRuntimes() also
-// probes the Microsandbox backend, whose SDK adapter opens the runtime's
-// private storage catalog. From SDK/runtime 0.7.13 that catalog validates its
+// dispatcher over faked agent-vm backends, but supportedRuntimes() also probes
+// the Microsandbox backend, whose SDK adapter opens the runtime's private
+// storage catalog. From SDK/runtime 0.7.13 that catalog validates its
 // ancestors and rejects a storage root below a shared writable directory such
 // as GitHub Actions' /github/home, so without this seam the tests fail on
 // CI's HOME rather than on the behaviour they assert.
@@ -32,16 +32,16 @@ func sealMicrosandbox(d *Dispatcher) {
 func TestStopProjectLeavesOtherProjectIntact(t *testing.T) {
 	// Two dispatchers bound to two instances over the same fake runtime
 	// surface: stopping one must not stop the other. The platform is pinned
-	// so the faked tart/agent-vm backends are probed on every OS (on Windows
+	// so the faked agent-vm backends are probed on every OS (on Windows
 	// supportedRuntimes would otherwise skip them entirely).
 	withGOOS(t, "linux")
 	surface := newFakeInstanceSurface()
 	cfg := Config{}
 
 	a := NewDispatcherForInstance(cfg, "cb-a-11111")
-	a.backends[RuntimeTart] = &fakeInstanceBackend{surface: surface, id: RuntimeTart, instance: "opencode-cb-a-11111"}
+	a.backends[RuntimeAgentVM] = &fakeInstanceBackend{surface: surface, id: RuntimeAgentVM, instance: "opencode-cb-a-11111"}
 	b := NewDispatcherForInstance(cfg, "cb-b-22222")
-	b.backends[RuntimeTart] = &fakeInstanceBackend{surface: surface, id: RuntimeTart, instance: "opencode-cb-b-22222"}
+	b.backends[RuntimeAgentVM] = &fakeInstanceBackend{surface: surface, id: RuntimeAgentVM, instance: "opencode-cb-b-22222"}
 	sealMicrosandbox(a)
 	sealMicrosandbox(b)
 
@@ -63,11 +63,10 @@ func TestStopAllStopsEveryInstance(t *testing.T) {
 	withGOOS(t, "linux")
 	surface := newFakeInstanceSurface()
 	d := NewDispatcherForInstance(Config{}, "cb-a-11111")
-	d.backends[RuntimeTart] = &fakeInstanceBackend{surface: surface, id: RuntimeTart, instance: "opencode-cb-a-11111"}
+	d.backends[RuntimeMicrosandbox] = &fakeInstanceBackend{surface: surface, id: RuntimeMicrosandbox, instance: "cb-a-11111"}
 	d.backends[RuntimeAgentVM] = &fakeInstanceBackend{surface: surface, id: RuntimeAgentVM, instance: "opencode-cb-b-22222"}
-	sealMicrosandbox(d)
 
-	surface.running["opencode-cb-a-11111"] = true
+	surface.running["cb-a-11111"] = true
 	surface.running["opencode-cb-b-22222"] = true
 
 	if err := d.StopAll(context.Background()); err != nil {
@@ -87,16 +86,16 @@ func TestMissingProjectContextDoesNotStopAll(t *testing.T) {
 	withGOOS(t, "linux")
 	surface := newFakeInstanceSurface()
 	d := NewDispatcher(Config{})
-	d.backends[RuntimeTart] = &fakeInstanceBackend{surface: surface, id: RuntimeTart, instance: DefaultTartVMName()}
+	d.backends[RuntimeAgentVM] = &fakeInstanceBackend{surface: surface, id: RuntimeAgentVM, instance: DefaultAgentVMVM}
 	sealMicrosandbox(d)
 
-	surface.running[DefaultTartVMName()] = true
+	surface.running[DefaultAgentVMVM] = true
 	surface.running["opencode-cb-other-99999"] = true
 
 	if err := d.Stop(context.Background()); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
-	if surface.running[DefaultTartVMName()] {
+	if surface.running[DefaultAgentVMVM] {
 		t.Error("legacy instance still running after Stop")
 	}
 	if !surface.running["opencode-cb-other-99999"] {
@@ -104,49 +103,14 @@ func TestMissingProjectContextDoesNotStopAll(t *testing.T) {
 	}
 }
 
-func TestTartInstancePathsAreSeparated(t *testing.T) {
-	cfg := Config{}
-	a := NewTartForInstance(cfg, "cb-a-11111")
-	b := NewTartForInstance(cfg, "cb-b-22222")
-	if a.LogPath() == b.LogPath() {
-		t.Errorf("two projects share a log path: %s", a.LogPath())
-	}
-	if a.StageDir() == b.StageDir() {
-		t.Errorf("two projects share a stage dir: %s", a.StageDir())
-	}
-	if a.VMName() == b.VMName() {
-		t.Errorf("two projects share a VM name: %s", a.VMName())
-	}
-	if !strings.HasPrefix(a.VMName(), managedVMPrefix) {
-		t.Errorf("project VM name %q lacks the managed prefix; sweeps would miss it", a.VMName())
-	}
-}
-
-func TestTartLegacyKeepsHistoricalPaths(t *testing.T) {
-	cfg := Config{}
-	setTartVMForTest(t, &cfg)
-	tt := NewTart(cfg)
-	if tt.VMName() != cfg.TartVM {
-		t.Errorf("legacy VMName = %q, want %q", tt.VMName(), cfg.TartVM)
-	}
-	if tt.LogPath() != TartLogPath(tt.StateDir) {
-		t.Errorf("legacy LogPath = %q, want %q", tt.LogPath(), TartLogPath(tt.StateDir))
-	}
-}
-
-// setTartVMForTest fills cfg.TartVM the way LoadConfigEnv does, without
-// touching the environment.
-func setTartVMForTest(t *testing.T, cfg *Config) {
-	t.Helper()
-	cfg.TartImage = DefaultTartImage
-	cfg.TartVM = VMName(cfg.TartImage)
-}
-
 func TestAgentVMInstancePathsAreSeparated(t *testing.T) {
 	a := NewAgentVMForInstance(Config{}, "cb-a-11111")
 	b := NewAgentVMForInstance(Config{}, "cb-b-22222")
 	if a.LogPath() == b.LogPath() || a.StageDir() == b.StageDir() || a.VMName() == b.VMName() {
 		t.Errorf("two agent-vm projects share state: %q / %q / %q", a.VMName(), a.LogPath(), a.StageDir())
+	}
+	if !strings.HasPrefix(a.VMName(), managedVMPrefix) {
+		t.Errorf("project VM name %q lacks the managed prefix; sweeps would miss it", a.VMName())
 	}
 }
 
@@ -239,11 +203,6 @@ func TestMicrosandboxStopInstanceIsScoped(t *testing.T) {
 	}
 }
 
-// DefaultTartVMName returns the legacy Tart VM name for the default image.
-func DefaultTartVMName() string {
-	return VMName(DefaultTartImage)
-}
-
 // fakeInstanceSurface is the shared map of running instance names across the
 // fake backends of one test, so cross-project interference is observable.
 type fakeInstanceSurface struct {
@@ -326,9 +285,8 @@ func TestStopAllSweepsOtherProjectsInstances(t *testing.T) {
 	withGOOS(t, "linux")
 	surface := newFakeInstanceSurface()
 	d := NewDispatcherForInstance(Config{}, "cb-a-11111")
-	d.backends[RuntimeTart] = &fakeInstanceBackend{surface: surface, id: RuntimeTart, instance: "opencode-cb-a-11111"}
+	d.backends[RuntimeMicrosandbox] = &fakeInstanceBackend{surface: surface, id: RuntimeMicrosandbox, instance: "cb-a-11111"}
 	d.backends[RuntimeAgentVM] = &fakeInstanceBackend{surface: surface, id: RuntimeAgentVM, instance: "opencode-cb-b-22222"}
-	sealMicrosandbox(d)
 
 	// Only another project's instance is running; A's own instance is down.
 	surface.running["opencode-cb-b-22222"] = true
@@ -349,14 +307,13 @@ func TestPrepareAllowsConcurrentProjectsWithoutPortConflict(t *testing.T) {
 	withGOOS(t, "linux")
 	surface := newFakeInstanceSurface()
 	d := NewDispatcherForInstance(Config{Isolation: IsolationFull}, "cb-a-11111")
-	d.backends[RuntimeTart] = &fakeInstanceBackend{surface: surface, id: RuntimeTart, instance: "opencode-cb-a-11111"}
+	d.backends[RuntimeMicrosandbox] = &fakeInstanceBackend{surface: surface, id: RuntimeMicrosandbox, instance: "cb-a-11111"}
 	d.backends[RuntimeAgentVM] = &fakeInstanceBackend{surface: surface, id: RuntimeAgentVM, instance: "opencode-cb-a-11111"}
-	sealMicrosandbox(d)
 
 	// Another project's AgentVM instance does not share host loopback ports
-	// with Tart (which uses its own NAT IP), so Prepare must allow both.
+	// with a default full-mode Microsandbox instance, so Prepare must allow both.
 	surface.running["opencode-cb-b-22222"] = true
-	if err := d.Prepare(context.Background(), RuntimeTart); err != nil {
+	if err := d.Prepare(context.Background(), RuntimeMicrosandbox); err != nil {
 		t.Fatalf("Prepare must allow another project's non-conflicting instance, got: %v", err)
 	}
 }
@@ -365,19 +322,20 @@ func TestPrepareAllowsSameRuntimeOtherProjectWithoutPortConflict(t *testing.T) {
 	withGOOS(t, "linux")
 	surface := newFakeInstanceSurface()
 	d := NewDispatcherForInstance(Config{Isolation: IsolationFull}, "cb-a-11111")
-	d.backends[RuntimeTart] = &fakeInstanceBackend{surface: surface, id: RuntimeTart, instance: "opencode-cb-a-11111"}
+	d.backends[RuntimeAgentVM] = &fakeInstanceBackend{surface: surface, id: RuntimeAgentVM, instance: "opencode-cb-a-11111"}
 	sealMicrosandbox(d)
 
-	// Another project's Tart VM uses its own NAT IP and does not conflict.
+	// Another project's full-mode AgentVM binds no static host loopback ports
+	// and does not conflict.
 	surface.running["opencode-cb-b-22222"] = true
-	if err := d.Prepare(context.Background(), RuntimeTart); err != nil {
-		t.Fatalf("Prepare must allow another project's Tart VM concurrently, got: %v", err)
+	if err := d.Prepare(context.Background(), RuntimeAgentVM); err != nil {
+		t.Fatalf("Prepare must allow another project's AgentVM concurrently, got: %v", err)
 	}
 
 	// Own instance reuse must also stay allowed.
 	surface.running["opencode-cb-a-11111"] = true
 	surface.running["opencode-cb-b-22222"] = false
-	if err := d.Prepare(context.Background(), RuntimeTart); err != nil {
+	if err := d.Prepare(context.Background(), RuntimeAgentVM); err != nil {
 		t.Fatalf("own instance must not be a conflict: %v", err)
 	}
 }

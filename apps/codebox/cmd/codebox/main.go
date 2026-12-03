@@ -1,11 +1,10 @@
 // Command codebox is a single Go binary that replaces the original justfile.
-// It manages an OpenCode backend in a Microsandbox microVM or a Tart macOS VM.
+// It manages an OpenCode or Pi sandbox in Microsandbox or agent-vm.
 package main
 
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -38,55 +37,6 @@ func run(args []string) (int, error) {
 		return 0, nil
 	}
 
-	// The in-VM bootstrap is a hidden subcommand of this same binary. It runs
-	// inside the Tart guest and must not touch host config or load .env.
-	if len(args) > 0 && args[0] == codebox.GuestBootstrapCommand {
-		overlay, err := codebox.DecodeGuestOverlay(argOr(args, codebox.GuestBootstrapModelsArgIndex, ""))
-		if err != nil {
-			return 2, fmt.Errorf("configuration de modèle d'amorçage de la sandbox invalide : %w", err)
-		}
-		mcps, err := parseGuestMCPIDs(argOr(args, codebox.GuestBootstrapMCPArgIndex, ""))
-		if err != nil {
-			return 2, fmt.Errorf("sélection MCP d'amorçage de la sandbox invalide : %w", err)
-		}
-		cfg := codebox.GuestConfig{
-			Port:     argOr(args, 1, ""),
-			Username: argOr(args, 2, ""),
-			MTU:      argOr(args, 3, ""),
-			// The model selection (P10) is non-secret managed configuration
-			// and rides argv; secrets never do.
-			OpenCodeOverlay: codebox.ManagedOverlay{Model: argOr(args, 4, ""), Models: overlay.Models, Providers: overlay.Providers, AlbertEnabled: overlay.AlbertEnabled, MCPConnectors: mcps},
-			// The git identity (P11) rides argv the same way: the guest
-			// cannot read the host settings file.
-			GitName:  argOr(args, 6, ""),
-			GitEmail: argOr(args, 7, ""),
-		}
-		return 0, codebox.RunGuestBootstrap(context.Background(), cfg)
-	}
-
-	// Isolation-full in-VM helpers, same hidden-subcommand contract: no host
-	// config, no .env. __guest-prepare installs OpenCode; __guest-secrets
-	// writes the 0600 env file from stdin.
-	if len(args) > 0 && args[0] == codebox.GuestPrepareCommand {
-		cfg := codebox.GuestConfig{Username: argOr(args, 1, ""), GitName: argOr(args, 2, ""), GitEmail: argOr(args, 3, "")}
-		return exitCodeOf(nil), codebox.RunGuestPrepare(context.Background(), cfg)
-	}
-	if len(args) > 0 && args[0] == codebox.GuestSecretsCommand {
-		overlay, err := codebox.DecodeGuestOverlay(argOr(args, codebox.GuestSecretsModelsArgIndex, ""))
-		if err != nil {
-			return 2, fmt.Errorf("configuration de modèle de la sandbox invalide : %w", err)
-		}
-		mcps, err := parseGuestMCPIDs(argOr(args, codebox.GuestSecretsMCPArgIndex, ""))
-		if err != nil {
-			return 2, fmt.Errorf("sélection MCP de la sandbox invalide : %w", err)
-		}
-		// The model selection (P10) is the one managed field the in-guest
-		// secrets file must reflect; argv carries no secrets, and the
-		// overlay is non-secret configuration.
-		guestOverlay := codebox.ManagedOverlay{Model: argOr(args, 2, ""), Models: overlay.Models, Providers: overlay.Providers, AlbertEnabled: overlay.AlbertEnabled, MCPConnectors: mcps}
-		cfg := codebox.GuestConfig{Username: argOr(args, 1, ""), OpenCodeOverlay: guestOverlay}
-		return exitCodeOf(nil), codebox.RunGuestSecrets(cfg)
-	}
 	// The detached statistics flusher is a hidden subcommand: it never
 	// blocks the wizard that started it, and it re-checks consent before
 	// sending anything.
@@ -505,22 +455,6 @@ func run(args []string) (int, error) {
 	}
 }
 
-func parseGuestAlbertModels(raw string) ([]codebox.AlbertModelConfig, error) {
-	if strings.TrimSpace(raw) == "" || strings.TrimSpace(raw) == "null" {
-		return nil, nil
-	}
-	var models []codebox.AlbertModelConfig
-	if err := json.Unmarshal([]byte(raw), &models); err != nil {
-		return nil, err
-	}
-	for _, model := range models {
-		if strings.TrimSpace(model.ID) == "" || strings.TrimSpace(model.Name) == "" {
-			return nil, fmt.Errorf("les identifiants et noms de modèle doivent être non vides")
-		}
-	}
-	return models, nil
-}
-
 func runtimeUsesMicrosandbox(runtimeFlag string, manifestRuntime codebox.Runtime) bool {
 	preference := os.Getenv("RUNTIME")
 	if preference == "" {
@@ -543,13 +477,6 @@ func resolveMCPSelection(projectRoot string) ([]string, error) {
 		return nil, err
 	}
 	return ids, nil
-}
-
-func parseGuestMCPIDs(value string) ([]string, error) {
-	if strings.TrimSpace(value) == "" {
-		return nil, nil
-	}
-	return codebox.ValidateMCPConnectorIDs(strings.Split(value, ","))
 }
 
 // withProjectRootAsWorkspaceSource points the sealed transfer source at the
@@ -679,7 +606,7 @@ func projectRuntimeIsolation(projectRoot string) (codebox.Runtime, codebox.Isola
 type parsedArgs struct {
 	// action is "attach" (the default) or one of the named commands.
 	action string
-	// runtime is the raw --microsandbox/--tart flag, or "".
+	// runtime is the raw --microsandbox/--agent-vm flag, or "".
 	runtime string
 	// isolation is the raw --isolation value (backend or full), or "".
 	isolation string
@@ -692,8 +619,8 @@ type parsedArgs struct {
 	// default so pipes and one-shot diagnostics always terminate.
 	follow bool
 	// ackGuestCreds records --acknowledge-guest-credentials (P09): required
-	// to start a Tart or agent-vm runtime, which transports the credential
-	// into the guest in plaintext.
+	// to start an agent-vm runtime, which transports the credential into
+	// the guest in plaintext.
 	ackGuestCreds bool
 	version       bool
 	// configArgs holds the words after the config command.
@@ -741,7 +668,7 @@ var actionNames = map[string]bool{
 }
 
 func runtimeFlag(a string) bool {
-	return a == "--microsandbox" || a == "--tart" || a == "--agent-vm"
+	return a == "--microsandbox" || a == "--agent-vm"
 }
 
 // parseArgs mirrors the TypeScript CLI's parser: a single pass that accepts the
@@ -908,14 +835,6 @@ func parseArgs(args []string) (parsedArgs, error) {
 		return p, fmt.Errorf("--follow est réservé à la commande logs")
 	}
 	return p, nil
-}
-
-// argOr returns args[i], or def when it is absent or empty.
-func argOr(args []string, i int, def string) string {
-	if i < len(args) && args[i] != "" {
-		return args[i]
-	}
-	return def
 }
 
 // resolveCredentialRef applies the credential-reference precedence (P09):
@@ -1325,7 +1244,7 @@ func configCmd(parsed parsedArgs) (int, error) {
 // NOT part of the new resolution: explain reports the new-path view only,
 // so the two paths cannot be confused during the deprecation interval.
 // Invocation flags are the highest-precedence source and are passed through
-// from parseArgs, so `codebox --tart config explain` reports the flag.
+// from parseArgs, so `codebox --agent-vm config explain` reports the flag.
 func configExplainCmd(parsed parsedArgs) (int, error) {
 	settingsPath, err := codebox.UserSettingsPath()
 	if err != nil {
@@ -1819,7 +1738,7 @@ func usage() {
 	fmt.Println(`codebox — gérer la sandbox OpenCode
 
 Usage :
-  codebox [commande] [--microsandbox | --tart | --agent-vm] [--isolation backend | full] [--network strict | registries | open]
+  codebox [commande] [--microsandbox | --agent-vm] [--isolation backend | full] [--network strict | registries | open]
 
 Lancez codebox sans commande pour démarrer le runtime sélectionné. Sur un
 poste non configuré, la valeur par défaut est Microsandbox/full : l'agent et
@@ -1867,11 +1786,11 @@ Commandes :
 Sélection du runtime :
   Microsandbox en isolation full est la valeur par défaut : l'agent tourne dans
   la microVM et son workspace est isolé (aucun fichier du poste n'est
-  monté). Passez --microsandbox, --tart ou --agent-vm, ou définissez RUNTIME,
-  pour la remplacer ; un flag explicite l'emporte toujours. --isolation backend
-  sélectionne le mode historique où l'interface tourne sur le poste. Tart et
-  agent-vm montent le dossier, transmettent l'identifiant à la sandbox en
-  clair et exigent --acknowledge-guest-credentials pour démarrer.
+  monté). Passez --microsandbox ou --agent-vm, ou définissez RUNTIME, pour la
+  remplacer ; un flag explicite l'emporte toujours. --isolation backend
+  sélectionne le mode historique où l'interface tourne sur le poste. agent-vm
+  monte le dossier, transmet l'identifiant à la sandbox en clair et exige
+  --acknowledge-guest-credentials pour démarrer.
 
   Un .env du dossier de travail n'est pas chargé implicitement ; les variables
   exportées le sont toujours. La clé d'API se stocke dans le trousseau avec

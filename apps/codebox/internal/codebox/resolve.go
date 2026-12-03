@@ -108,8 +108,8 @@ type UserSettings struct {
 	// newer unsupported versions rather than guessing.
 	SchemaVersion int `json:"schemaVersion"`
 
-	// DefaultRuntime is the preferred runtime name (microsandbox, tart,
-	// agent-vm). Empty means the built-in default.
+	// DefaultRuntime is the preferred runtime name (microsandbox, agent-vm).
+	// Empty means the built-in default.
 	DefaultRuntime string `json:"defaultRuntime,omitempty"`
 
 	// DefaultIsolation is the preferred isolation level (backend, full).

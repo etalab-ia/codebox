@@ -24,22 +24,28 @@ func TestParseAndValidateInitLocalServerOptions(t *testing.T) {
 		t.Fatalf("validateInitOptions valid local-server + local model: %v", err)
 	}
 
-	// Refuse --local-server and --provider local on Tart and agent-vm.
-	for _, rt := range []string{"tart", "agent-vm"} {
-		badRT, err := parseInitArgs([]string{"--runtime", rt, "--local-server", "11434"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := validateInitOptions(badRT); err == nil || !strings.Contains(strings.ToLower(err.Error()), "microsandbox") {
-			t.Fatalf("--runtime %s with --local-server = %v, want Microsandbox error", rt, err)
-		}
-		badProv, err := parseInitArgs([]string{"--runtime", rt, "--provider", "local"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := validateInitOptions(badProv); err == nil || !strings.Contains(strings.ToLower(err.Error()), "microsandbox") {
-			t.Fatalf("--runtime %s with --provider local = %v, want Microsandbox error", rt, err)
-		}
+	// Refuse --local-server and --provider local on agent-vm.
+	badRT, err := parseInitArgs([]string{"--runtime", "agent-vm", "--local-server", "11434"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateInitOptions(badRT); err == nil || !strings.Contains(strings.ToLower(err.Error()), "microsandbox") {
+		t.Fatalf("--runtime agent-vm with --local-server = %v, want Microsandbox error", err)
+	}
+	badProv, err := parseInitArgs([]string{"--runtime", "agent-vm", "--provider", "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateInitOptions(badProv); err == nil || !strings.Contains(strings.ToLower(err.Error()), "microsandbox") {
+		t.Fatalf("--runtime agent-vm with --provider local = %v, want Microsandbox error", err)
+	}
+	// Removed Tart runtime is rejected outright.
+	removedRT, err := parseInitArgs([]string{"--runtime", "tart", "--local-server", "11434"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateInitOptions(removedRT); err == nil {
+		t.Fatal("--runtime tart must be rejected")
 	}
 
 	// Refuse remote URL for --local-server.
