@@ -311,16 +311,6 @@ func initSkillsStepTitle(opts initOptions) string {
 	return initStepPrefix(opts, step)
 }
 
-// initMCPStepTitle is the MCP screen title with the same counter rule as the
-// other steps (#312); the base wording is codebox.MCPStepTitle's.
-func initMCPStepTitle(opts initOptions) string {
-	step := 4
-	if opts.Combined {
-		step = 6
-	}
-	return initStepPrefix(opts, step) + "MCP (facultatif)"
-}
-
 // GitHub is conditional on a repository remote and stays outside the six
 // default screens, so the combined flow gives it no contradictory counter.
 func initGitHubStepTitle(opts initOptions) string {

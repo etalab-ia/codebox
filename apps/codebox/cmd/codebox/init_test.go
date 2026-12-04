@@ -82,8 +82,8 @@ func TestPrintInitIntroShowsProjectAndSteps(t *testing.T) {
 		"1. Agent",
 		"2. Sandbox",
 		"3. Skills (facultatif)",
-		"4. MCP (facultatif)",
-		"5. GitHub (facultatif)",
+		"4 étapes",
+		"4. GitHub (facultatif)",
 		"La configuration est enregistrée à la fin de ces étapes",
 		"Appuyez sur Entrée pour commencer, ou sur Ctrl+C pour quitter.",
 	} {
@@ -422,7 +422,7 @@ func TestInitAutoSelectsSingleCPUWithoutPrompting(t *testing.T) {
 		err  error
 	)
 	// harness, VM, skills, no-skill confirmation, storage, MCPs, GitHub
-	input := strings.Join([]string{"", "", "", "y", "", "", "n"}, "\n") + "\n"
+	input := strings.Join([]string{"", "", "", "y", "", "n"}, "\n") + "\n"
 	out := captureStdout(t, func() {
 		code, err = initRun(initOptions{Root: root, Replace: true, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader(input)), true)
 	})
@@ -542,7 +542,7 @@ func TestInitNoOriginShowsCase2Screen(t *testing.T) {
 	approveGitHubForProjectFn = func(string) error { approved = true; return nil }
 	t.Cleanup(func() { githubInitProbeFn, approveGitHubForProjectFn = originalProbe, originalApprove })
 	// Skills, no-skill confirmation, storage, MCPs, GitHub (continue), apply.
-	input := strings.Join([]string{"", "", "", "", "", "", ""}, "\n") + "\n"
+	input := strings.Join([]string{"", "", "", "", "", ""}, "\n") + "\n"
 	var (
 		code int
 		err  error
@@ -588,7 +588,7 @@ func TestInitNoTokenShowsCase3Screen(t *testing.T) {
 	approveGitHubForProjectFn = func(string) error { approved = true; return nil }
 	t.Cleanup(func() { githubInitProbeFn, approveGitHubForProjectFn = originalProbe, originalApprove })
 	// Skills, no-skill confirmation, storage, MCPs, GitHub (later), apply.
-	input := strings.Join([]string{"", "", "", "", "", "", ""}, "\n") + "\n"
+	input := strings.Join([]string{"", "", "", "", "", ""}, "\n") + "\n"
 	var code int
 	var err error
 	out := captureStdout(t, func() {
@@ -633,7 +633,7 @@ func TestInitApprovedGitHubShowsCase1Screen(t *testing.T) {
 	approveGitHubForProjectFn = func(string) error { approved = true; return nil }
 	t.Cleanup(func() { githubInitProbeFn, approveGitHubForProjectFn = originalProbe, originalApprove })
 	// Harness, VM, skills, no-skill confirmation, storage, MCPs, GitHub (O).
-	input := strings.Join([]string{"", "", "", "y", "", "", "o"}, "\n") + "\n"
+	input := strings.Join([]string{"", "", "", "y", "", "o"}, "\n") + "\n"
 	var code int
 	var err error
 	out := captureStdout(t, func() {
@@ -687,7 +687,7 @@ func TestInitCase4InsufficientRightsAllowsReverify(t *testing.T) {
 	approveGitHubForProjectFn = func(string) error { approved = true; return nil }
 	t.Cleanup(func() { githubInitProbeFn, approveGitHubForProjectFn = originalProbe, originalApprove })
 	// Harness, VM, skills, no-skill confirmation, storage, MCPs, GitHub (R then O).
-	input := strings.Join([]string{"", "", "", "y", "", "", "r", "o"}, "\n") + "\n"
+	input := strings.Join([]string{"", "", "", "y", "", "r", "o"}, "\n") + "\n"
 	var code int
 	var err error
 	out := captureStdout(t, func() {
@@ -731,7 +731,7 @@ func TestInitCase4ContinueWithoutGitHub(t *testing.T) {
 	approveGitHubForProjectFn = func(string) error { approved = true; return nil }
 	t.Cleanup(func() { githubInitProbeFn, approveGitHubForProjectFn = originalProbe, originalApprove })
 	// Harness, VM, skills, no-skill confirmation, storage, MCPs, GitHub (continue).
-	input := strings.Join([]string{"", "", "", "y", "", "", "c"}, "\n") + "\n"
+	input := strings.Join([]string{"", "", "", "y", "", "c"}, "\n") + "\n"
 	var code int
 	var err error
 	out := captureStdout(t, func() {
@@ -860,23 +860,6 @@ func TestAskInitQuestionsHuhMCPSeedingAndWithdrawnRetention(t *testing.T) {
 	}
 	if answers.MCPsSet {
 		t.Fatal("an unchanged legacy selection must not be flagged as a new selection (MCPsSet false)")
-	}
-}
-
-// The zero-selection confirmation must read through the wizard's buffered
-// reader: wrapping it in a fresh bufio.Reader prefetches the queued answers
-// and the init aborted with "no answer" right after `none` (#242 review).
-func TestPromptNoMCPConfirmationSharesWizardReader(t *testing.T) {
-	input := bufio.NewReader(strings.NewReader("none\ny\nroot\n"))
-	if _, ok := promptLine(input, "mcps: "); !ok {
-		t.Fatal("expected the mcps answer to be consumed first")
-	}
-	if !promptNoMCPConfirmation(input) {
-		t.Fatal("expected the confirmation to accept the queued y")
-	}
-	next, ok := promptLine(input, "next: ")
-	if !ok || strings.TrimSpace(next) != "root" {
-		t.Fatalf("the answer queued behind the confirmation must survive, got %q (ok=%v)", next, ok)
 	}
 }
 
@@ -1193,7 +1176,7 @@ func TestInitPartialWizardKeepsSuppliedAnswers(t *testing.T) {
 func TestInitInteractiveUsesDefaultsOnEmptyAnswers(t *testing.T) {
 	root := initTestProject(t)
 	stubProjectSkills(t)
-	input := root + "\n\n\n\n\n\n\n\n" // root, harness, VM, skills, no-skill confirmation, storage, MCPs, GitHub continue
+	input := root + "\n\n\n\n\n\n\n" // root, harness, VM, skills, no-skill confirmation, storage, GitHub continue
 	out := captureStdout(t, func() {
 		code, err := initRun(initOptions{Set: map[string]bool{}}, bufio.NewReader(strings.NewReader(input)), true)
 		if code != 0 || err != nil {
@@ -1216,8 +1199,8 @@ func TestInitInteractiveUsesDefaultsOnEmptyAnswers(t *testing.T) {
 	if pm.CPUs != 0 || pm.MemoryMB != 0 {
 		t.Fatalf("the default sizing must be left unset in the manifest, got %d/%d", pm.CPUs, pm.MemoryMB)
 	}
-	if strings.Join(pm.MCPConnectors, ",") != "data-gouv" {
-		t.Fatalf("a fresh project must default to the data-gouv MCP, got %v", pm.MCPConnectors)
+	if len(pm.MCPConnectors) != 0 {
+		t.Fatalf("a fresh project must have no MCP, got %v", pm.MCPConnectors)
 	}
 }
 
@@ -1242,7 +1225,7 @@ func TestInitAdvancedFlagOpensExpertSettings(t *testing.T) {
 	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
 	t.Cleanup(func() { detectHostResourcesFn = originalHostResources; runtimeInstallHintFn = originalInstallHint })
 	input := strings.Join([]string{
-		"", "microsandbox", "", "projet", "chrome-devtools", "n", // harness, VM, skills, storage, MCPs, GitHub
+		"", "microsandbox", "", "projet", "n", // harness, VM, skills, storage, GitHub
 		"backend", "3", "2048", // isolation, cpus, memory
 		"qwen3-coder", // main-model override
 	}, "\n") + "\n"
@@ -1254,7 +1237,7 @@ func TestInitAdvancedFlagOpensExpertSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Runtime != "microsandbox" || manifest.Isolation != "backend" || manifest.CPUs != 3 || manifest.MemoryMB != 2048 || strings.Join(manifest.MCPConnectors, ",") != "chrome-devtools" {
+	if manifest.Runtime != "microsandbox" || manifest.Isolation != "backend" || manifest.CPUs != 3 || manifest.MemoryMB != 2048 || len(manifest.MCPConnectors) != 0 {
 		t.Fatalf("the advanced settings must reach the manifest: %+v", manifest)
 	}
 	if manifest.Model != "albert/qwen3-coder" || manifest.CredentialRef != "" {
@@ -1391,10 +1374,10 @@ func TestInitAdvancedLineWarnsOnSharedFolderRuntime(t *testing.T) {
 		return true, ""
 	}
 	t.Cleanup(func() { runtimeInstallHintFn = originalInstallHint })
-	// root, harness, VM=agent-vm, skills, storage, MCPs, GitHub, then --advanced
+	// root, harness, VM=agent-vm, skills, storage, GitHub, then --advanced
 	// opens once: isolation, cpus, memory, model, small model. The run applies
 	// without a review.
-	input := strings.Join([]string{root, "", "agent-vm", "", "y", "", "", "", "", "", "", "", ""}, "\n") + "\n"
+	input := strings.Join([]string{root, "", "agent-vm", "", "y", "", "", "", "", "", "", ""}, "\n") + "\n"
 	out := captureStdout(t, func() {
 		code, err := initRun(initOptions{Advanced: true, Set: map[string]bool{}}, bufio.NewReader(strings.NewReader(input)), true)
 		if code != 0 || err != nil {
@@ -1413,36 +1396,6 @@ func TestInitAdvancedLineWarnsOnSharedFolderRuntime(t *testing.T) {
 	}
 	if manifest.Runtime != "agent-vm" {
 		t.Fatalf("runtime = %q, want agent-vm", manifest.Runtime)
-	}
-}
-
-// TestInitNonTTYAcceptsFreshDefaultMCPWithoutPrompt pins that supplying --mcp
-// data-gouv keeps the scriptable path at the original answer count: the MCP
-// question is skipped, so the remaining prompts line up without an extra
-// newline.
-func TestInitNonTTYAcceptsFreshDefaultMCPWithoutPrompt(t *testing.T) {
-	stubCatalogueCheck(t, func(string, string) (string, error) { return "", nil })
-	root := initTestProject(t)
-	out := captureStdout(t, func() {
-		code, err := initRun(initOptions{
-			Root: root, Isolation: "backend", CPUs: 4, MemoryMB: 2048,
-			Replace: true, Yes: true,
-			MCPConnectors: []string{"data-gouv"},
-			Set:           map[string]bool{"root": true, "isolation": true, "cpus": true, "memory-mb": true, "mcps": true},
-		}, bufio.NewReader(strings.NewReader("")), false)
-		if code != 0 || err != nil {
-			t.Fatalf("initRun: code=%d err=%v", code, err)
-		}
-	})
-	if !strings.Contains(out, "Récapitulatif de la configuration du projet") {
-		t.Fatalf("the review must be printed even without a terminal: %q", out)
-	}
-	pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
-	if err != nil {
-		t.Fatalf("the manifest must be written and readable: %v", err)
-	}
-	if strings.Join(pm.MCPConnectors, ",") != "data-gouv" {
-		t.Fatalf("MCP connectors = %v", pm.MCPConnectors)
 	}
 }
 
@@ -1647,6 +1600,32 @@ func TestInitLineSkillPromptSkipsUnavailableCatalogue(t *testing.T) {
 	}
 	if !strings.Contains(out, "La sélection actuelle est conservée") || strings.Contains(out, "[ ] securite-developpement") {
 		t.Fatalf("unavailable catalogue should skip skill choices: %s", out)
+	}
+}
+
+// TestInitLineWizardAsksNoMCP guards #645: the plain-text wizard has no MCP
+// step, so a fresh project gets no MCP and no MCP prompt is shown.
+func TestInitLineWizardAsksNoMCP(t *testing.T) {
+	root := initTestProject(t)
+	set := map[string]bool{
+		"root": true, "runtime": true, "skills": true, "skills-storage": true,
+		"github": true,
+	}
+	var got codebox.InitAnswers
+	out := captureStdout(t, func() {
+		var err error
+		got, err = askInitQuestions(bufio.NewReader(strings.NewReader("\n")), initOptions{Set: set}, codebox.InitAnswers{Root: root})
+		if err != nil {
+			t.Fatalf("askInitQuestions: %v", err)
+		}
+	})
+	for _, forbidden := range []string{"MCP (facultatif)", "IDs MCP", "Continuer sans MCP", "data-gouv"} {
+		if strings.Contains(out, forbidden) {
+			t.Fatalf("wizard output should not contain %q: %s", forbidden, out)
+		}
+	}
+	if len(got.MCPConnectors) != 0 || got.MCPsSet {
+		t.Fatalf("fresh project should get no MCP: connectors=%v set=%v", got.MCPConnectors, got.MCPsSet)
 	}
 }
 
@@ -2012,7 +1991,7 @@ func TestIsTTYTreatsDevNullAsNonInteractive(t *testing.T) {
 func TestInitSkipsQuestionsAnsweredByFlags(t *testing.T) {
 	stubCatalogueCheck(t, func(string, string) (string, error) { return "", nil })
 	root := initTestProject(t)
-	input := "\n\n\n" // harness default, then MCPs, then GitHub defaults to off
+	input := "\n\n" // harness default, then GitHub defaults to off
 	out := captureStdout(t, func() {
 		code, err := initRun(initOptions{
 			Root: root, Runtime: "microsandbox", Isolation: "backend", Model: "albert/x",
@@ -2160,7 +2139,7 @@ func TestInitRejectsATypedZero(t *testing.T) {
 	// then --advanced opens once: isolation, cpus "0" rejected then a kept
 	// default, memory, main model, small model.
 	input := strings.Join([]string{
-		"", "", "", "y", "", "", "", // harness, VM, skills, no-skill confirmation, storage, MCPs, GitHub
+		"", "", "", "y", "", "", // harness, VM, skills, no-skill confirmation, storage, GitHub
 		"", "0", "", "", "", "", // isolation, cpus "0" rejected then kept default, memory, main model, small model
 	}, "\n") + "\n"
 	out := captureStdout(t, func() {
@@ -2260,7 +2239,7 @@ func TestOfferProjectInitAppliesWhatItWrote(t *testing.T) {
 	root := initTestProject(t)
 	// harness, VM, skills, no-skill confirmation, storage, MCPs, GitHub.
 	// The offer no longer adds separate confirmation and intro prompts (#461).
-	input := "\n\n\ny\n\nchrome-devtools\n\n"
+	input := "\n\n\ny\n\n\n"
 	devNullLike := bufio.NewReader(strings.NewReader(input))
 
 	// Drive the offer with the same answers a user would give.
@@ -2276,8 +2255,8 @@ func TestOfferProjectInitAppliesWhatItWrote(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the offer must write the manifest: %v", err)
 	}
-	if strings.Join(pm.MCPConnectors, ",") != "chrome-devtools" {
-		t.Fatalf("MCP connectors = %v, want the answer given to the offer", pm.MCPConnectors)
+	if len(pm.MCPConnectors) != 0 {
+		t.Fatalf("MCP connectors = %v, want none for a fresh project", pm.MCPConnectors)
 	}
 	runtimeChoice, isolationChoice := projectRuntimeIsolation(root)
 	if runtimeChoice != codebox.RuntimeMicrosandbox || isolationChoice != codebox.IsolationFull {
@@ -2440,10 +2419,10 @@ func TestGitHubScreensAvoidInternalTerms(t *testing.T) {
 	}
 }
 
-// TestInitRendersGitHubStepAfterSkillsAndMCP pins the on-screen step order:
-// the GitHub screen must not be printed before skills and MCP. A displayed
+// TestInitRendersGitHubStepAfterSkills pins the on-screen step order:
+// the GitHub screen must not be printed before skills (#645 removed MCP). A displayed
 // root does not suppress the beginner counters (#312).
-func TestInitRendersGitHubStepAfterSkillsAndMCP(t *testing.T) {
+func TestInitRendersGitHubStepAfterSkills(t *testing.T) {
 	root := initTestProject(t)
 	stubProjectSkills(t)
 	originalHostResources := detectHostResourcesFn
@@ -2464,13 +2443,15 @@ func TestInitRendersGitHubStepAfterSkillsAndMCP(t *testing.T) {
 		t.Fatalf("initRun: code=%d err=%v out=\n%s", code, err, out)
 	}
 	skillsAt := strings.Index(out, "Skills (facultatif)")
-	mcpAt := strings.Index(out, codebox.MCPStepTitle)
 	githubAt := strings.Index(out, "[5/5] GitHub (facultatif)")
-	if skillsAt < 0 || mcpAt < 0 || githubAt < 0 {
-		t.Fatalf("all three step screens must be rendered (skills %d, MCP %d, GitHub %d):\n%s", skillsAt, mcpAt, githubAt, out)
+	if skillsAt < 0 || githubAt < 0 {
+		t.Fatalf("both step screens must be rendered (skills %d, GitHub %d):\n%s", skillsAt, githubAt, out)
 	}
-	if !(skillsAt < mcpAt && mcpAt < githubAt) {
-		t.Fatalf("step order must be skills then MCP then GitHub, got skills %d, MCP %d, GitHub %d", skillsAt, mcpAt, githubAt)
+	if skillsAt >= githubAt {
+		t.Fatalf("step order must be skills then GitHub, got skills %d, GitHub %d", skillsAt, githubAt)
+	}
+	if strings.Contains(out, codebox.MCPStepTitle) {
+		t.Fatalf("the MCP screen must not be rendered: %s", out)
 	}
 }
 
@@ -2533,8 +2514,8 @@ func TestInitReopensQuestionsWhenGitHubChangesBeforeWriting(t *testing.T) {
 	// questions reopen (harness and VM included) and the second pass continues
 	// without GitHub.
 	input := strings.Join([]string{
-		"", "", "", "y", "", "", "o",
-		"", "", "", "y", "", "", "c",
+		"", "", "", "y", "", "o",
+		"", "", "", "y", "", "c",
 	}, "\n") + "\n"
 	var (
 		code int
@@ -2604,7 +2585,7 @@ func TestInitGitHubStepExplainsUnsupportedRuntime(t *testing.T) {
 	t.Cleanup(func() { approveGitHubForProjectFn = originalApprove })
 
 	// Skills, no-skill confirmation, storage, MCPs, GitHub, apply.
-	input := strings.Join([]string{"", "", "", "", "", "", ""}, "\n") + "\n"
+	input := strings.Join([]string{"", "", "", "", "", ""}, "\n") + "\n"
 	opts := initOptions{
 		Root: root, Runtime: runtimeName, Replace: true,
 		Set: map[string]bool{"root": true, "runtime": true},
@@ -2796,9 +2777,6 @@ func TestInitStepPrefixCounters(t *testing.T) {
 		if got := initSkillsStepTitle(opts); got != "[3/5] " {
 			t.Errorf("%s: skills prefix = %q", name, got)
 		}
-		if got := initMCPStepTitle(opts); got != "[4/5] MCP (facultatif)" {
-			t.Errorf("%s: MCP title = %q", name, got)
-		}
 		if got := initGitHubStepTitle(opts); got != "[5/5] GitHub (facultatif)" {
 			t.Errorf("%s: GitHub title = %q", name, got)
 		}
@@ -2814,9 +2792,6 @@ func TestInitStepPrefixCounters(t *testing.T) {
 		expert := initOptions{Set: map[string]bool{field: true}}
 		if got := initSkillsStepTitle(expert); got != "" {
 			t.Errorf("with --%s, skills prefix = %q, want no counter", field, got)
-		}
-		if got := initMCPStepTitle(expert); got != "MCP (facultatif)" {
-			t.Errorf("with --%s, MCP title = %q, want no counter", field, got)
 		}
 		if got := initGitHubStepTitle(expert); got != "GitHub (facultatif)" {
 			t.Errorf("with --%s, GitHub title = %q, want no counter", field, got)

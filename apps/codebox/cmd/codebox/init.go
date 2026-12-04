@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -197,12 +196,11 @@ codebox va préparer une sandbox pour ce projet.
 Microsandbox (recommandé) travaille sur une copie filtrée : vos fichiers .env
 et les fichiers ignorés par git ne sont pas copiés.
 
-5 étapes :
+4 étapes :
   1. Agent : le moteur qui travaille dans la sandbox.
   2. Sandbox : le type d'environnement qui exécute l'agent.
   3. Skills (facultatif) : des savoir-faire pour l'agent (sécurité, accessibilité…).
-  4. MCP (facultatif) : des services que l'agent peut interroger (data.gouv.fr, chrome-devtools…).
-  5. GitHub (facultatif) : autoriser l'agent à proposer ses modifications sur ce repo.
+  4. GitHub (facultatif) : autoriser l'agent à proposer ses modifications sur ce repo.
 
 Les réglages techniques (ressources, isolation…) ont des valeurs par défaut.
 Les autres types de sandbox et le partage du dossier qu'ils impliquent
@@ -1562,76 +1560,6 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 		}
 		answers.SkillsLocalOnlySet = true
 	}
-	if !opts.Set["mcps"] {
-		fmt.Printf("\n%s\n", initMCPStepTitle(opts))
-		fmt.Println(codebox.MCPStepIntro)
-		current := append([]string(nil), answers.MCPConnectors...)
-		haveManifest := false
-		if !answers.MCPsSet {
-			current = nil
-			if pc, err := codebox.DiscoverProject(answers.Root); err == nil {
-				if manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(pc.Root)); err == nil {
-					current = manifest.MCPConnectors
-					haveManifest = true
-				}
-			}
-		}
-		if len(current) == 0 && !haveManifest && !answers.MCPsSet {
-			current = append([]string(nil), codebox.DefaultFreshMCPIDs...)
-		}
-		answers.MCPConnectors = append([]string(nil), current...)
-		for {
-			for _, choice := range codebox.MCPSelections() {
-				marker := "[ ]"
-				if containsString(current, choice.ID) {
-					marker = "[x]"
-				}
-				fmt.Printf("  %s %-14s %s\n", marker, choice.ID, choice.Description)
-			}
-			currentLabel := strings.Join(current, ",")
-			if currentLabel == "" {
-				currentLabel = "none"
-			}
-			answer, ok := promptLine(in, "  IDs MCP ["+currentLabel+"] (IDs séparés par des virgules ; Entrée garde la sélection, `none` efface tout) : ")
-			if !ok {
-				return answers, errInitNoAnswer
-			}
-			trimmed := strings.TrimSpace(answer)
-			if trimmed == "" {
-				break
-			}
-			if strings.EqualFold(trimmed, "none") {
-				if !promptNoMCPConfirmation(in) {
-					continue
-				}
-				answers.MCPsSet = true
-				answers.MCPConnectors = nil
-				current = nil
-				break
-			}
-			var ids []string
-			for _, id := range strings.Split(trimmed, ",") {
-				ids = append(ids, strings.TrimSpace(id))
-			}
-			validated, err := codebox.ValidateMCPNewSelection(ids)
-			if err != nil {
-				fmt.Printf("  %s\n", err)
-				continue
-			}
-			answers.MCPsSet = true
-			answers.MCPConnectors = validated
-			current = validated
-			break
-		}
-		for _, id := range answers.MCPConnectors {
-			if reason, removed := codebox.RemovedMCPIDs[id]; removed {
-				fmt.Printf("  %s : %s.\n", id, reason)
-			}
-		}
-		if codebox.HasBrowserMCPSelection(answers.MCPConnectors) {
-			fmt.Println(codebox.BrowserDownloadNote)
-		}
-	}
 	if !opts.Set["github"] {
 		// The GitHub step verifies on this screen and renders one distinct
 		// screen per situation (#169): an approved repo+token, a project not
@@ -1883,20 +1811,6 @@ func isolationDisplayName(iso codebox.Isolation) string {
 		return "partiel"
 	}
 	return "complet"
-}
-
-// promptNoMCPConfirmation asks the zero-selection confirmation and returns
-// true when the user keeps an empty MCP set. It reads through the wizard's
-// own buffered reader: wrapping `in` in a fresh bufio.Reader here would
-// prefetch and discard the answers queued behind this one.
-func promptNoMCPConfirmation(in *bufio.Reader) bool {
-	fmt.Print("Aucun MCP sélectionné. Continuer sans MCP ? (O/n) ")
-	answer, err := in.ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return false
-	}
-	answer = strings.TrimSpace(strings.ToLower(answer))
-	return answer == "" || answer == "o" || answer == "oui" || answer == "y" || answer == "yes"
 }
 
 func printProjectSkills(skills []codebox.ProjectSkill) {
@@ -2410,8 +2324,8 @@ Options :
   --github                autoriser l'envoi des modifications vers le repo GitHub du projet
   --skill <id>            sélectionner une skill exacte du catalogue (répétable ; ex. official/rgaa)
   --clear-skills          retirer toutes les skills gérées du projet
-  --mcp <id>              sélectionner data-gouv ou context7 (répétable)
-  --clear-mcps            retirer tous les MCP distants gérés
+  --mcp <id>              sélectionner le navigateur chrome-devtools (répétable)
+  --clear-mcps            retirer les MCP gérés
   --local-only-skills     garder la sélection et les versions pinnées des skills dans l'état du poste, pas dans le repo
   --versioned-skills      enregistrer la sélection et les versions pinnées des skills dans .codebox/
   --replace               autoriser le remplacement d'un manifeste existant

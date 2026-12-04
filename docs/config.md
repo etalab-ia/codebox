@@ -506,9 +506,8 @@ L'approbation est liée au **contenu** (hash par fichier) : un fichier modifié 
 ## MCP distants
 
 `codebox init --mcp data-gouv` sélectionne les connecteurs distants gérés ;
-`--clear-mcps` les désélectionne tous. À l'initialisation d'un nouveau projet,
-`data-gouv` est présélectionné ; valider l'écran MCP sans aucune sélection
-déclenche une confirmation « Continuer sans MCP ? ». Le manifeste ne contient
+`--clear-mcps` les désélectionne tous. L'assistant `init` n'a plus d'écran MCP :
+la sélection passe par `--mcp`, et un nouveau projet n'en a aucun. Le manifeste ne contient
 que leurs identifiants et la configuration générée est injectée dans OpenCode
 sans modifier les fichiers du projet. Les entrées personnalisées portant un
 nom différent restent intactes.
@@ -520,7 +519,7 @@ Les connecteurs retirés du catalogue (`context7`) restent tolérés dans un
 manifeste existant mais y restent inactifs : l'assistant `init` les affiche
 comme non repris au récapitulatif, `mcp status` les liste sans les sonder, et
 l'import depuis Albert Code les signale comme non repris au lieu de les
-importer. Une nouvelle sélection (`--mcp` ou l'écran interactif) les refuse.
+importer. Une nouvelle sélection (`--mcp`) les refuse.
 
 `codebox mcp status` envoie un MCP `initialize` depuis le poste et distingue la
 configuration, la vérification du protocole, l'authentification requise, un
