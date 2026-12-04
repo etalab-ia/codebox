@@ -829,12 +829,10 @@ func TestAskInitQuestionsHuhOffersGitHubOnlyWhenUsable(t *testing.T) {
 	}
 }
 
-// huhRun is stubbed, so this pins the construction and write-back logic the
-// form runs: a fresh initialization (no manifest) preselects the curated
-// default exactly like the line wizard, and a manifest holding withdrawn ids
-// (context7, playwright) survives the form instead of being silently wiped —
-// huh rebuilds a MultiSelect's value from its options on submit, so the
-// withdrawn ids must come back as retained options (#242 review).
+// huhRun is stubbed, so this pins only the manifest seeding the form starts
+// from (#625): a manifest holding withdrawn ids (context7, playwright) must
+// reach the form unchanged and stay implicit, so --replace does not rewrite
+// it. The Huh wizard no longer shows an MCP screen.
 func TestAskInitQuestionsHuhMCPSeedingAndWithdrawnRetention(t *testing.T) {
 	root := initTestProject(t)
 	stubProjectSkills(t)
@@ -846,28 +844,14 @@ func TestAskInitQuestionsHuhMCPSeedingAndWithdrawnRetention(t *testing.T) {
 		hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384,
 	}
 
-	// Fresh project: the default selection is the seeded baseline, so an
-	// accepted form submission keeps it implicit (MCPsSet false).
-	answers, err := askInitQuestionsHuh(opts, codebox.InitAnswers{Root: root})
-	if err != nil {
-		t.Fatalf("askInitQuestionsHuh: %v", err)
-	}
-	if !equalStringSlices(answers.MCPConnectors, codebox.DefaultFreshMCPIDs) {
-		t.Fatalf("fresh init must preselect %v, got %v", codebox.DefaultFreshMCPIDs, answers.MCPConnectors)
-	}
-	if answers.MCPsSet {
-		t.Fatal("an accepted default must stay implicit (MCPsSet false)")
-	}
-
-	// Existing manifest with withdrawn ids: the selection survives the form
-	// unchanged, and stays implicit so --replace preserves the manifest.
 	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
 		MCPConnectors:   []string{"context7", "playwright"},
 		SkillsLocalOnly: true,
 	}); err != nil {
 		t.Fatalf("write manifest: %v", err)
 	}
-	answers, err = askInitQuestionsHuh(opts, codebox.InitAnswers{Root: root})
+	seeded := seedInitAnswersFromManifest(opts, codebox.InitAnswers{Root: root})
+	answers, err := askInitQuestionsHuh(opts, seeded)
 	if err != nil {
 		t.Fatalf("askInitQuestionsHuh with manifest: %v", err)
 	}
@@ -876,34 +860,6 @@ func TestAskInitQuestionsHuhMCPSeedingAndWithdrawnRetention(t *testing.T) {
 	}
 	if answers.MCPsSet {
 		t.Fatal("an unchanged legacy selection must not be flagged as a new selection (MCPsSet false)")
-	}
-
-	// A manifest deliberately written with zero MCPs triggers the
-	// zero-selection confirmation before any write-back. The skills form, the
-	// empty-skills confirmation and the MCP form must all succeed first; the
-	// abort is injected only when the zero-MCP confirmation is actually shown.
-	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
-		MCPConnectors:   []string{},
-		SkillsLocalOnly: true,
-	}); err != nil {
-		t.Fatalf("write manifest: %v", err)
-	}
-	formCalls := 0
-	zeroMCPConfirmation := false
-	huhRun = func(form *huh.Form) error {
-		formCalls++
-		form.Init()
-		if strings.Contains(ansi.Strip(form.View()), "Aucun MCP sélectionné") {
-			zeroMCPConfirmation = true
-			return huh.ErrUserAborted
-		}
-		return nil
-	}
-	if _, err = askInitQuestionsHuh(opts, codebox.InitAnswers{Root: root}); !errors.Is(err, huh.ErrUserAborted) {
-		t.Fatalf("a zero-MCP manifest must trigger the confirmation and an abort must surface, got %v", err)
-	}
-	if !zeroMCPConfirmation || formCalls != 6 {
-		t.Fatalf("the abort must come from the zero-MCP confirmation after all preceding forms (reached=%v, calls=%d)", zeroMCPConfirmation, formCalls)
 	}
 }
 
@@ -2495,6 +2451,7 @@ func TestInitRendersGitHubStepAfterSkillsAndMCP(t *testing.T) {
 		return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
 	}
 	t.Cleanup(func() { detectHostResourcesFn = originalHostResources })
+	stubWizardHuh(t)
 	input := strings.Join([]string{"", "", "", "", "", "", "", "", "", "", "", ""}, "\n") + "\n"
 	var (
 		code int
