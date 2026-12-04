@@ -1160,8 +1160,7 @@ func setupPlatformDisplayName(kind string) string {
 // confirmResumePlatforms asks, on a resumed run, whether to keep the platforms
 // selected before the interruption or to revisit the selection (#305). A piped
 // run keeps the journaled selection without asking: its next input line
-// belongs to the platform key prompts (same rule as the stats consent), so
-// pre-#305 scripts keep working. EOF on the line prompt also keeps the
+// belongs to the platform key prompts, so pre-#305 scripts keep working. EOF on the line prompt also keeps the
 // selection; an explicit huh abort cancels the setup.
 func confirmResumePlatforms(platforms []codebox.SetupPlatform, in *bufio.Reader, stateDir string) (bool, error) {
 	if !stdinIsTTYFn() {
@@ -1613,16 +1612,6 @@ func providerKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in 
 
 func setupCompletionMessage() string {
 	return "Configuration terminée.\n\nÉtape suivante, dans le dossier d'un projet :\n  cd mon-projet\n  codebox\n\nVérifier l'installation à tout moment : codebox setup doctor"
-}
-
-// userSettingsPathOrEmpty is the settings path, or "" when it cannot be
-// resolved (the consent read then reports "not asked").
-func userSettingsPathOrEmpty() string {
-	path, err := codebox.UserSettingsPath()
-	if err != nil {
-		return ""
-	}
-	return path
 }
 
 func runSetupIdentityForm(fields []huh.Field) error {
