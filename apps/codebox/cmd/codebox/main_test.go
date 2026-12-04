@@ -397,41 +397,6 @@ func TestParseMCPArgsAroundGlobalRuntimeFlags(t *testing.T) {
 	}
 }
 
-func TestParseUpdateArgs(t *testing.T) {
-	parsed, err := parseArgs([]string{"update", "--skill", "official/rgaa", "--yes"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if parsed.action != "update" || strings.Join(parsed.updateArgs, " ") != "--skill official/rgaa --yes" {
-		t.Fatalf("parsed = action %q, update args %v", parsed.action, parsed.updateArgs)
-	}
-}
-
-func TestUpdateCommandSkipsStartupRecovery(t *testing.T) {
-	for _, tc := range []struct {
-		args []string
-		want bool
-	}{
-		{[]string{"--recover"}, true},
-		{[]string{"--help"}, true},
-		{[]string{"-h"}, true},
-		{[]string{"--skill", "official/rgaa"}, false},
-	} {
-		if got := updateCommandSkipsStartupRecovery(tc.args); got != tc.want {
-			t.Errorf("updateCommandSkipsStartupRecovery(%v) = %v, want %v", tc.args, got, tc.want)
-		}
-	}
-}
-
-func TestUpdateRecoveryFlagValidationAndPreview(t *testing.T) {
-	if code, err := updateCmd([]string{"--rollback"}, t.TempDir()); code != 2 || err == nil {
-		t.Fatalf("--rollback without --recover = (%d, %v); want usage error", code, err)
-	}
-	if code, err := updateCmd([]string{"--recover", "--rollback"}, t.TempDir()); code != 0 || err != nil {
-		t.Fatalf("non-approved rollback preview = (%d, %v); want read-only preview", code, err)
-	}
-}
-
 func TestResolveMCPSelection(t *testing.T) {
 	root := t.TempDir()
 	if ids, err := resolveMCPSelection(root); err != nil || len(ids) != 0 {
@@ -892,7 +857,7 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 
 func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 	out := captureStdout(t, func() { usage() })
-	for _, hidden := range []string{"\n  secrets ", "\n  import ", "\n  models ", "\n  stats ", "--tart", "Tart"} {
+	for _, hidden := range []string{"\n  secrets ", "\n  import ", "\n  models ", "\n  stats ", "\n  update ", "--tart", "Tart"} {
 		if strings.Contains(out, hidden) {
 			t.Errorf("default usage() must hide %q, got:\n%s", hidden, out)
 		}
@@ -916,7 +881,7 @@ func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 // TestRemovedCommandsAreUnknown checks that commands removed from the CLI
 // are rejected as unknown arguments. Later removal tickets add their command here.
 func TestRemovedCommandsAreUnknown(t *testing.T) {
-	for _, name := range []string{"models", "stats", "import"} {
+	for _, name := range []string{"models", "stats", "import", "update"} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parseArgs([]string{name})
 			if err == nil || !strings.Contains(err.Error(), "Argument inconnu") {
