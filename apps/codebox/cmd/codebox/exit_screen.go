@@ -5,7 +5,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
@@ -15,6 +17,10 @@ import (
 // It is a var so tests can drive the interactive branches without a terminal,
 // the same pattern as stdinIsTTYFn.
 var exitIsTTYFn = isTTY
+
+// unrecoveredGuestChangesFn lists the guest changes the exit screen reports.
+// It is a var so tests can supply the list without a sandbox (#614).
+var unrecoveredGuestChangesFn = codebox.UnrecoveredGuestChangesForExit
 
 // exitScreen closes an agent session (issue #174). It replaces the old
 // "Stop the runtime?" question with three blocks: the agent's unrecovered
@@ -86,7 +92,7 @@ func exitRecoveryBlock(ctx context.Context, m *codebox.MicrosandboxRuntime, inst
 	if warning, werr := m.GuestRecoveryWarning(ctx); werr == nil && warning != "" {
 		fmt.Fprintln(os.Stderr, warning)
 	}
-	unrecovered, err := codebox.UnrecoveredGuestChangesForExit(ctx, m, status)
+	unrecovered, err := unrecoveredGuestChangesFn(ctx, m, status)
 	if err != nil {
 		// A read failure must not read as "nothing to recover": the work is
 		// still in the isolated machine, and only the reading failed.
@@ -95,6 +101,10 @@ func exitRecoveryBlock(ctx context.Context, m *codebox.MicrosandboxRuntime, inst
 	}
 	if len(unrecovered) == 0 {
 		return
+	}
+	// Warning only (#614): printed in TTY and non-TTY mode, never blocks.
+	if w := sensitiveFilesWarning(codebox.SensitiveGuestChanges(unrecovered)); w != "" {
+		fmt.Fprint(os.Stderr, w)
 	}
 	noun, agree := "fichier", ""
 	if len(unrecovered) > 1 {
@@ -111,6 +121,35 @@ func exitRecoveryBlock(ctx context.Context, m *codebox.MicrosandboxRuntime, inst
 	if _, err := runWorkspaceApply(m, sourceDir, instance, false); err != nil {
 		fmt.Fprintf(os.Stderr, "La récupération a échoué : %v\n", err)
 	}
+}
+
+// sensitiveFilesWarning lists the sensitive files the agent changed (#614),
+// or returns "" when there are none. The paths come from the guest and are
+// untrusted: a path with a non-printable rune is quoted, so its escape codes
+// cannot drive the user's terminal.
+func sensitiveFilesWarning(paths []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("Attention : l'agent a modifié des fichiers sensibles, relisez-les avant de les récupérer :\n")
+	for _, p := range paths {
+		if !isPrintable(p) {
+			p = strconv.Quote(p)
+		}
+		b.WriteString("  " + p + "\n")
+	}
+	return b.String()
+}
+
+// isPrintable reports whether every rune of s is graphic.
+func isPrintable(s string) bool {
+	for _, r := range s {
+		if !unicode.IsGraphic(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // exitRecoveryChoiceFn asks the recovery question (issue #174, verbatim
