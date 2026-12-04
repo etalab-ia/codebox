@@ -802,6 +802,46 @@ func UnrecoveredGuestChanges(ctx context.Context, m *MicrosandboxRuntime) ([]Gue
 	return out, nil
 }
 
+// SensitiveGuestChanges returns the Rel of each change whose path is sensitive
+// (CI files, agent instructions, tooling config, tests), in input order, or nil
+// when none match (#614). The list is warning-only: it does not block apply.
+// Only the test patterns read "**/"; the other entries match the project root.
+func SensitiveGuestChanges(changes []GuestChange) []string {
+	var out []string
+	for _, c := range changes {
+		if isSensitiveGuestPath(c.Rel) {
+			out = append(out, c.Rel)
+		}
+	}
+	return out
+}
+
+// isSensitiveGuestPath applies the #614 pattern list to one slash path.
+func isSensitiveGuestPath(rel string) bool {
+	for _, dir := range []string{".github", ".gitlab", ".codebox", ".opencode", ".pi"} {
+		if strings.HasPrefix(rel, dir+"/") {
+			return true
+		}
+	}
+	switch rel {
+	case ".gitlab-ci.yml", "AGENTS.md", "CLAUDE.md", "Makefile", ".pre-commit-config.yaml", ".gitleaks.toml", "go.mod", "package.json":
+		return true
+	}
+	if ok, _ := path.Match("Dockerfile*", rel); ok {
+		return true
+	}
+	if ok, _ := path.Match("*_test.*", path.Base(rel)); ok {
+		return true
+	}
+	segments := strings.Split(rel, "/")
+	for _, seg := range segments[:len(segments)-1] {
+		if seg == "test" || seg == "tests" {
+			return true
+		}
+	}
+	return false
+}
+
 // UnrecoveredGuestChangesForExit lists the guest's changes that have neither
 // been applied to the host folder nor already pushed to the guest's session
 // branch on origin (#509). When the branch is not pushed or origin/<branch>
