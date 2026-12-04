@@ -1697,8 +1697,7 @@ Commandes :
              rafraîchissement et l'export relu (status, sync, allow, deny,
              export). Le dossier du projet sur le poste n'est jamais monté.
   setup      Configurer le poste : prérequis, identifiants, identité, modèle,
-             puis installer le runtime géré (setup doctor pour le diagnostic
-             en lecture seule)
+             puis installer le runtime géré
   version    Afficher l'identité de compilation
   help       Afficher cette aide
 

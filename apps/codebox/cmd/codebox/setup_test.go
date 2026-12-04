@@ -737,118 +737,6 @@ func journalPastPreflight(t *testing.T, stateDir string) {
 	}
 }
 
-func TestSetupDoctorPlainOutputSeparatesSections(t *testing.T) {
-	setupTestEnv(t)
-	origCollect := setupDoctorCollectFn
-	setupDoctorCollectFn = func() codebox.DiagnosticsReport {
-		return codebox.DiagnosticsReport{
-			Platform: "test/arch",
-			Sections: []codebox.DiagnosticSection{
-				{Title: "Capacité de l'hôte", Items: []codebox.DiagnosticItem{
-					{Name: "Virtualisation", Value: "ok", Status: codebox.DiagnosticOK},
-				}},
-				{Title: "Runtime et état de l'instance du projet", Items: []codebox.DiagnosticItem{
-					{Name: "Runtime Microsandbox géré", Value: "ok", Status: codebox.DiagnosticOK},
-				}},
-				{Title: "Vérification Albert", Items: []codebox.DiagnosticItem{
-					{Name: "Point d'accès Albert", Value: "validé", Status: codebox.DiagnosticOK},
-				}},
-			},
-		}
-	}
-	origRender := doctorRendererFn
-	doctorRendererFn = func() bool { return false }
-	t.Cleanup(func() { setupDoctorCollectFn = origCollect; doctorRendererFn = origRender })
-
-	out := captureStdout(t, func() {
-		code, err := setupDoctorCmd(false)
-		if err != nil || code != 0 {
-			t.Fatalf("setup doctor: code=%d err=%v", code, err)
-		}
-	})
-	for _, want := range []string{"Capacité de l'hôte:", "Runtime et état de l'instance du projet:", "Vérification Albert:", "Résultat : aucun problème bloquant détecté"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("doctor output missing %q: %q", want, out)
-		}
-	}
-}
-
-func TestSetupDoctorFailedItemReturnsNonZero(t *testing.T) {
-	setupTestEnv(t)
-	origCollect := setupDoctorCollectFn
-	setupDoctorCollectFn = func() codebox.DiagnosticsReport {
-		return codebox.DiagnosticsReport{Platform: "test/arch", Sections: []codebox.DiagnosticSection{{
-			Title: "Vérification Albert",
-			Items: []codebox.DiagnosticItem{{Name: "Point d'accès Albert", Value: "refusé", Status: codebox.DiagnosticFailed}},
-		}}}
-	}
-	origRender := doctorRendererFn
-	doctorRendererFn = func() bool { return false }
-	t.Cleanup(func() { setupDoctorCollectFn = origCollect; doctorRendererFn = origRender })
-
-	out := captureStdout(t, func() {
-		code, err := setupDoctorCmd(false)
-		if err != nil || code != 1 {
-			t.Fatalf("failed diagnostics must return code 1: code=%d err=%v", code, err)
-		}
-	})
-	if !strings.Contains(out, "au moins un contrôle a échoué") {
-		t.Fatalf("doctor output must state the failure: %q", out)
-	}
-}
-
-func TestSetupDoctorJSONOutputIsMachineReadable(t *testing.T) {
-	setupTestEnv(t)
-	origCollect := setupDoctorCollectFn
-	setupDoctorCollectFn = func() codebox.DiagnosticsReport {
-		return codebox.DiagnosticsReport{Platform: "test/arch", Sections: []codebox.DiagnosticSection{{
-			Title: "Capacité de l'hôte",
-			Items: []codebox.DiagnosticItem{{Name: "Virtualisation", Value: "ok", Status: codebox.DiagnosticOK}},
-		}}}
-	}
-	t.Cleanup(func() { setupDoctorCollectFn = origCollect })
-
-	out := captureStdout(t, func() {
-		code, err := setupCmd([]string{"doctor", "--json"})
-		if err != nil || code != 0 {
-			t.Fatalf("setup doctor --json: code=%d err=%v", code, err)
-		}
-	})
-	var report codebox.DiagnosticsReport
-	if err := json.Unmarshal([]byte(out), &report); err != nil {
-		t.Fatalf("doctor JSON output is invalid: %v: %q", err, out)
-	}
-	if report.Platform != "test/arch" || len(report.Sections) != 1 || report.Sections[0].Title != "Capacité de l'hôte" {
-		t.Fatalf("doctor JSON report = %+v", report)
-	}
-}
-
-func TestSetupDoctorNoColorUsesPlainOutput(t *testing.T) {
-	setupTestEnv(t)
-	origCollect, origRender, origNoColor := setupDoctorCollectFn, doctorRendererFn, wizardNoColor
-	setupDoctorCollectFn = func() codebox.DiagnosticsReport {
-		return codebox.DiagnosticsReport{Platform: "test/arch", Sections: []codebox.DiagnosticSection{{
-			Title: "Capacité de l'hôte",
-			Items: []codebox.DiagnosticItem{{Name: "Virtualisation", Value: "ok", Status: codebox.DiagnosticOK}},
-		}}}
-	}
-	doctorRendererFn = func() bool { return !wizardNoColor }
-	wizardNoColor = false
-	t.Cleanup(func() {
-		setupDoctorCollectFn, doctorRendererFn, wizardNoColor = origCollect, origRender, origNoColor
-	})
-
-	out := captureStdout(t, func() {
-		code, err := setupCmd([]string{"doctor", "--no-color"})
-		if err != nil || code != 0 {
-			t.Fatalf("setup doctor --no-color: code=%d err=%v", code, err)
-		}
-	})
-	if !strings.Contains(out, "Capacité de l'hôte:") || strings.Contains(out, "│") {
-		t.Fatalf("--no-color did not use the plain doctor renderer: %q", out)
-	}
-}
-
 func readUserSettingsFile(t *testing.T) map[string]any {
 	t.Helper()
 	path, err := codebox.UserSettingsPath()
@@ -1150,9 +1038,19 @@ func TestSetupWizardRejectedKeyStoresNothing(t *testing.T) {
 	}
 }
 
+func TestSetupRejectsDoctorArgument(t *testing.T) {
+	code, err := setupCmd([]string{"doctor"})
+	if code != 2 {
+		t.Fatalf("doctor argument exit code = %d, want 2", code)
+	}
+	if err == nil || !strings.Contains(err.Error(), "argument inconnu pour setup : doctor") {
+		t.Fatalf("doctor argument error = %v, want unknown argument", err)
+	}
+}
+
 func TestSetupCompletionMessageDescribesFullDefault(t *testing.T) {
 	message := setupCompletionMessage()
-	for _, want := range []string{"Configuration terminée.", "cd mon-projet", "codebox setup doctor"} {
+	for _, want := range []string{"Configuration terminée.", "cd mon-projet"} {
 		if !strings.Contains(message, want) {
 			t.Fatalf("setup completion message = %q, want %q", message, want)
 		}

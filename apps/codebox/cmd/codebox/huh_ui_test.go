@@ -403,39 +403,6 @@ func TestCommitInitHuhMCPsDeclinedConfirmationKeepsPreviousSelection(t *testing.
 	}
 }
 
-func TestHuhDiagnosticsPreservesLiteralPaths(t *testing.T) {
-	path := `C:\Users\Luis\project_with_under`
-	got := huhDiagnosticsDescription(codebox.DiagnosticsReport{
-		Sections: []codebox.DiagnosticSection{{
-			Title: "Host capability",
-			Items: []codebox.DiagnosticItem{{Name: "Project path", Value: path, Status: codebox.DiagnosticInfo}},
-		}},
-	})
-	if !strings.Contains(got, path) {
-		t.Fatalf("TUI report changed a literal path: %q", got)
-	}
-	if strings.Contains(got, `\\_`) || strings.Contains(got, `\\\\`) {
-		t.Fatalf("TUI report Markdown-escaped copied support data: %q", got)
-	}
-}
-
-func TestHuhDiagnosticsPreservesWindowsSeparatorsAndUnderscores(t *testing.T) {
-	backslash := string(rune(92))
-	path := strings.Join([]string{"C:", "Users", "Luis", "project_with_under"}, backslash)
-	got := huhDiagnosticsDescription(codebox.DiagnosticsReport{
-		Sections: []codebox.DiagnosticSection{{
-			Title: "Host capability",
-			Items: []codebox.DiagnosticItem{{Name: "Project path", Value: path, Status: codebox.DiagnosticInfo}},
-		}},
-	})
-	if !strings.Contains(got, path) {
-		t.Fatalf("TUI report changed a Windows path: %q", got)
-	}
-	if strings.Contains(got, backslash+backslash) || strings.Contains(got, backslash+"_") {
-		t.Fatalf("TUI report escaped literal support data: %q", got)
-	}
-}
-
 func TestAskInitAdvancedHuhEscKeepsAnswers(t *testing.T) {
 	originalRun, originalInstall := runInitAdvancedForm, runtimeInstallHintFn
 	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
