@@ -63,6 +63,61 @@ case "$name" in
     ;;
 esac
 
+# pre-push: refuse the push when a clear-text forge token is found in the push
+# environment, the remote URL, or the lines added by the pushed commits. Only
+# the place is printed, never the value. The grep patterns are quiet (-q), and
+# a token needs one character after its prefix. The placeholder ($MSB_...)
+# never matches. Stdin (the ref lines) is replayed for the repo's own hook.
+case "$name" in
+  pre-push)
+    codebox_gh_re='(^|[^A-Za-z0-9_])(gh[pousr]_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+|glpat-[A-Za-z0-9_-]+)'
+    codebox_gh_remote="${1:-}"
+    codebox_gh_url="${2:-}"
+    codebox_gh_tmp="$(mktemp)" || {
+      printf '%s\n' "codebox : push refusé, contrôle impossible (fichier temporaire)." >&2
+      exit 1
+    }
+    cat > "$codebox_gh_tmp"
+    codebox_gh_hit=""
+    if env | grep -E -q "$codebox_gh_re"; then
+      codebox_gh_hit="dans l'environnement"
+    elif printf '%s\n' "$codebox_gh_url" | grep -E -q "$codebox_gh_re"; then
+      codebox_gh_hit="dans l'URL du remote"
+    else
+      while read -r codebox_gh_lref codebox_gh_lsha codebox_gh_rref codebox_gh_rsha; do
+        # An all-zero local sha is a branch deletion: nothing is pushed.
+        case "$codebox_gh_lsha" in
+          *[!0]*) ;;
+          *) continue ;;
+        esac
+        # Only commits the remote does not have yet. A new branch falls back
+        # to the remote's refs, or to the full history when there are none.
+        codebox_gh_excl="--remotes=$codebox_gh_remote"
+        case "$codebox_gh_rsha" in
+          *[!0]*)
+            if git cat-file -e "$codebox_gh_rsha^{commit}" 2>/dev/null; then
+              codebox_gh_excl="^$codebox_gh_rsha"
+            fi
+            ;;
+        esac
+        if git log -p --format= --no-color --no-ext-diff --no-textconv \
+          "$codebox_gh_lsha" "$codebox_gh_excl" 2>/dev/null \
+          | grep -v '^+++ ' | grep '^+' | grep -E -q "$codebox_gh_re"; then
+          codebox_gh_hit="dans les commits poussés"
+          break
+        fi
+      done < "$codebox_gh_tmp"
+    fi
+    if [ -n "$codebox_gh_hit" ]; then
+      rm -f "$codebox_gh_tmp"
+      printf 'codebox : push refusé, un jeton de forge en clair est présent %s. Retirez-le puis relancez le push.\n' "$codebox_gh_hit" >&2
+      exit 1
+    fi
+    exec 0<"$codebox_gh_tmp"
+    rm -f "$codebox_gh_tmp"
+    ;;
+esac
+
 # Delegate to the repo's own hook, if any. The repo-local core.hooksPath wins
 # (resolved against the worktree root when relative, husky style); otherwise
 # the git-common-dir hooks directory is used, like git itself resolves it.

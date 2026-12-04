@@ -68,6 +68,8 @@ Chaque commit effectué dans la sandbox reçoit automatiquement deux en-têtes d
 
 Les valeurs proviennent de la configuration au démarrage de la sandbox : un changement de modèle est effectif au prochain démarrage. En l'absence de valeur, `unknown` est écrit, et le hook ne bloque jamais un commit. Les hooks Git du projet restent actifs : le dispatcher de codebox délègue vers eux (y compris un `core.hooksPath` local au repo, style husky).
 
+Le hook `pre-push` refuse un push si un jeton de forge en clair (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`, `glpat-`) apparaît dans l'environnement, dans l'URL du remote ou dans les lignes ajoutées par les commits poussés. Le message indique seulement l'endroit, jamais la valeur. Le placeholder du proxy (`$MSB_...`) n'est pas concerné. Les hooks `pre-push` du projet sont appelés ensuite.
+
 ## Répertoire de travail
 
 Sans `WORKSPACE_DIR` explicite, la racine du projet courant est utilisée : Microsandbox en transfère une copie filtrée vers la sandbox ; agent-vm la monte sur `/workspace`. Pour choisir une autre source/racine :

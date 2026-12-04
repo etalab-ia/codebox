@@ -252,3 +252,215 @@ func TestPrepareCommitMsgHookAddsTrailers(t *testing.T) {
 		}
 	})
 }
+
+// TestPrePushHookRefusesTokens pushes to local bare repositories through the
+// pre-push wrapper. Tokens are built at run time so no token literal sits in
+// this file, and every git process gets a hermetic environment: a token on
+// the test host must not change the outcome.
+func TestPrePushHookRefusesTokens(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the hook asset and git hooks are POSIX-only")
+	}
+	shPath, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("requires sh: " + err.Error())
+	}
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("requires git: " + err.Error())
+	}
+	script, err := Read("git-hooks.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ghToken := "gh" + "p_" + strings.Repeat("A", 36)
+	home := t.TempDir()
+	base := func() []string {
+		return []string{
+			"PATH=" + os.Getenv("PATH"),
+			"HOME=" + home,
+			"GIT_CONFIG_GLOBAL=" + filepath.Join(home, ".gitconfig"),
+			"GIT_CONFIG_NOSYSTEM=1",
+		}
+	}
+	hooksDir := filepath.Join(t.TempDir(), "git-hooks")
+	trailersFile := filepath.Join(t.TempDir(), "commit-trailers")
+	install := exec.Command(shPath, "-c", string(script))
+	install.Env = append(base(),
+		"CODEBOX_GIT_HOOKS_DIR="+hooksDir,
+		"CODEBOX_COMMIT_TRAILERS_FILE="+trailersFile,
+	)
+	if out, err := install.CombinedOutput(); err != nil {
+		t.Fatalf("asset installer failed: %v\n%s", err, out)
+	}
+	// The activation environment that reaches git in the sandbox.
+	activation := append(base(),
+		"GIT_CONFIG_COUNT=1",
+		"GIT_CONFIG_KEY_0=core.hooksPath",
+		"GIT_CONFIG_VALUE_0="+hooksDir,
+	)
+	run := func(dir string, env []string, args ...string) (string, error) {
+		cmd := exec.Command(gitPath, args...)
+		cmd.Dir = dir
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	mustRun := func(t *testing.T, dir string, env []string, args ...string) {
+		t.Helper()
+		if out, err := run(dir, env, args...); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		}
+	}
+	newRepo := func(t *testing.T) string {
+		t.Helper()
+		repo := t.TempDir()
+		mustRun(t, repo, activation, "init", "-b", "main")
+		mustRun(t, repo, activation, "config", "user.name", "Test")
+		mustRun(t, repo, activation, "config", "user.email", "test@example.com")
+		mustRun(t, repo, activation, "config", "commit.gpgsign", "false")
+		return repo
+	}
+	newBare := func(t *testing.T) string {
+		t.Helper()
+		remote := filepath.Join(t.TempDir(), "remote.git")
+		mustRun(t, t.TempDir(), base(), "init", "--bare", "-b", "main", remote)
+		return remote
+	}
+	commitFile := func(t *testing.T, repo, name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mustRun(t, repo, activation, "add", name)
+		mustRun(t, repo, activation, "commit", "-m", "feat: "+name)
+	}
+	// pushMain sends HEAD to main of the remote. extra is appended to the
+	// push environment only.
+	pushMain := func(repo, remote string, extra ...string) (string, error) {
+		env := append(append([]string{}, activation...), extra...)
+		return run(repo, env, "push", remote, "HEAD:refs/heads/main")
+	}
+	remoteHasMain := func(t *testing.T, remote string) bool {
+		t.Helper()
+		_, err := run(remote, base(), "rev-parse", "--verify", "refs/heads/main")
+		return err == nil
+	}
+	// assertRefused checks the observable outcome of a refused push: the
+	// French message, no ref created, and no token value in the output.
+	assertRefused := func(t *testing.T, out string, err error, remote string) {
+		t.Helper()
+		if err == nil {
+			t.Fatalf("push was accepted, want refusal:\n%s", out)
+		}
+		if !strings.Contains(out, "push refusé") {
+			t.Errorf("refusal message missing:\n%s", out)
+		}
+		if remoteHasMain(t, remote) {
+			t.Errorf("refused push still created refs/heads/main")
+		}
+		if strings.Contains(out, ghToken) {
+			t.Errorf("output leaks the token value:\n%s", out)
+		}
+	}
+
+	t.Run("clean push succeeds", func(t *testing.T) {
+		repo := newRepo(t)
+		remote := newBare(t)
+		commitFile(t, repo, "file.txt", "content\n")
+		if out, err := pushMain(repo, remote); err != nil {
+			t.Fatalf("clean push refused: %v\n%s", err, out)
+		}
+		if !remoteHasMain(t, remote) {
+			t.Error("clean push did not create refs/heads/main")
+		}
+	})
+
+	t.Run("refuses token in env", func(t *testing.T) {
+		repo := newRepo(t)
+		remote := newBare(t)
+		commitFile(t, repo, "file.txt", "content\n")
+		out, err := pushMain(repo, remote, "GH_TOKEN="+ghToken)
+		assertRefused(t, out, err, remote)
+	})
+
+	t.Run("refuses token in remote URL", func(t *testing.T) {
+		repo := newRepo(t)
+		// The token travels in the remote path, which is $2 for the hook.
+		remote := filepath.Join(t.TempDir(), ghToken+".git")
+		mustRun(t, t.TempDir(), base(), "init", "--bare", "-b", "main", remote)
+		commitFile(t, repo, "file.txt", "content\n")
+		out, err := pushMain(repo, remote)
+		// git prints the remote URL itself on failure: that line is git's,
+		// not the hook's, so it is dropped before the leak check.
+		var kept []string
+		for _, line := range strings.Split(out, "\n") {
+			if !strings.Contains(line, "failed to push") {
+				kept = append(kept, line)
+			}
+		}
+		assertRefused(t, strings.Join(kept, "\n"), err, remote)
+	})
+
+	t.Run("refuses token in committed file", func(t *testing.T) {
+		repo := newRepo(t)
+		remote := newBare(t)
+		commitFile(t, repo, "config.txt", "token="+ghToken+"\n")
+		commitFile(t, repo, "config.txt", "token=removed\n")
+		out, err := pushMain(repo, remote)
+		assertRefused(t, out, err, remote)
+	})
+
+	t.Run("placeholder does not trigger", func(t *testing.T) {
+		repo := newRepo(t)
+		remote := newBare(t)
+		placeholder := "$MSB_GITHUB_TOKEN"
+		commitFile(t, repo, "config.txt", "token="+placeholder+"\n")
+		out, err := pushMain(repo, remote, "GITHUB_TOKEN="+placeholder)
+		if err != nil {
+			t.Fatalf("placeholder push refused: %v\n%s", err, out)
+		}
+		if !remoteHasMain(t, remote) {
+			t.Error("placeholder push did not create refs/heads/main")
+		}
+	})
+
+	t.Run("delegates to the repo pre-push with stdin", func(t *testing.T) {
+		repo := newRepo(t)
+		remote := newBare(t)
+		commitFile(t, repo, "file.txt", "content\n")
+		witness := filepath.Join(t.TempDir(), "stdin")
+		hook := filepath.Join(repo, ".git", "hooks", "pre-push")
+		script := "#!/bin/sh\ncat > '" + witness + "'\n"
+		if err := os.WriteFile(hook, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := pushMain(repo, remote); err != nil {
+			t.Fatalf("clean push with repo hook refused: %v\n%s", err, out)
+		}
+		data, err := os.ReadFile(witness)
+		if err != nil {
+			t.Fatalf("repo pre-push did not run: %v", err)
+		}
+		if !strings.Contains(string(data), "refs/heads/main ") {
+			t.Errorf("repo pre-push lost the stdin ref lines: %q", data)
+		}
+	})
+
+	t.Run("repo pre-push failure refuses the push", func(t *testing.T) {
+		repo := newRepo(t)
+		remote := newBare(t)
+		commitFile(t, repo, "file.txt", "content\n")
+		hook := filepath.Join(repo, ".git", "hooks", "pre-push")
+		if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := pushMain(repo, remote); err == nil {
+			t.Errorf("failing repo pre-push must refuse the push:\n%s", out)
+		}
+		if remoteHasMain(t, remote) {
+			t.Error("refused push still created refs/heads/main")
+		}
+	})
+}
