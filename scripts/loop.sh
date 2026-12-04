@@ -168,12 +168,14 @@ run_agent() {
   say "terminé $role round $round ($used)"
 }
 
-# verdict <fichier> : première ligne non vide du message final du rôle, avec
-# les backticks, astérisques, soulignés et espaces périphériques retirés. Seuls
-# VERDICT: PASS, VERDICT: FAIL ou STOP: ... sont des verdicts ; toute autre
-# ligne est un verdict manquant et échoue en mode fermé.
+# verdict <fichier> : première ligne qui, une fois nettoyée (backticks,
+# astérisques, soulignés et espaces périphériques retirés), commence par
+# "VERDICT: PASS", "VERDICT: FAIL" ou "STOP:". Une ligne qui contient ces
+# mots ailleurs qu'en début de ligne ne compte pas ; si aucune ligne de ce
+# type n'existe, la sortie est vide (échec en mode fermé, comme avant).
 verdict() {
-  awk 'NF { print; exit }' "$1" | sed -E 's/^[[:space:]`*_]+//; s/[[:space:]`*_]+$//'
+  sed -E 's/^[[:space:]`*_]+//; s/[[:space:]`*_]+$//' "$1" |
+    awk '/^(VERDICT: PASS|VERDICT: FAIL|STOP:)/ { print; exit }'
 }
 
 # Les relecteurs et la QA lisent .loop/<n>/diff.patch : reconstruit avant chaque
@@ -181,8 +183,11 @@ verdict() {
 refresh_diff() { git diff origin/main...HEAD > "$LOOP/diff.patch"; }
 
 # Le rôle doit rester sur la branche du ticket et y laisser du travail (contrat
-# d'agent, pas du contenu) : branche quittée ou diff vide échoue en mode fermé,
-# après ré-épinglage de la branche pour un rerun propre. Le script signe.
+# d'agent, pas du contenu) : branche quittée échoue en mode fermé, après
+# ré-épinglage de la branche pour un rerun propre. Un rôle qui n'a rien changé
+# n'est une erreur que si la branche ne porte encore aucun commit (premier
+# round) ; dès qu'elle a au moins un commit au-delà de origin/main, on
+# continue. Le script signe.
 commit_work() {
   local msg=$1
   if [ "$(git branch --show-current)" != "$BRANCH" ]; then
@@ -194,6 +199,9 @@ commit_work() {
     git add -A
     git commit -S -m "$msg" >/dev/null || { echo "loop: échec du commit signé (signature ou hook)" >&2; exit 4; }
     say "commit signé : $msg"
+  elif [ "$(git rev-list --count origin/main..HEAD 2>/dev/null || echo 0)" -gt 0 ]; then
+    say "rien à committer, on continue"
+    return 0
   else
     echo "loop: le rôle n'a rien changé sur $BRANCH" >&2
     exit 4
