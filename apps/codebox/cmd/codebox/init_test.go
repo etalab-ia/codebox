@@ -2931,3 +2931,65 @@ func TestGitHubTokenLoopAcceptsTokenAndLegacyWording(t *testing.T) {
 		t.Fatalf("gitHubTokenLoop(\"plus tard\") = (%v, %v), want (false, nil)", addNow, err)
 	}
 }
+
+func TestInteractiveInitPrintsNoRecap(t *testing.T) {
+	setupTestEnv(t)
+	root := initTestProject(t)
+	origRun := huhRun
+	origAdv := runInitAdvancedForm
+	origHost := detectHostResourcesFn
+	origGitHub := githubInitProbeFn
+	origCatalogue := catalogueModelWarningFn
+	origSkills := projectSkillCatalogueFn
+	origHuh := wizardHuhFn
+	t.Cleanup(func() {
+		huhRun = origRun
+		runInitAdvancedForm = origAdv
+		detectHostResourcesFn = origHost
+		githubInitProbeFn = origGitHub
+		catalogueModelWarningFn = origCatalogue
+		projectSkillCatalogueFn = origSkills
+		wizardHuhFn = origHuh
+	})
+	wizardHuhFn = func() bool { return true }
+	huhRun = func(*huh.Form) error { return nil }
+	runInitAdvancedForm = func(*huh.Form) (bool, error) { return true, nil }
+	detectHostResourcesFn = func() (codebox.HostResources, error) {
+		return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
+	}
+	githubInitProbeFn = func(string) codebox.GitHubProjectStatus { return codebox.GitHubProjectStatus{} }
+	catalogueModelWarningFn = func(string, string) (string, error) { return "avertissement de test", nil }
+	projectSkillCatalogueFn = func(context.Context) ([]codebox.ProjectSkill, error) { return nil, nil }
+
+	opts := initOptions{
+		Root:      root,
+		Combined:  true,
+		Advanced:  true,
+		Model:     "albert/deepseek-v4-flash",
+		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+		Set:       map[string]bool{"root": true, "providers": true, "model": true},
+	}
+	var code int
+	var err error
+	var stderr string
+	stdout := captureStdout(t, func() {
+		stderr = captureStderr(t, func() {
+			code, err = initRun(opts, bufio.NewReader(strings.NewReader("")), true)
+		})
+	})
+	if err != nil || code != 0 {
+		t.Fatalf("interactive initRun = %d, %v", code, err)
+	}
+	if _, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root)); err != nil {
+		t.Fatalf("manifest not written: %v", err)
+	}
+	if strings.Contains(stdout, "Récapitulatif du projet") {
+		t.Errorf("interactive init must print no recap, got:\n%s", stdout)
+	}
+	if !strings.Contains(stderr, "Attention : avertissement de test") {
+		t.Errorf("interactive init must print warnings on stderr, got stderr=%q", stderr)
+	}
+	if !strings.Contains(stdout, "Projet configuré.") {
+		t.Errorf("interactive init missing trailer, got:\n%s", stdout)
+	}
+}

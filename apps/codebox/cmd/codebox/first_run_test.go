@@ -1309,7 +1309,7 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		}
 	})
 
-	t.Run("advanced keeps full interactive review", func(t *testing.T) {
+	t.Run("advanced prints no recap", func(t *testing.T) {
 		root := initTestProject(t)
 		origHuh, origGH := wizardHuhFn, githubInitProbeFn
 		wizardHuhFn = func() bool { return true }
@@ -1330,8 +1330,11 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		if err != nil || code != 0 {
 			t.Fatalf("initRun advanced = %d, %v", code, err)
 		}
-		if !strings.Contains(stdout, "Récapitulatif du projet") || !strings.Contains(stdout, "Écrit ") {
-			t.Fatalf("--advanced must preserve full interactive review, got:\n%s", stdout)
+		if strings.Contains(stdout, "Récapitulatif du projet") || strings.Contains(stdout, "Fichiers modifiés") {
+			t.Fatalf("--advanced must print no recap, got:\n%s", stdout)
+		}
+		if !strings.Contains(stdout, "Écrit ") {
+			t.Fatalf("--advanced must still report the write, got:\n%s", stdout)
 		}
 	})
 }

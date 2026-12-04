@@ -304,12 +304,6 @@ func TestInitReviewsShowLocalModelServerAndPort(t *testing.T) {
 			Providers:     []ProviderSettings{{Kind: ProviderAlbert}, localPS},
 		},
 	}
-	interactive := FormatInteractiveInitReview(plan)
-	for _, want := range []string{"Serveur local", "Ollama", "http://localhost:11434/v1", "port du poste 11434"} {
-		if !strings.Contains(interactive, want) {
-			t.Fatalf("interactive review missing %q:\n%s", want, interactive)
-		}
-	}
 	plain := FormatInitReview(plan)
 	for _, want := range []string{"serveur local", "Ollama", "http://localhost:11434/v1", "port du poste 11434"} {
 		if !strings.Contains(plain, want) {
