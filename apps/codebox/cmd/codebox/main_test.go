@@ -381,22 +381,6 @@ func TestParsePortsArgs(t *testing.T) {
 	}
 }
 
-func TestParseMCPArgsAroundGlobalRuntimeFlags(t *testing.T) {
-	for _, args := range [][]string{
-		{"mcp", "status"},
-		{"--microsandbox", "mcp", "status"},
-		{"mcp", "status", "--microsandbox"},
-	} {
-		parsed, err := parseArgs(args)
-		if err != nil {
-			t.Fatalf("parseArgs(%v): %v", args, err)
-		}
-		if parsed.action != "mcp" || strings.Join(parsed.mcpArgs, " ") != "status" {
-			t.Errorf("parseArgs(%v) = action %q, mcpArgs %v", args, parsed.action, parsed.mcpArgs)
-		}
-	}
-}
-
 func TestResolveMCPSelection(t *testing.T) {
 	root := t.TempDir()
 	if ids, err := resolveMCPSelection(root); err != nil || len(ids) != 0 {
@@ -886,7 +870,7 @@ func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 // TestRemovedCommandsAreUnknown checks that commands removed from the CLI
 // are rejected as unknown arguments. Later removal tickets add their command here.
 func TestRemovedCommandsAreUnknown(t *testing.T) {
-	for _, name := range []string{"models", "stats", "import", "update"} {
+	for _, name := range []string{"models", "stats", "import", "update", "mcp"} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parseArgs([]string{name})
 			if err == nil || !strings.Contains(err.Error(), "Argument inconnu") {
