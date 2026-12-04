@@ -2,31 +2,19 @@ package codebox
 
 import "sort"
 
-// hostGitIdentity reads the git identity (P11, written by setup) from the
-// host user settings.
-func hostGitIdentity() (name, email string) {
-	path, err := UserSettingsPath()
-	if err != nil {
-		return "", ""
-	}
-	us, err := ReadUserSettings(DefaultFS, path)
-	if err != nil {
-		return "", ""
-	}
-	return us.GitName, us.GitEmail
-}
+// agentGitName and agentGitEmail are the fixed identity for every guest
+// commit: the agent commits under its own identity, never the host's saved
+// one (#614). The email stays on the noreply domain already in use.
+const (
+	agentGitName  = "codebox (AI agent)"
+	agentGitEmail = "codebox@noreply.etalab.gouv.fr"
+)
 
-// guestGitIdentity resolves the git identity for guest commits: the
-// configured values, or the documented defaults when unset.
-func guestGitIdentity(gitName, gitEmail string) (name, email string) {
-	name, email = "Albert Code Agent", "albert-code@noreply.etalab.gouv.fr"
-	if gitName != "" {
-		name = gitName
-	}
-	if gitEmail != "" {
-		email = gitEmail
-	}
-	return name, email
+// guestGitIdentity returns the git identity for guest commits: the agent's
+// fixed identity. Nothing reads the host user settings (P11) for guest
+// commits any more.
+func guestGitIdentity() (name, email string) {
+	return agentGitName, agentGitEmail
 }
 
 // providerKeyAssignments renders the resolved provider keys as env

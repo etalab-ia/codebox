@@ -1325,7 +1325,7 @@ func (m *MicrosandboxRuntime) nextStartEnv() map[string]string {
 	if err != nil {
 		content = opencodeConfigContent
 	}
-	name, email := guestGitIdentity(hostGitIdentity())
+	name, email := guestGitIdentity()
 	env := map[string]string{
 		"CODEBOX_OPENCODE_VERSION": OpenCodeVersion,
 		OpenCodeDisableUpdateEnv:   "1",
@@ -1357,9 +1357,9 @@ func (m *MicrosandboxRuntime) sandboxEnv() map[string]string {
 		// rather than losing the provider block entirely.
 		content = opencodeConfigContent
 	}
-	// The commit identity for guest work (P11 settings, documented defaults
-	// otherwise). It is configuration, not a secret.
-	name, email := guestGitIdentity(hostGitIdentity())
+	// The commit identity for guest work is the agent's fixed identity, not
+	// the host's saved one (P11). It is configuration, not a secret.
+	name, email := guestGitIdentity()
 	env := map[string]string{
 		"CODEBOX_OPENCODE_VERSION": OpenCodeVersion,
 		OpenCodeDisableUpdateEnv:   "1",

@@ -478,15 +478,15 @@ func (m *MicrosandboxRuntime) ensureGuestRepository(ctx context.Context) error {
 	return m.guestShell(ctx, guestRepositoryBootstrapScript(msbGuestWorkspace, m.gitIdentityName(), m.gitIdentityEmail()))
 }
 
-// gitIdentityName and gitIdentityEmail resolve the guest commit identity from
-// the P11 user settings, falling back to the documented defaults.
+// gitIdentityName and gitIdentityEmail return the agent's fixed identity,
+// used for every guest commit.
 func (m *MicrosandboxRuntime) gitIdentityName() string {
-	name, _ := guestGitIdentity(hostGitIdentity())
+	name, _ := guestGitIdentity()
 	return name
 }
 
 func (m *MicrosandboxRuntime) gitIdentityEmail() string {
-	_, email := guestGitIdentity(hostGitIdentity())
+	_, email := guestGitIdentity()
 	return email
 }
 

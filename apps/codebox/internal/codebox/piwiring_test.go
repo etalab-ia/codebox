@@ -389,7 +389,7 @@ func TestAgentVMPiLaunchInstallsConfiguresAndSelectsTheModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := WriteUserSettings(DefaultFS, settingsPath, UserSettings{
-		SchemaVersion: 1, GitName: "Albert Code Agent", GitEmail: "albert-code@noreply.etalab.gouv.fr",
+		SchemaVersion: 1, GitName: "Host User", GitEmail: "host@example.test",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -445,6 +445,16 @@ func TestAgentVMPiLaunchInstallsConfiguresAndSelectsTheModel(t *testing.T) {
 	}
 	if !strings.Contains(launch, "--model") || !strings.Contains(launch, "deepseek-ai/DeepSeek-V4-Flash-0731") {
 		t.Fatalf("the selected model never reached the agent: %s", launch)
+	}
+	// Even with a host identity saved, the guest commits under the agent
+	// identity, set once per start on the Pi path too.
+	if !r.hasCall("git config --global user.name 'codebox (AI agent)' && git config --global user.email 'codebox@noreply.etalab.gouv.fr'") {
+		t.Fatalf("the Pi guest was not given the agent git identity; calls: %v", r.calls)
+	}
+	for _, call := range r.calls {
+		if strings.Contains(call, "Host User") || strings.Contains(call, "host@example.test") {
+			t.Fatalf("the host identity reached the Pi guest; calls: %v", r.calls)
+		}
 	}
 }
 

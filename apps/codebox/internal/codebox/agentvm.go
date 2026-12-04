@@ -368,6 +368,15 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// configureGuestGitIdentity sets the fixed agent identity for guest commits,
+// once per start. Nothing reads the host's saved identity here: the agent
+// always commits under its own name and email (#614).
+func (a *AgentVM) configureGuestGitIdentity(ctx context.Context) error {
+	name, email := guestGitIdentity()
+	return a.guestRun(ctx, "sh", "-c",
+		"git config --global user.name "+shellQuote(name)+" && git config --global user.email "+shellQuote(email))
+}
+
 // ensureOpenCode upgrades the managed default guest in place. A custom
 // template is user-owned and must provide the supported CLI itself.
 func (a *AgentVM) ensureOpenCode(ctx context.Context) error {
@@ -376,7 +385,7 @@ func (a *AgentVM) ensureOpenCode(ctx context.Context) error {
 		return err == nil && result.ExitCode == 0 && strings.TrimSpace(result.Stdout) == "opencode v"+OpenCodeVersion
 	}
 	if probe() {
-		return nil
+		return a.configureGuestGitIdentity(ctx)
 	}
 	if a.Config.AgentVMTemplate != DefaultAgentVMTemplate {
 		return fmt.Errorf("un template agent-vm personnalisé requiert OpenCode v%s ; installez @opencode/cli@%s dans la sandbox avant de démarrer codebox", OpenCodeVersion, OpenCodeVersion)
@@ -388,7 +397,7 @@ func (a *AgentVM) ensureOpenCode(ctx context.Context) error {
 	if !probe() {
 		return fmt.Errorf("agent-vm doit fournir OpenCode v%s après l'installation ; vérifiez le PATH de la sandbox", OpenCodeVersion)
 	}
-	return nil
+	return a.configureGuestGitIdentity(ctx)
 }
 
 // launchBackend pushes the secrets env file into the guest and starts the
@@ -891,6 +900,11 @@ func (a *AgentVM) runPiAgent(ctx context.Context) error {
 		return err
 	}
 	if err := a.guestRun(ctx, "chmod", "600", agentVMSecretsEnvPath); err != nil {
+		return err
+	}
+	// The agent commits under its own identity, once per start, also on the
+	// Pi path which does not go through ensureOpenCode.
+	if err := a.configureGuestGitIdentity(ctx); err != nil {
 		return err
 	}
 	// Install the pinned release first: a custom template may ship Node

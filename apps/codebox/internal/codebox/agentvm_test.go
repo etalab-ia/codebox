@@ -458,7 +458,40 @@ func TestAgentVMV2UpgradeAndCustomTemplatePolicy(t *testing.T) {
 			if !managed && (err == nil || updated) {
 				t.Fatalf("custom template must be rejected without modification: %v, calls %v", err, r.calls)
 			}
+			// A rejected custom template must not configure anything in the
+			// guest: the refusal precedes any change.
+			if !managed {
+				for _, c := range r.calls {
+					if strings.Contains(c, "git config") {
+						t.Fatalf("a rejected custom template must not configure the guest identity: %v", r.calls)
+					}
+				}
+			}
 		})
+	}
+}
+
+// The managed agent-vm guest commits under the agent identity: ensureOpenCode
+// configures it exactly once per start, on the probe-passing path.
+func TestAgentVMEnsureOpenCodeSetsAgentGitIdentity(t *testing.T) {
+	r := &fakeRunner{onRun: func(name string, args []string) ExecResult {
+		return ExecResult{ExitCode: 0}
+	}}
+	a := newTestAgentVM(t, r)
+	if err := a.ensureOpenCode(context.Background()); err != nil {
+		t.Fatalf("ensureOpenCode: %v", err)
+	}
+	// The fakeRunner's default probe reports the managed OpenCode version, so
+	// the probe passes on the first call and the identity must still be set.
+	want := "git config --global user.name 'codebox (AI agent)' && git config --global user.email 'codebox@noreply.etalab.gouv.fr'"
+	count := 0
+	for _, call := range r.calls {
+		if strings.Contains(call, want) {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected exactly one git config call, got %d: %v", count, r.calls)
 	}
 }
 
