@@ -342,7 +342,7 @@ func (d *Dispatcher) prepare(ctx context.Context, requested Runtime, recreating 
 	} else {
 		if !isTerminal(os.Stdin) {
 			if len(portSet) > 0 {
-				return fmt.Errorf("%s Configurez des ports distincts avec 'codebox ports' ou lancez `codebox stop` avant de démarrer %s.", description, target)
+				return fmt.Errorf("%s Configurez des ports distincts dans le champ « ports » de .codebox/project.json ou lancez `codebox stop` avant de démarrer %s.", description, target)
 			}
 			return fmt.Errorf("%s Lancez `codebox stop` avant de démarrer %s.", description, target)
 		}

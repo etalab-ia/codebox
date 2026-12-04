@@ -1457,7 +1457,7 @@ func TestMSBFullModeDoesNotPublishOpenCodeServerPort(t *testing.T) {
 		t.Fatalf("full mode must not forward the OpenCode server port %d: %v", DefaultPort, cfg.PortBindings)
 	}
 	if len(cfg.PortBindings) != 0 {
-		t.Fatalf("default full mode must publish no preview ports until configured with codebox ports add: %v", cfg.PortBindings)
+		t.Fatalf("default full mode must publish no preview ports until configured in the ports field of .codebox/project.json: %v", cfg.PortBindings)
 	}
 }
 

@@ -693,7 +693,7 @@ func TestDispatcherPrepareConcurrentMicrosandboxProjects(t *testing.T) {
 		if err == nil {
 			t.Fatal("Prepare must reject overlapping host ports")
 		}
-		if !strings.Contains(err.Error(), "cb-proj-a-11111") || !strings.Contains(err.Error(), "3000-3010") || !strings.Contains(err.Error(), "codebox ports") {
+		if !strings.Contains(err.Error(), "cb-proj-a-11111") || !strings.Contains(err.Error(), "3000-3010") || !strings.Contains(err.Error(), ".codebox/project.json") {
 			t.Fatalf("unexpected port conflict message: %v", err)
 		}
 		if !strings.Contains(err.Error(), "mon-projet") || strings.Contains(err.Error(), "démarrer microsandbox") {
