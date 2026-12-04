@@ -692,9 +692,9 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		if plan.ExistingManifest != nil && !allowReplace {
 			return 1, fmt.Errorf("%s existe déjà ; relancez avec --replace pour le remplacer, ou modifiez-le directement", plan.ManifestPath)
 		}
-		// Interactive runs apply directly and get the recap afterwards
-		// (#333); non-interactive runs keep the full review before the
-		// write, since nobody is there to see a post-mortem.
+		// Interactive runs apply directly and print no recap (#614);
+		// non-interactive runs keep the full review before the write,
+		// since nobody is there to see a post-mortem.
 		if !interactiveReview {
 			fmt.Print(codebox.FormatInitReview(plan))
 		}
@@ -787,17 +787,11 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		fmt.Println("Accord GitHub enregistré pour ce projet sur ce poste ; il n'est pas écrit dans le projet.")
 	}
 	if interactiveReview {
-		if conciseCombined {
-			for _, warning := range plan.Warnings {
-				fmt.Fprintf(os.Stderr, "Attention : %s\n", warning)
-			}
-			if codebox.InitPlanReplacesCreationFixed(plan) {
-				fmt.Println("Si une sandbox existe déjà, le prochain lancement proposera de sauvegarder votre travail puis de la recréer.")
-			}
-		} else {
-			// The interactive recap lands after the write (#333): the wizard
-			// applies directly, so this is the summary of what was done.
-			fmt.Print(codebox.FormatInteractiveInitReview(plan))
+		for _, warning := range plan.Warnings {
+			fmt.Fprintf(os.Stderr, "Attention : %s\n", warning)
+		}
+		if codebox.InitPlanReplacesCreationFixed(plan) {
+			fmt.Println("Si une sandbox existe déjà, le prochain lancement proposera de sauvegarder votre travail puis de la recréer.")
 		}
 	}
 	// The trailer is advice for the standalone command. When the launch flow
