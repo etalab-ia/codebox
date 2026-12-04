@@ -346,10 +346,16 @@ func (a *AgentVM) writeSecretsEnv(dir string, keys map[string]string) (string, e
 	}
 	// OpenCodeDisableUpdateAssignment rides in the file because this env file
 	// is the only environment the guest processes inherit; the managed config
-	// cannot carry the setting (see OpenCodeDisableUpdateEnv).
+	// cannot carry the setting (see OpenCodeDisableUpdateEnv). The git
+	// activation configuration rides along for the same reason: it is the
+	// only env the commit hooks get, and git environment config beats a
+	// repo-local core.hooksPath (see gitHooksActivationEnv).
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\nOPENCODE_PASSWORD=%s\nOPENCODE_SERVER_PASSWORD=%s\nOPENCODE_SERVER_USERNAME=%s\nOPENCODE_CONFIG_CONTENT=%s\n",
 		OpenCodeDisableUpdateAssignment, shellQuote(a.Config.Password), shellQuote(a.Config.Password), shellQuote(a.Config.Username), shellQuote(configContent))
+	for _, key := range sortedEnvKeys(gitHooksActivationEnv()) {
+		fmt.Fprintf(&b, "%s=%s\n", key, shellQuote(gitHooksActivationEnv()[key]))
+	}
 	for _, assignment := range providerKeyAssignments(keys) {
 		name, value, _ := strings.Cut(assignment, "=")
 		fmt.Fprintf(&b, "%s=%s\n", name, shellQuote(value))
@@ -369,12 +375,30 @@ func shellQuote(s string) string {
 }
 
 // configureGuestGitIdentity sets the fixed agent identity for guest commits,
-// once per start. Nothing reads the host's saved identity here: the agent
-// always commits under its own name and email (#614).
+// once per start, then installs the guest git hooks next to it. Nothing
+// reads the host's saved identity here: the agent always commits under its
+// own name and email (#614).
 func (a *AgentVM) configureGuestGitIdentity(ctx context.Context) error {
 	name, email := guestGitIdentity()
-	return a.guestRun(ctx, "sh", "-c",
-		"git config --global user.name "+shellQuote(name)+" && git config --global user.email "+shellQuote(email))
+	if err := a.guestRun(ctx, "sh", "-c",
+		"git config --global user.name "+shellQuote(name)+" && git config --global user.email "+shellQuote(email)); err != nil {
+		return err
+	}
+	return a.installGuestGitHooks(ctx)
+}
+
+// installGuestGitHooks runs the git-hooks asset in the guest, once per start,
+// with the trailer values as environment variables. The asset writes under
+// /etc and /var/lib, so passwordless sudo is required; a failure stops the
+// start like the identity step does. The values are not secrets: the binary
+// version, the harness display name, and the launch model selection.
+func (a *AgentVM) installGuestGitHooks(ctx context.Context) error {
+	args := []string{"sudo", "-n", "env"}
+	for _, key := range sortedEnvKeys(codeboxTrailerEnv(a.Config, a.OpenCodeOverlay)) {
+		args = append(args, key+"="+codeboxTrailerEnv(a.Config, a.OpenCodeOverlay)[key])
+	}
+	args = append(args, "sh", "-c", gitHooksScript)
+	return a.guestRun(ctx, args...)
 }
 
 // ensureOpenCode upgrades the managed default guest in place. A custom

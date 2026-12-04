@@ -128,6 +128,10 @@ type Config struct {
 	// CODEBOX_HARNESS, the project manifest, then the default. The backends
 	// read it when they are constructed, like Isolation.
 	Harness Harness
+	// CodeboxVersion is the codebox release string built into the binary
+	// (main.version, "dev" on local builds, "vX.Y.Z" in a release). The
+	// guest prepare-commit-msg hook stamps it into every commit (#633).
+	CodeboxVersion string
 }
 
 // EnvLookup is an injectable subset of os.LookupEnv, for tests.

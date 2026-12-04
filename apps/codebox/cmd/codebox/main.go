@@ -76,6 +76,7 @@ func run(args []string) (int, error) {
 		return setupCmd(parsed.setupArgs)
 	}
 	cfg := codebox.LoadConfigEnvQuiet()
+	cfg.CodeboxVersion = version
 	cfg.GuestCredentialsAcknowledged = parsed.ackGuestCreds
 	if parsed.networkMode != "" {
 		mode, err := codebox.ParseNetworkMode(parsed.networkMode)

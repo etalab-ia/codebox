@@ -1314,6 +1314,14 @@ func localModelPortFor(providers []InferenceProvider) int {
 // ModifyNextStart merges, so only the fields that change need refreshing
 // here: the server credentials, and the composed OpenCode config (a managed
 // model selection is effective at the next boot).
+//
+// The git activation variables (GIT_CONFIG_*) are deliberately NOT merged
+// here: a standard OpenCode sandbox created before this change keeps its old
+// start script (its GuestProfile is empty, so it is not recreated), and a
+// core.hooksPath pointing at a directory whose hooks were never installed
+// would turn off the repo's own hooks. The trailer values ride along so a
+// model change is effective at the next boot; a sandbox created after this
+// change keeps GIT_CONFIG_* from its creation environment.
 func (m *MicrosandboxRuntime) effectiveOpenCodeOverlay() ManagedOverlay {
 	o := m.OpenCodeOverlay
 	o.AllowWebTools = m.cfg.NetworkMode.Effective().AllowsWebTools()
@@ -1340,6 +1348,9 @@ func (m *MicrosandboxRuntime) nextStartEnv() map[string]string {
 		env[key] = value
 	}
 	for key, value := range browserGuestEnv(m.msbApplicableMCPs()) {
+		env[key] = value
+	}
+	for key, value := range codeboxTrailerEnv(m.cfg, m.OpenCodeOverlay) {
 		env[key] = value
 	}
 	return env
@@ -1374,6 +1385,16 @@ func (m *MicrosandboxRuntime) sandboxEnv() map[string]string {
 		env[key] = value
 	}
 	for key, value := range browserGuestEnv(m.msbApplicableMCPs()) {
+		env[key] = value
+	}
+	for key, value := range codeboxTrailerEnv(m.cfg, m.OpenCodeOverlay) {
+		env[key] = value
+	}
+	// The git activation variables live only on the create path: the start
+	// script that installs the hooks is baked at creation, so only a sandbox
+	// created now is guaranteed to have the hooks installed. An existing
+	// sandbox keeps whatever hook configuration it already has.
+	for key, value := range gitHooksActivationEnv() {
 		env[key] = value
 	}
 	return env
