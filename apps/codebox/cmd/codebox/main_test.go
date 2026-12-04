@@ -371,16 +371,6 @@ func TestResolveProviderOverlaysProbesLocalServerWhenNoModelsConfigured(t *testi
 	})
 }
 
-func TestParsePortsArgs(t *testing.T) {
-	parsed, err := parseArgs([]string{"ports", "add", "8080:80"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if parsed.action != "ports" || strings.Join(parsed.portsArgs, " ") != "add 8080:80" {
-		t.Fatalf("parsed ports command = action %q args %v", parsed.action, parsed.portsArgs)
-	}
-}
-
 func TestParseMCPArgsAroundGlobalRuntimeFlags(t *testing.T) {
 	for _, args := range [][]string{
 		{"mcp", "status"},
@@ -857,20 +847,14 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 
 func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 	out := captureStdout(t, func() { usage() })
-	for _, hidden := range []string{"\n  secrets ", "\n  import ", "\n  models ", "\n  stats ", "\n  update ", "--tart", "Tart"} {
+	for _, hidden := range []string{"\n  secrets ", "\n  import ", "\n  models ", "\n  stats ", "\n  update ", "\n  ports ", "--tart", "Tart"} {
 		if strings.Contains(out, hidden) {
 			t.Errorf("default usage() must hide %q, got:\n%s", hidden, out)
-		}
-	}
-	for _, visible := range []string{"\n  ports "} {
-		if !strings.Contains(out, visible) {
-			t.Errorf("default usage() should list %q, got:\n%s", visible, out)
 		}
 	}
 	// Hidden compatibility commands remain directly invocable.
 	for _, args := range [][]string{
 		{"secrets", "--help"},
-		{"ports", "list"},
 	} {
 		if _, err := parseArgs(args); err != nil {
 			t.Errorf("hidden compatibility command %v failed to parse: %v", args, err)
@@ -881,57 +865,11 @@ func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 // TestRemovedCommandsAreUnknown checks that commands removed from the CLI
 // are rejected as unknown arguments. Later removal tickets add their command here.
 func TestRemovedCommandsAreUnknown(t *testing.T) {
-	for _, name := range []string{"models", "stats", "import", "update"} {
+	for _, name := range []string{"models", "stats", "import", "update", "ports"} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parseArgs([]string{name})
 			if err == nil || !strings.Contains(err.Error(), "Argument inconnu") {
 				t.Fatalf("parseArgs(%q) error = %v, want Argument inconnu", name, err)
-			}
-		})
-	}
-}
-
-func TestPortsListDefaultShowsOnDemandMessage(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		manifest codebox.ProjectManifest
-	}{
-		{
-			name:     "unset ports",
-			manifest: codebox.ProjectManifest{Runtime: "microsandbox", Isolation: "full"},
-		},
-		{
-			name:     "explicitly empty ports",
-			manifest: codebox.ProjectManifest{Runtime: "microsandbox", Isolation: "full", PortsConfigured: true},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(dir), tc.manifest); err != nil {
-				t.Fatal(err)
-			}
-			origWD, err := os.Getwd()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Chdir(dir); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = os.Chdir(origWD) })
-
-			var code int
-			var cmdErr error
-			out := captureStdout(t, func() {
-				code, cmdErr = portsCommand([]string{"list"})
-			})
-			if code != 0 || cmdErr != nil {
-				t.Fatalf("portsCommand(list) = (%d, %v), want (0, nil)", code, cmdErr)
-			}
-			if strings.Contains(out, "3000-3010") {
-				t.Fatalf("ports list must not claim default 3000-3010 range, got: %q", out)
-			}
-			if !strings.Contains(out, "codebox ports add") {
-				t.Fatalf("ports list should guide user to codebox ports add, got: %q", out)
 			}
 		})
 	}

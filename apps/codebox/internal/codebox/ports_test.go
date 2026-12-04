@@ -1,9 +1,6 @@
 package codebox
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 func TestValidatePortMappings(t *testing.T) {
 	tests := []struct {
@@ -28,21 +25,6 @@ func TestValidatePortMappings(t *testing.T) {
 				t.Fatalf("mappings not sorted: %+v", tt.ports)
 			}
 		})
-	}
-}
-
-func TestWriteProjectPortsPreservesUnknownManifestFields(t *testing.T) {
-	fs := newMapFS()
-	path := "/project/.codebox/project.json"
-	fs.files[path] = []byte(`{"schemaVersion":4,"futureField":{"keep":true},"runtime":"microsandbox"}`)
-	if err := WriteProjectPorts(fs, path, []PortMapping{{Host: 8080, Guest: 80}}); err != nil {
-		t.Fatal(err)
-	}
-	got := string(fs.files[path])
-	for _, want := range []string{`"schemaVersion": 8`, `"portsConfigured": true`, `"host": 8080`, `"guest": 80`, `"futureField"`} {
-		if !strings.Contains(got, want) {
-			t.Errorf("updated manifest missing %q: %s", want, got)
-		}
 	}
 }
 

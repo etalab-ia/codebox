@@ -254,13 +254,12 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 	}
 }
 
-// TestE2EDefaultProjectsPortSurfaceAndDotenvIsolation verifies two freshly
+// TestE2EDefaultProjectsAndDotenvIsolation verifies two freshly
 // initialized default projects through the real CLI binary:
 //   - a synthetic `.env` canary is never loaded into `codebox auth status` or echoed
-//   - `codebox ports list|add|remove` round-trips real manifest state cleanly
 //   - both default projects produce readable, distinct manifests (exercising
 //     the default-project seam referenced by #562)
-func TestE2EDefaultProjectsPortSurfaceAndDotenvIsolation(t *testing.T) {
+func TestE2EDefaultProjectsAndDotenvIsolation(t *testing.T) {
 	env := newJourneyEnv(t)
 	projectA := initGitProject(t, filepath.Join(env.root, "proj-a"))
 	projectB := initGitProject(t, filepath.Join(env.root, "proj-b"))
@@ -324,37 +323,6 @@ func TestE2EDefaultProjectsPortSurfaceAndDotenvIsolation(t *testing.T) {
 		t.Fatalf("dotenv canary leaked into auth status output:\n%s", authOut)
 	}
 
-	portsOut, err := runCodebox(env, projectA, builtCodeboxBin, "ports", "list")
-	if err != nil {
-		t.Fatalf("codebox ports list failed: %v\n%s", err, portsOut)
-	}
-	if strings.Contains(portsOut, secretCanary) {
-		t.Fatalf("dotenv canary leaked into ports output:\n%s", portsOut)
-	}
-	if !strings.Contains(portsOut, "Aucun port de preview publié par défaut") {
-		t.Errorf("unexpected default ports output:\n%s", portsOut)
-	}
-
-	if out, err := runCodebox(env, projectA, builtCodeboxBin, "ports", "add", "3100:3000"); err != nil {
-		t.Fatalf("codebox ports add failed: %v\n%s", err, out)
-	}
-	portsOut, err = runCodebox(env, projectA, builtCodeboxBin, "ports", "list")
-	if err != nil {
-		t.Fatalf("codebox ports list after add failed: %v\n%s", err, portsOut)
-	}
-	if !strings.Contains(portsOut, "127.0.0.1:3100 -> sandbox:3000 (TCP)") {
-		t.Errorf("ports list missing added mapping:\n%s", portsOut)
-	}
-	if out, err := runCodebox(env, projectA, builtCodeboxBin, "ports", "remove", "3100"); err != nil {
-		t.Fatalf("codebox ports remove failed: %v\n%s", err, out)
-	}
-	portsOut, err = runCodebox(env, projectA, builtCodeboxBin, "ports", "list")
-	if err != nil {
-		t.Fatalf("codebox ports list after remove failed: %v\n%s", err, portsOut)
-	}
-	if !strings.Contains(portsOut, "Aucun port de preview publié par défaut") {
-		t.Errorf("ports list after removing last mapping = %q, want empty notice", portsOut)
-	}
 }
 
 // TestE2ENonTTYRefusesInteractiveWizardWithoutWrites verifies that both bare
