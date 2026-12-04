@@ -61,34 +61,9 @@ func TestInitMultiSelectsAnnounceSelectionKeys(t *testing.T) {
 	skillsValue := []string{}
 	assertHint("Project skills", newProjectSkillsMultiSelect(
 		[]huh.Option[string]{huh.NewOption("pdf", "pdf")}, &skillsValue, "[1/3] "))
-	mcpValue := []string{}
-	assertHint("MCPs", newProjectMCPsMultiSelect(
-		[]huh.Option[string]{huh.NewOption("data-gouv", "data-gouv")}, &mcpValue, codebox.MCPStepTitle))
 	dotenvValue := []string{}
 	assertHint("Fichiers dotenv", newDotenvFilesMultiSelect(
 		[]huh.Option[string]{huh.NewOption(".env", ".env")}, &dotenvValue))
-}
-
-// TestProjectMCPsScreenUsesWizardTexts pins QA #301 bloquant 2: the huh MCP
-// screen must render the #168 French texts, and it must take them from the
-// same constants the line wizard prints, so the two renders cannot diverge
-// again. The group title is asserted too: the old "MCPs and storage" header
-// described a storage question that lives on the skills screen.
-func TestProjectMCPsScreenUsesWizardTexts(t *testing.T) {
-	mcpValue := []string{}
-	field := newProjectMCPsMultiSelect(
-		[]huh.Option[string]{huh.NewOption("data-gouv — données publiques", "data-gouv")}, &mcpValue, codebox.MCPStepTitle)
-	content := newProjectMCPsGroup([]huh.Field{field}).Content()
-	for _, want := range []string{codebox.MCPStepTitle, codebox.MCPStepIntro, "data-gouv"} {
-		if !strings.Contains(content, want) {
-			t.Errorf("MCP screen must render %q, got:\n%s", want, content)
-		}
-	}
-	for _, forbidden := range []string{"MCPs and storage", "Curated remote services"} {
-		if strings.Contains(content, forbidden) {
-			t.Errorf("MCP screen must not keep the v0.8 text %q, got:\n%s", forbidden, content)
-		}
-	}
 }
 
 func TestInitSkillsAreTheSixDescribedOfficialEntries(t *testing.T) {
@@ -207,9 +182,9 @@ func initEmptySkillsSequence(t *testing.T, mcpsFlag bool, skills []string, confi
 // accepting keeps zero skills through the recap.
 func TestInitHuhEmptySkillsConfirmsBeforeMCP(t *testing.T) {
 	events, got := initEmptySkillsSequence(t, false, nil, []bool{true})
-	// The harness and VM steps render their own forms first (#333).
-	if !equalStringSlices(events, []string{"form", "form", "form", "confirm", "form"}) {
-		t.Fatalf("sequence = %v, want harness, VM and skills forms, confirmation, MCP form", events)
+	// The harness, VM and skills forms run first (#333); no MCP form follows.
+	if !equalStringSlices(events, []string{"form", "form", "form", "confirm"}) {
+		t.Fatalf("sequence = %v, want harness, VM and skills forms, then confirmation", events)
 	}
 	if !got.SkillsSet || len(got.Skills) != 0 {
 		t.Fatalf("an accepted empty selection must stay explicitly empty: %+v", got)
@@ -237,7 +212,7 @@ func TestInitHuhEmptySkillsConfirmWithoutMCPStep(t *testing.T) {
 func TestInitHuhEmptySkillsDeclineReopensEmptySelection(t *testing.T) {
 	events, got := initEmptySkillsSequence(t, false, nil, []bool{false, true})
 	// Declining restarts the question loop, so the step forms run again.
-	want := []string{"form", "form", "form", "confirm", "form", "form", "form", "confirm", "form"}
+	want := []string{"form", "form", "form", "confirm", "form", "form", "form", "confirm"}
 	if !equalStringSlices(events, want) {
 		t.Fatalf("sequence = %v, want %v", events, want)
 	}
@@ -250,87 +225,18 @@ func TestInitHuhEmptySkillsDeclineReopensEmptySelection(t *testing.T) {
 // triggers the confirmation.
 func TestInitHuhNonEmptySkillsAskNoConfirmation(t *testing.T) {
 	events, got := initEmptySkillsSequence(t, false, []string{"official/rgaa"}, nil)
-	if !equalStringSlices(events, []string{"form", "form", "form", "form"}) {
-		t.Fatalf("sequence = %v, want harness, VM, skills and MCP forms, no confirmation", events)
+	if !equalStringSlices(events, []string{"form", "form", "form"}) {
+		t.Fatalf("sequence = %v, want harness, VM and skills forms, no confirmation", events)
 	}
 	if !equalStringSlices(got.Skills, []string{"official/rgaa"}) {
 		t.Fatalf("skills = %+v, want the submitted selection", got)
 	}
 }
 
-// TestInitHuhEmptySkillsAcceptedOnceAcrossMCPRetry drives the real Huh
-// selections: clear skills once, clear and decline MCP, then clear and accept
-// it on retry. The accepted zero-skills decision must not be asked again (#307).
-func TestInitHuhEmptySkillsAcceptedOnceAcrossMCPRetry(t *testing.T) {
-	root := initTestProject(t)
-	originalCatalogue, originalHuhRun, originalConfirm := projectSkillCatalogueFn, huhRun, initEmptySkillsConfirmFn
-	projectSkillCatalogueFn = func(context.Context) ([]codebox.ProjectSkill, error) {
-		return initSkillFixtureCatalogue(), nil
-	}
-	var events []string
-	skillsCleared := false
-	mcpConfirmations := 0
-	huhRun = func(form *huh.Form) error {
-		form.Init()
-		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
-		view := ansi.Strip(form.View())
-		switch {
-		case strings.Contains(view, "OpenCode (complet) ou Pi (léger)"):
-			// Harness step: keep the default and move on.
-		case strings.Contains(view, "Sandbox"):
-			// VM step: keep the default and move on.
-		case strings.Contains(view, "Aucun MCP sélectionné"):
-			mcpConfirmations++
-			if mcpConfirmations == 1 {
-				events = append(events, "mcp-decline")
-				return nil // the confirmation's default is to return to the MCP form
-			}
-			events = append(events, "mcp-accept")
-			_, _ = form.Update(tea.KeyPressMsg(tea.Key{Code: 'y', Text: "y"}))
-		case strings.Contains(view, "MCP (facultatif)"):
-			events = append(events, "mcp-clear")
-			_, _ = form.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeySpace, Text: " "}))
-		case strings.Contains(view, "Savoir-faire de l'État"):
-			events = append(events, "skills")
-			if !skillsCleared {
-				_, _ = form.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeySpace, Text: " "}))
-				skillsCleared = true
-			}
-		default:
-			t.Fatalf("unexpected form:\n%s", view)
-		}
-		return nil
-	}
-	initEmptySkillsConfirmFn = func() (bool, error) {
-		events = append(events, "skills-confirm")
-		return true, nil
-	}
-	t.Cleanup(func() {
-		projectSkillCatalogueFn, huhRun, initEmptySkillsConfirmFn = originalCatalogue, originalHuhRun, originalConfirm
-	})
-	opts := initOptions{Set: map[string]bool{"root": true, "github": true, "skills-storage": true},
-		hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 8192}
-	got, err := askInitQuestionsHuh(opts, codebox.InitAnswers{
-		Root: root, SkillsSet: true, Skills: []string{"official/securite-developpement"},
-		MCPsSet: true, MCPConnectors: []string{"data-gouv"},
-	})
-	if err != nil {
-		t.Fatalf("askInitQuestionsHuh: %v", err)
-	}
-	wantEvents := []string{"skills", "skills-confirm", "mcp-clear", "mcp-decline", "skills", "mcp-clear", "mcp-accept"}
-	if !equalStringSlices(events, wantEvents) {
-		t.Fatalf("events = %v, want %v", events, wantEvents)
-	}
-	if len(got.Skills) != 0 || len(got.MCPConnectors) != 0 {
-		t.Fatalf("confirmed empty selections were not preserved: %+v", got)
-	}
-}
-
 // Regression test for the zero-skills retry loop (#307): the skills and
 // storage choices are committed when the user leaves the skills selection,
 // BEFORE the empty-selection confirmation, because the next form pass
-// reseeds from answers and would otherwise reset them. The MCP choice is
-// committed at its own later step and survives just the same.
+// reseeds from answers and would otherwise reset them.
 func TestCommitInitHuhSkillsKeepsSiblingChoicesForEmptySkillsRetry(t *testing.T) {
 	options := initSkillOptions(initSkillFixtureCatalogue())
 	answers := codebox.InitAnswers{
@@ -348,16 +254,6 @@ func TestCommitInitHuhSkillsKeepsSiblingChoicesForEmptySkillsRetry(t *testing.T)
 	if !answers.SkillsLocalOnlySet || !answers.SkillsLocalOnly {
 		t.Fatalf("sibling storage choice lost before the retry: %+v", answers)
 	}
-	retryMCPs, err := commitInitHuhMCPs(opts, &answers, []string{"github", "browser"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if retryMCPs {
-		t.Fatal("a non-empty MCP submission must not reopen the form")
-	}
-	if !answers.MCPsSet || !equalStringSlices(answers.MCPConnectors, []string{"github", "browser"}) {
-		t.Fatalf("sibling MCP choice lost before the retry: %+v", answers)
-	}
 }
 
 func TestCommitInitHuhSkillsRecordsRetainedSkills(t *testing.T) {
@@ -372,34 +268,6 @@ func TestCommitInitHuhSkillsRecordsRetainedSkills(t *testing.T) {
 	}
 	if !equalStringSlices(answers.RetainedSkills, []string{"official/ancienne"}) {
 		t.Fatalf("retained skills = %v, want the out-of-catalogue selection", answers.RetainedSkills)
-	}
-}
-
-// Declining the zero-MCP confirmation must reopen the form without writing
-// the empty MCP selection back: the next pass reseeds from answers, like the
-// line wizard.
-func TestCommitInitHuhMCPsDeclinedConfirmationKeepsPreviousSelection(t *testing.T) {
-	originalHuhRun := huhRun
-	// confirmNoMCPsHuh binds a false keep value, so a no-op stub declines.
-	huhRun = func(*huh.Form) error { return nil }
-	t.Cleanup(func() { huhRun = originalHuhRun })
-	answers := codebox.InitAnswers{
-		Skills:        []string{"official/rgaa"},
-		MCPConnectors: []string{"github"},
-	}
-	opts := initOptions{Set: map[string]bool{}}
-	retryMCPs, err := commitInitHuhMCPs(opts, &answers, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !retryMCPs {
-		t.Fatal("declining the zero-MCP confirmation must reopen the form")
-	}
-	if !equalStringSlices(answers.MCPConnectors, []string{"github"}) {
-		t.Fatalf("declining must keep the previous MCP selection: %+v", answers)
-	}
-	if answers.MCPsSet {
-		t.Fatalf("declining must not mark the MCP selection explicit: %+v", answers)
 	}
 }
 
@@ -848,34 +716,6 @@ func TestDecliningNoSkillsConfirmationKeepsTheReselectionEmpty(t *testing.T) {
 	}
 }
 
-func TestRetainedMCPOptions(t *testing.T) {
-	options := []huh.Option[string]{
-		huh.NewOption("data-gouv — rechercher les données", "data-gouv"),
-		huh.NewOption("chrome-devtools — navigateur", "chrome-devtools"),
-	}
-	// A withdrawn id still referenced by the manifest is appended as a
-	// retained option labelled with its withdrawal reason; offered ids are
-	// not duplicated and the input slice is not mutated.
-	got := retainedMCPOptions(options, []string{"data-gouv", "context7"})
-	if len(got) != 3 {
-		t.Fatalf("expected 3 options, got %d", len(got))
-	}
-	if got[2].Value != "context7" {
-		t.Fatalf("expected retained option value context7, got %q", got[2].Value)
-	}
-	if !strings.Contains(got[2].Key, "n'est plus proposé par codebox") {
-		t.Fatalf("retained option label must name the withdrawal, got %q", got[2].Key)
-	}
-	if len(options) != 2 {
-		t.Fatalf("input options mutated: %d", len(options))
-	}
-	// An unknown id (typo in a hand-edited manifest) is not offered for
-	// re-selection: only currently or previously offered ids come back.
-	if got = retainedMCPOptions(options, []string{"mcp/memory"}); len(got) != 2 {
-		t.Fatalf("unknown id must not gain an option, got %d", len(got))
-	}
-}
-
 func TestEqualStringSets(t *testing.T) {
 	cases := []struct {
 		name string
@@ -991,5 +831,68 @@ func writeManifest(t *testing.T, root string, manifest codebox.ProjectManifest) 
 	}
 	if err := os.WriteFile(filepath.Join(dir, "project.json"), data, 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestAskInitQuestionsHuhShowsNoMCPScreen pins #625: the Huh wizard no longer
+// shows an MCP screen, in the combined or the legacy flow, and an MCP
+// selection from the flags or the manifest is kept as it is.
+func TestAskInitQuestionsHuhShowsNoMCPScreen(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		combined bool
+	}{
+		{name: "combined", combined: true},
+		{name: "project", combined: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := initTestProject(t)
+			originalCatalogue, originalHuhRun := projectSkillCatalogueFn, huhRun
+			originalConfirm, originalProbe := initEmptySkillsConfirmFn, githubInitProbeFn
+			projectSkillCatalogueFn = func(context.Context) ([]codebox.ProjectSkill, error) {
+				return initSkillFixtureCatalogue(), nil
+			}
+			initEmptySkillsConfirmFn = func() (bool, error) { return true, nil }
+			githubInitProbeFn = func(string) codebox.GitHubProjectStatus { return codebox.GitHubProjectStatus{HasOrigin: false} }
+			var views []string
+			huhRun = func(form *huh.Form) error {
+				form.Init()
+				_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+				views = append(views, ansi.Strip(form.View()))
+				return nil
+			}
+			t.Cleanup(func() {
+				projectSkillCatalogueFn, huhRun = originalCatalogue, originalHuhRun
+				initEmptySkillsConfirmFn, githubInitProbeFn = originalConfirm, originalProbe
+			})
+			opts := initOptions{
+				Combined: tc.combined, Set: map[string]bool{"root": true, "github": true},
+				hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 8192,
+			}
+			var got codebox.InitAnswers
+			var err error
+			stdout := captureStdout(t, func() {
+				got, err = askInitQuestionsHuh(opts, codebox.InitAnswers{
+					Root: root, MCPConnectors: []string{"chrome-devtools"},
+				})
+			})
+			if err != nil {
+				t.Fatalf("askInitQuestionsHuh: %v", err)
+			}
+			if len(views) < 3 {
+				t.Fatalf("recorded %d forms, want the harness, sandbox and skills forms", len(views))
+			}
+			for _, view := range views {
+				if strings.Contains(view, "MCP (facultatif)") {
+					t.Fatalf("the Huh wizard must not show an MCP screen:\n%s", view)
+				}
+			}
+			if strings.Contains(stdout, "[6/6] MCP") {
+				t.Fatalf("stdout announces an MCP step:\n%s", stdout)
+			}
+			if !equalStringSlices(got.MCPConnectors, []string{"chrome-devtools"}) {
+				t.Fatalf("MCP connectors = %v, want the seeded selection", got.MCPConnectors)
+			}
+		})
 	}
 }

@@ -404,9 +404,7 @@ func driveCombinedSixScreens(session *ptySession, expectDefaultModelScreen, sele
 	session.write("\r")
 
 	// Offline test blocks GitHub skills catalogue fetches, so step [5/6] is
-	// skipped gracefully and step [6/6] MCP follows directly.
-	_ = session.waitForAll(15*time.Second, "[6/6] MCP (facultatif)", "entrée continuer")
-	session.write("\r")
+	// skipped gracefully and the flow ends after Sandbox: no MCP screen (#625).
 }
 
 type journeyEnv struct {
