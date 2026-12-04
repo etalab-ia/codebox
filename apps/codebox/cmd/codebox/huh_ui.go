@@ -350,8 +350,8 @@ func keepEmptyInitSkillsForRetry(answers *codebox.InitAnswers) {
 }
 
 // commitInitHuhSkills copies the skills group's submitted values into
-// answers. It runs when the user LEAVES the skills selection, before the MCP
-// step and before the empty-selection confirmation (#307), so a declined
+// answers. It runs when the user LEAVES the skills selection, before the
+// empty-selection confirmation (#307), so a declined
 // confirmation reopens the form with every other answer kept. It matches the
 // line wizard's "Enter keeps" semantics: a submission only marks a value
 // explicit when it differs from the seeded value, and huh rebuilds a
@@ -380,30 +380,6 @@ var initEmptySkillsConfirmFn = func() (bool, error) {
 	return huhConfirm("Aucune skill sélectionnée. Continuer sans skill ?", "Appuyez sur Entrée pour continuer, ou choisissez non pour revenir à la sélection.", true)
 }
 
-// commitInitHuhMCPs copies the MCP submission into answers. The zero-MCP
-// confirmation runs before the write-back, so declining it reopens the form
-// with those answers unchanged, like the line wizard. It reports whether the
-// user declined that confirmation.
-func commitInitHuhMCPs(opts initOptions, answers *codebox.InitAnswers, mcps []string) (bool, error) {
-	if opts.Set["mcps"] {
-		return false, nil
-	}
-	if !opts.Combined && len(mcps) == 0 {
-		// Same zero-selection confirmation as the line wizard;
-		// declining reopens the form with the answers unchanged.
-		keep, confirmErr := confirmNoMCPsHuh()
-		if confirmErr != nil {
-			return false, confirmErr
-		}
-		if !keep {
-			return true, nil
-		}
-	}
-	answers.MCPsSet = answers.MCPsSet || !equalStringSets(answers.MCPConnectors, mcps)
-	answers.MCPConnectors = mcps
-	return false, nil
-}
-
 func newInitSkillsGroup(skillOptions []huh.Option[string], skills *[]string, skillsLocalOnly *bool, includeSkills, includeStorage bool, stepPrefix string) *huh.Group {
 	fields := make([]huh.Field, 0, 2)
 	if includeSkills {
@@ -420,49 +396,6 @@ func newInitSkillsGroup(skillOptions []huh.Option[string], skills *[]string, ski
 		return nil
 	}
 	return huh.NewGroup(fields...).Title("Skills")
-}
-
-func newProjectMCPsMultiSelect(mcpOptions []huh.Option[string], value *[]string, title string) huh.Field {
-	return keepMultiSelectCursorOnResize(huh.NewMultiSelect[string]().
-		Title(title).
-		Description(codebox.MCPStepIntro + " " + multiSelectKeyHint).
-		Height(len(mcpOptions) + 10).
-		Filterable(true).
-		Options(mcpOptions...).
-		Value(value))
-}
-
-func newProjectMCPsGroup(fields []huh.Field) *huh.Group {
-	return huh.NewGroup(fields...).Title("MCP")
-}
-
-// retainedMCPOptions appends non-selectable options for withdrawn MCP ids
-// still referenced by the project's manifest. huh rebuilds a MultiSelect's
-// value from its options on submit, so without them a legacy context7 or
-// playwright entry would silently vanish and the write-back would flag a
-// selection change (--replace rewriting the manifest). The label names the
-// withdrawal, matching the review screen's « non repris » row.
-func retainedMCPOptions(options []huh.Option[string], selected []string) []huh.Option[string] {
-	retained := append([]huh.Option[string](nil), options...)
-	for _, id := range selected {
-		reason, removed := codebox.RemovedMCPIDs[id]
-		if !removed {
-			continue
-		}
-		retained = append(retained, huh.NewOption(id+" — "+reason, id))
-	}
-	return retained
-}
-
-// confirmNoMCPsHuh asks the zero-selection confirmation through huh, matching
-// the line wizard's « Continuer sans MCP ? » (O/n, Enter keeps the MCP-less
-// project).
-func confirmNoMCPsHuh() (bool, error) {
-	return huhConfirm(
-		"Aucun MCP sélectionné. Continuer sans MCP ?",
-		"L'agent n'aura accès à aucun service distant ni outil de navigateur géré ; un MCP restera ajoutable plus tard.",
-		false,
-	)
 }
 
 // stdoutIsTTY reports whether standard output is a terminal, using the same
@@ -1081,13 +1014,9 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 	skipSkills := shouldSkipSkillsField(opts, catalogueErr)
 
 	skillOptions := initSkillOptions(catalogue)
-	mcpOptions := make([]huh.Option[string], 0)
-	for _, choice := range codebox.MCPSelections() {
-		mcpOptions = append(mcpOptions, huh.NewOption(choice.ID+" — "+choice.Description, choice.ID))
-	}
 
-	// An accepted empty-skills decision covers later MCP retries in the legacy
-	// project wizard; the combined flow submits empty selections directly.
+	// An accepted empty-skills decision is kept for the rest of the form; the
+	// combined flow submits empty selections directly.
 	emptySkillsConfirmed := false
 	// The form runs in a loop: when the user changes the project root, the
 	// answers are reseeded from the target project's manifest (matching
@@ -1127,8 +1056,6 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 		// current root, matching the line wizard's default-in-prompt behavior.
 		root := ""
 		skills := append([]string(nil), answers.Skills...)
-		mcps := append([]string(nil), answers.MCPConnectors...)
-		haveManifestMCPs := false
 		skillsLocalOnly := answers.SkillsLocalOnly
 
 		if !answers.SkillsSet {
@@ -1146,22 +1073,6 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 			}
 		}
 		skillOptionsPass := retainedSkillOptions(skillOptions, skills)
-		if !answers.MCPsSet {
-			if pc, err := codebox.DiscoverProject(answers.Root); err == nil {
-				if manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(pc.Root)); err == nil {
-					mcps = append([]string(nil), manifest.MCPConnectors...)
-					answers.MCPConnectors = append([]string(nil), manifest.MCPConnectors...)
-					haveManifestMCPs = true
-				}
-			}
-		}
-		if !opts.Combined && len(mcps) == 0 && !haveManifestMCPs && !answers.MCPsSet {
-			// Legacy project initialization preselects the curated default. The
-			// combined first run deliberately starts with no MCP selected.
-			mcps = append([]string(nil), codebox.DefaultFreshMCPIDs...)
-			answers.MCPConnectors = append([]string(nil), codebox.DefaultFreshMCPIDs...)
-		}
-		mcpOptionsPass := retainedMCPOptions(mcpOptions, mcps)
 
 		var rootGroup *huh.Group
 		if !opts.Set["root"] {
@@ -1181,24 +1092,14 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 		skillsGroup := newInitSkillsGroup(skillOptionsPass, &skills, &skillsLocalOnly,
 			!opts.Set["skills"] && !skipSkills, !opts.Combined && !opts.Set["skills-storage"], initSkillsStepTitle(opts))
 
-		mcpFields := make([]huh.Field, 0, 2)
-		if !opts.Set["mcps"] {
-			mcpFields = append(mcpFields, newProjectMCPsMultiSelect(mcpOptionsPass, &mcps, initMCPStepTitle(opts)))
-		}
-		var mcpGroup *huh.Group
-		if len(mcpFields) > 0 {
-			mcpGroup = newProjectMCPsGroup(mcpFields)
-		}
-
 		// Groups are omitted structurally rather than via WithHideFunc:
 		// huh's accessible runner (TERM=dumb) iterates every group and
 		// never evaluates hide predicates, so a hidden group would still
 		// prompt there and its submitted value would override the flag.
 		//
-		// The skills groups run in a FIRST form and the MCP group in a
-		// second one (#307): the empty-skills confirmation belongs to the
-		// moment the user leaves the skills selection, before the MCP
-		// step, like the line wizard — not after the whole form.
+		// The root and skills groups run in one form (#307): the
+		// empty-skills confirmation belongs to the moment the user leaves the
+		// skills selection, not after the whole form.
 		var skillsFormGroups []*huh.Group
 		for _, g := range []*huh.Group{rootGroup, skillsGroup} {
 			if g != nil {
@@ -1261,23 +1162,6 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 		if showStepLines && !step5Printed {
 			fmt.Printf("[5/6] Skills : %s ✅\n", formatInitSelectionSummary(answers.Skills, "aucune"))
 			step5Printed = true
-		}
-		if mcpGroup != nil {
-			if err := huhRun(huh.NewForm(mcpGroup)); err != nil {
-				// The MCP form is a distinct step: an interruption here
-				// must not be attributed to skills (#310).
-				return answers, err
-			}
-		}
-		retryMCPs, err := commitInitHuhMCPs(opts, &answers, mcps)
-		if err != nil {
-			return answers, err
-		}
-		if retryMCPs {
-			continue
-		}
-		if showStepLines {
-			fmt.Printf("[6/6] MCP : %s ✅\n", formatInitSelectionSummary(answers.MCPConnectors, "aucun"))
 		}
 		// The GitHub step is a distinct screen, not a field of the main
 		// form: it renders one of the four situations and verifies on that

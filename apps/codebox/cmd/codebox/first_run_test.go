@@ -1000,8 +1000,8 @@ func TestCombinedHuhDefaultsAreEmptyAndNumbered(t *testing.T) {
 	if len(got.Skills) != 0 || len(got.MCPConnectors) != 0 || got.GitHubWorkflow {
 		t.Fatalf("combined defaults must be empty with GitHub skipped: %+v", got)
 	}
-	if len(views) != 4 {
-		t.Fatalf("combined project forms = %d, want harness, runtime, skills and MCP", len(views))
+	if len(views) != 3 {
+		t.Fatalf("combined project forms = %d, want harness, runtime and skills", len(views))
 	}
 	for _, tc := range []struct {
 		got  string
@@ -1010,7 +1010,6 @@ func TestCombinedHuhDefaultsAreEmptyAndNumbered(t *testing.T) {
 		{got: initHarnessStepTitle(opts), want: "[3/6] Agent"},
 		{got: initVMStepTitle(opts), want: "[4/6] Sandbox"},
 		{got: initSkillsStepTitle(opts), want: "[5/6] "},
-		{got: initMCPStepTitle(opts), want: "[6/6] MCP (facultatif)"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("combined title = %q, want %q", tc.got, tc.want)
@@ -1268,7 +1267,7 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		if err != nil || code != 0 {
 			t.Fatalf("initRun combined = %d, %v", code, err)
 		}
-		for _, want := range []string{"[3/6] Agent : OpenCode ✅", "[4/6] Sandbox : Microsandbox ✅", "[5/6] Skills : aucune ✅", "[6/6] MCP : aucun ✅", "Projet configuré."} {
+		for _, want := range []string{"[3/6] Agent : OpenCode ✅", "[4/6] Sandbox : Microsandbox ✅", "[5/6] Skills : aucune ✅", "Projet configuré."} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("combined FromLaunch stdout missing %q, got:\n%s", want, stdout)
 			}
@@ -1303,7 +1302,7 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		if err != nil || code != 0 {
 			t.Fatalf("initRun standalone combined = %d, %v", code, err)
 		}
-		for _, want := range []string{"[3/6] Agent : OpenCode ✅", "[4/6] Sandbox : Microsandbox ✅", "[5/6] Skills : aucune ✅", "[6/6] MCP : aucun ✅", "Projet configuré.\nLancez l'agent : codebox"} {
+		for _, want := range []string{"[3/6] Agent : OpenCode ✅", "[4/6] Sandbox : Microsandbox ✅", "[5/6] Skills : aucune ✅", "Projet configuré.\nLancez l'agent : codebox"} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("standalone combined stdout missing %q, got:\n%s", want, stdout)
 			}

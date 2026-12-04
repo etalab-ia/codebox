@@ -27,7 +27,6 @@ func TestMultiSelectFormsRenderOptionsOnAPTY(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			scenario := map[string]string{
 				"setup platforms":        "setup",
-				"init MCPs":              "mcp",
 				"workspace apply detail": "apply",
 			}[tc.name]
 			for _, height := range []int{8, 24} {
@@ -133,8 +132,6 @@ func TestMultiSelectPTYChild(t *testing.T) {
 	switch scenario {
 	case "setup":
 		form = captureSetupPlatformsForm(t)
-	case "mcp":
-		form = captureInitMCPsForm(t)
 	case "apply":
 		form = captureWorkspaceApplyDetailForm(t)
 	case "resize":
@@ -144,9 +141,11 @@ func TestMultiSelectPTYChild(t *testing.T) {
 			options[i] = huh.NewOption(label, label)
 		}
 		selected := []string{}
-		form = newRenderTestForm(huh.NewGroup(newProjectMCPsMultiSelect(options, &selected, "MCP (facultatif)")))
+		form = newRenderTestForm(huh.NewGroup(newResizeTestMultiSelect(options, &selected, "MCP (facultatif)")))
 	case "filter":
-		form = captureInitMCPsForm(t)
+		options := []huh.Option[string]{huh.NewOption("data.gouv.fr", "data-gouv"), huh.NewOption("chrome-devtools", "chrome-devtools")}
+		selected := []string{}
+		form = newRenderTestForm(huh.NewGroup(newResizeTestMultiSelect(options, &selected, "MCP (facultatif)")))
 	default:
 		t.Fatalf("unknown PTY scenario %q", scenario)
 	}
