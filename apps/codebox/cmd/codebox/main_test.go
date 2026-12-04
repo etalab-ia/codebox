@@ -892,7 +892,7 @@ func TestProjectManifestSelectsRuntimeAndIsolation(t *testing.T) {
 
 func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 	out := captureStdout(t, func() { usage() })
-	for _, hidden := range []string{"\n  secrets ", "\n  import ", "\n  models ", "\n  stats ", "import-env", "--tart", "Tart"} {
+	for _, hidden := range []string{"\n  secrets ", "\n  import ", "\n  models ", "\n  stats ", "--tart", "Tart"} {
 		if strings.Contains(out, hidden) {
 			t.Errorf("default usage() must hide %q, got:\n%s", hidden, out)
 		}
@@ -905,8 +905,6 @@ func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 	// Hidden compatibility commands remain directly invocable.
 	for _, args := range [][]string{
 		{"secrets", "--help"},
-		{"import", "--help"},
-		{"config", "import-env", ".env"},
 		{"ports", "list"},
 	} {
 		if _, err := parseArgs(args); err != nil {
@@ -918,7 +916,7 @@ func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 // TestRemovedCommandsAreUnknown checks that commands removed from the CLI
 // are rejected as unknown arguments. Later removal tickets add their command here.
 func TestRemovedCommandsAreUnknown(t *testing.T) {
-	for _, name := range []string{"models", "stats"} {
+	for _, name := range []string{"models", "stats", "import"} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parseArgs([]string{name})
 			if err == nil || !strings.Contains(err.Error(), "Argument inconnu") {

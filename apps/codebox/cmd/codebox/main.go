@@ -65,9 +65,6 @@ func run(args []string) (int, error) {
 	if parsed.action == "secrets" {
 		return secretsCmd(parsed.secretsArgs)
 	}
-	if parsed.action == "import" {
-		return albertCodeImportCmd(parsed.importArgs)
-	}
 	// auth runs before any config load: credential operations must not
 	// depend on a workspace, a .env or a resolved runtime.
 	if parsed.action == "auth" {
@@ -615,8 +612,6 @@ type parsedArgs struct {
 	// workspaceArgs holds the words after the workspace command.
 	workspaceArgs []string
 	secretsArgs   []string
-	// importArgs holds the words after the import command.
-	importArgs []string
 	// mcpArgs holds the words belonging to the mcp command; global flags are
 	// still parsed around it by the shared argument pass.
 	mcpArgs []string
@@ -749,11 +744,6 @@ func parseArgs(args []string) (parsedArgs, error) {
 			actionSet = true
 			// Everything after the workspace command belongs to it.
 			p.workspaceArgs = args[i+1:]
-			return p, nil
-		case a == "import" && !actionSet:
-			p.action = "import"
-			actionSet = true
-			p.importArgs = args[i+1:]
 			return p, nil
 		case a == "init" && !actionSet:
 			p.action = "init"
@@ -1183,24 +1173,18 @@ func requireTrustedExecutionInputs(projectRoot string) error {
 // resolves and explains the effective configuration without mutating the
 // environment or writing any file. `explain` shows each managed field with
 // its winning source (flags > CODEBOX_* env > project > user > default),
-// secrets never included; `import-env` previews a bounded legacy .env import
-// without touching the original file.
+// secrets never included.
 func configCmd(parsed parsedArgs) (int, error) {
 	args := parsed.configArgs
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "Usage : codebox config explain | import-env <chemin>")
+		fmt.Fprintln(os.Stderr, "Usage : codebox config explain")
 		return 2, nil
 	}
 	switch args[0] {
 	case "explain":
 		return configExplainCmd(parsed)
-	case "import-env":
-		if len(args) < 2 {
-			return 2, fmt.Errorf("Usage : codebox config import-env <chemin-vers-.env>")
-		}
-		return configImportEnvCmd(args[1])
 	default:
-		return 2, fmt.Errorf("Commande config inconnue : %s (attendu explain ou import-env)", args[0])
+		return 2, fmt.Errorf("Commande config inconnue : %s (attendu explain)", args[0])
 	}
 }
 
@@ -1269,19 +1253,6 @@ func configExplainCmd(parsed parsedArgs) (int, error) {
 		User:    user,
 	})
 	fmt.Print(codebox.FormatExplain(entries))
-	return 0, nil
-}
-
-// configImportEnvCmd previews the bounded legacy .env import. It never writes
-// the original or any managed file; the user reviews the preview and applies
-// the result explicitly later (P11's wizard owns the apply step).
-func configImportEnvCmd(path string) (int, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return 0, fmt.Errorf("lecture de %s : %w", path, err)
-	}
-	imp := codebox.ImportLegacyDotenv(string(data))
-	fmt.Print(imp.FormatLegacyImport())
 	return 0, nil
 }
 
