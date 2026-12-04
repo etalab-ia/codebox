@@ -59,6 +59,14 @@ En mode `full` (défaut sur un poste/projet non configuré), le TUI lui-même to
 codebox check --isolation full             # état de la VM, pas de health check
 ```
 
+## Traçabilité des commits
+
+Chaque commit effectué dans la sandbox reçoit automatiquement deux en-têtes de fin (`trailers`) via le hook `prepare-commit-msg` installé par codebox :
+
+- `Assisted-by: codebox <version> (<harness>)`, avec la version du binaire codebox et le harness utilisé (OpenCode ou Pi) ;
+- `Co-Authored-By: <modèle> (<fournisseur>)`, avec la sélection de modèle de lancement du projet au format fournisseur/modèle.
+
+Les valeurs proviennent de la configuration au démarrage de la sandbox : un changement de modèle est effectif au prochain démarrage. En l'absence de valeur, `unknown` est écrit, et le hook ne bloque jamais un commit. Les hooks Git du projet restent actifs : le dispatcher de codebox délègue vers eux (y compris un `core.hooksPath` local au repo, style husky).
 
 ## Répertoire de travail
 

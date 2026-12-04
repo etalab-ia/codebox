@@ -48,13 +48,13 @@ func msbStartScriptFor(iso Isolation, mcpIDs []string, harness Harness) string {
 	// OpenCode prep entirely. The browser MCP profile is OpenCode-only: a
 	// connector codebox cannot apply must not drag in a heavier image.
 	if harness == HarnessPi {
-		return piGuestPrepScript + tail + "\n"
+		return piGuestPrepScript + gitHooksScript + tail + "\n"
 	}
 	prep := guestPrepScript
 	if len(browserMCPIDs(mcpIDs)) > 0 {
 		prep = browserGuestPrepScript + githubCLIInstallScript() + browserDevToolsStartScript()
 	}
-	return prep + tail + "\n"
+	return prep + gitHooksScript + tail + "\n"
 }
 
 func msbImageForMCPs(mcpIDs []string) string {
@@ -104,11 +104,14 @@ func ValidatePinnedImageRef(ref string) error {
 }
 
 func browserGuestProfileRevision() string {
+	// The start-script parts are baked at creation: the git-hooks asset is a
+	// part like the prep scripts, so changing it recreates the profile.
 	parts := []string{
 		msbBrowserImage,
 		browserGuestPrepScript,
 		githubCLIInstallScript(),
 		browserDevToolsStartScript(),
+		gitHooksScript,
 		msbBrowserAptSnapshot,
 		msbBrowserChromiumPackageVersionAMD64,
 		msbBrowserChromiumPackageVersionARM64,
