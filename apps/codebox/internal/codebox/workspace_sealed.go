@@ -280,8 +280,6 @@ const guestRecoveryBaseRef = "refs/codebox/recovery-base"
 // patch conflicts with the incoming host snapshot. The marker means the host
 // already contains all recovered work, so the recovery base can advance.
 func guestRecoveryRefreshScript(workspace, archivePath, base, gitName, gitEmail string) string {
-	changedPath := "/tmp/codebox-refresh-changed"
-	incomingPath := "/tmp/codebox-refresh-incoming"
 	conflictMessage := "L’instantané du poste actualisé entre en conflit avec le travail de la sandbox. L’état d’avant l’actualisation a été restauré."
 	applyProgram := "set -e; for file do" +
 		" if git diff --quiet \"$BACKUP\" -- \":(literal)$file\"; then :; else" +
@@ -294,6 +292,8 @@ func guestRecoveryRefreshScript(workspace, archivePath, base, gitName, gitEmail 
 		"; REAL_INDEX=$(git rev-parse --git-path index)" +
 		"; SAVED_INDEX=$(mktemp /tmp/codebox-original-index.XXXXXX)" +
 		"; BASE_TMP=$(mktemp -d /tmp/codebox-refresh-base.XXXXXX)" +
+		"; CHANGED=$(mktemp /tmp/codebox-refresh-changed.XXXXXX)" +
+		"; INCOMING=$(mktemp -d /tmp/codebox-refresh-incoming.XXXXXX)" +
 		"; cp \"$REAL_INDEX\" \"$SAVED_INDEX\"" +
 		// The restored index still describes the pre-refresh worktree, but the
 		// tar extraction has already replaced files in place with whole-second
@@ -329,9 +329,8 @@ func guestRecoveryRefreshScript(workspace, archivePath, base, gitName, gitEmail 
 		" commit-tree \"$TREE\" -p HEAD -m " + shellQuote("codebox : sauvegarde de récupération avant actualisation") + ")" +
 		"; rollback() { git reset --hard \"$BACKUP\" && git clean -fd && git reset --mixed \"$ORIGINAL_HEAD\"; }" +
 		// Capture guest paths before extraction can overwrite any of them.
-		"; git diff --name-only --diff-filter=ADMT --no-renames -z \"$EFFECTIVE_BASE\" \"$BACKUP\" > " + shellQuote(changedPath) +
-		"; rm -rf " + shellQuote(incomingPath) + "; mkdir " + shellQuote(incomingPath) +
-		"; if ! tar -xzf " + shellQuote(archivePath) + " -C " + shellQuote(incomingPath) +
+		"; git diff --name-only --diff-filter=ADMT --no-renames -z \"$EFFECTIVE_BASE\" \"$BACKUP\" > \"$CHANGED\"" +
+		"; if ! tar -xzf " + shellQuote(archivePath) + " -C \"$INCOMING\"" +
 		"; then rollback; printf '%s\\n' 'L’instantané du poste actualisé n’a pas pu être lu. L’état d’avant l’actualisation a été restauré.' >&2; exit 1; fi" +
 		"; if ! mkdir -p " + shellQuote(workspace) + " || ! tar -xzf " + shellQuote(archivePath) + " -C " + shellQuote(workspace) +
 		"; then rollback; printf '%s\\n' 'L’instantané du poste actualisé n’a pas pu être extrait. L’état d’avant l’actualisation a été restauré.' >&2; exit 1; fi" +
@@ -339,8 +338,8 @@ func guestRecoveryRefreshScript(workspace, archivePath, base, gitName, gitEmail 
 		// Additive extraction leaves guest content in place when the archive
 		// omits a path. Restore omitted paths to their base state, or remove
 		// additions, so leftover guest content cannot prove its own recovery.
-		"; if ! INCOMING=" + shellQuote(incomingPath) + " BASE=\"$EFFECTIVE_BASE\" xargs -0 -n 50 sh -c 'set -e; for file do if [ ! -e \"$INCOMING/$file\" ] && [ ! -L \"$INCOMING/$file\" ]; then if git cat-file -e \"$BASE:$file\" 2>/dev/null; then git restore --source=\"$BASE\" --worktree -- \":(literal)$file\"; else rm -f -- \"$file\"; fi; fi; done' sh < " + shellQuote(changedPath) +
-		"; then rollback; rm -rf " + shellQuote(incomingPath) + "; printf '%s\\n' 'Les modifications de la sandbox n’ont pas pu être comparées à l’instantané actualisé du poste. L’état d’avant l’actualisation a été restauré.' >&2; exit 1; fi" +
+		"; if ! INCOMING=\"$INCOMING\" BASE=\"$EFFECTIVE_BASE\" xargs -0 -n 50 sh -c 'set -e; for file do if [ ! -e \"$INCOMING/$file\" ] && [ ! -L \"$INCOMING/$file\" ]; then if git cat-file -e \"$BASE:$file\" 2>/dev/null; then git restore --source=\"$BASE\" --worktree -- \":(literal)$file\"; else rm -f -- \"$file\"; fi; fi; done' sh < \"$CHANGED\"" +
+		"; then rollback; rm -rf \"$INCOMING\"; printf '%s\\n' 'Les modifications de la sandbox n’ont pas pu être comparées à l’instantané actualisé du poste. L’état d’avant l’actualisation a été restauré.' >&2; exit 1; fi" +
 		// The comparison base describes the refreshed host tree before guest
 		// work is reapplied. Later edits to refreshed files therefore remain
 		// visible while outstanding guest work stays distinguishable.
@@ -357,9 +356,9 @@ func guestRecoveryRefreshScript(workspace, archivePath, base, gitName, gitEmail 
 		// Apply each file independently: a host may already contain some, but
 		// not all, of the guest changes. Skip recovered content, then use a
 		// three-way apply so independent host edits survive alongside guest work.
-		"; if ! BASE=\"$EFFECTIVE_BASE\" BACKUP=\"$BACKUP\" xargs -0 -n 50 sh -c " + shellQuote(applyProgram) + " sh < " + shellQuote(changedPath) +
-		"; then rollback; rm -rf " + shellQuote(incomingPath) + "; exit 1; fi" +
-		"; rm -f " + shellQuote(changedPath) + " && rm -rf " + shellQuote(incomingPath) +
+		"; if ! BASE=\"$EFFECTIVE_BASE\" BACKUP=\"$BACKUP\" xargs -0 -n 50 sh -c " + shellQuote(applyProgram) + " sh < \"$CHANGED\"" +
+		"; then rollback; rm -rf \"$INCOMING\"; exit 1; fi" +
+		"; rm -f \"$CHANGED\" && rm -rf \"$INCOMING\"" +
 		"; git update-ref " + shellQuote(guestRecoveryBaseRef) + " \"$REFRESH_BASE\"" +
 		"; if [ -n \"$LOCAL_INIT_BACKUP\" ]; then git config --local codebox.github-local-init-backup \"$REFRESH_BASE\"; fi" +
 		"; git add -A -N" +
