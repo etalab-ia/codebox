@@ -76,11 +76,11 @@ func TestHasCompletedSetup(t *testing.T) {
 	}
 
 	assertComplete(false)
-	settings := UserSettings{SchemaVersion: userSettingsSchemaVersion, StatsConsentAsked: true}
+	settings := UserSettings{SchemaVersion: userSettingsSchemaVersion}
 	if err := WriteUserSettings(DefaultFS, settingsPath, settings); err != nil {
 		t.Fatal(err)
 	}
-	assertComplete(false) // A stats-only decision is not a completed setup.
+	assertComplete(false) // A schema-only file is not a completed setup.
 
 	settings.Providers = []ProviderSettings{{Kind: ProviderAlbert}}
 	if err := WriteUserSettings(DefaultFS, settingsPath, settings); err != nil {
@@ -408,7 +408,7 @@ func TestSetupSaveSettingsPersistsProviders(t *testing.T) {
 	}
 	w := SetupWizard{FS: DefaultFS, StateDir: t.TempDir()}
 	models := []string{"Qwen/Qwen3-Coder-30B-A3B-Instruct", "mistral/mistral-large-latest"}
-	if err := w.SaveSettings("mistral/mistral-large-latest", models, true, providers, false, false); err != nil {
+	if err := w.SaveSettings("mistral/mistral-large-latest", models, true, providers); err != nil {
 		t.Fatal(err)
 	}
 	path, err := UserSettingsPath()
@@ -447,7 +447,7 @@ func TestSetupSaveSettingsUsesStoredAlbertBeforeEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := SetupWizard{FS: DefaultFS, StateDir: stateDir}
-	if err := w.SaveSettings("", nil, false, providers, false, false); err != nil {
+	if err := w.SaveSettings("", nil, false, providers); err != nil {
 		t.Fatal(err)
 	}
 	path, err := UserSettingsPath()
@@ -493,7 +493,7 @@ func TestSetupSaveSettingsPreservesCustomCredentialRef(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := SetupWizard{FS: DefaultFS, StateDir: stateDir}
-	if err := w.SaveSettings("", nil, false, providers, false, false); err != nil {
+	if err := w.SaveSettings("", nil, false, providers); err != nil {
 		t.Fatal(err)
 	}
 	us, err := ReadUserSettings(DefaultFS, path)
@@ -529,7 +529,7 @@ func TestSetupSaveSettingsReplacesWhitespaceCredentialRef(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := SetupWizard{FS: DefaultFS, StateDir: stateDir}
-	if err := w.SaveSettings("", nil, false, providers, false, false); err != nil {
+	if err := w.SaveSettings("", nil, false, providers); err != nil {
 		t.Fatal(err)
 	}
 	us, err := ReadUserSettings(DefaultFS, path)

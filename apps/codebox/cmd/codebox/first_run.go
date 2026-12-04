@@ -72,7 +72,6 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	anyKeyAdded := false
 	dropLocal := false
 	var resolvedMachineProviders []codebox.InferenceProvider
-	var statsEnabled, statsAsked bool
 	if providersCollected {
 		current, err := firstRunProviderDefaults(ctx, opts, &j)
 		if err != nil {
@@ -101,10 +100,6 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		resolvedMachineProviders, err = codebox.ResolveProviders(machineProviders)
 		if err != nil {
 			return 1, err
-		}
-		statsEnabled, statsAsked = codebox.ReadStatsConsent(fs, userSettingsPathOrEmpty())
-		if j.StatsConsentAsked {
-			statsEnabled, statsAsked = j.StatsEnabled, true
 		}
 	}
 
@@ -180,7 +175,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 				}
 			}
 		}
-		if err := w.SaveSettings(saveDefault, saveList, saveModels, resolvedMachineProviders, statsEnabled, statsAsked); err != nil {
+		if err := w.SaveSettings(saveDefault, saveList, saveModels, resolvedMachineProviders); err != nil {
 			return 1, err
 		}
 		if err := firstRunSaveIdentity(w, &j, fs, stateDir); err != nil {
@@ -616,9 +611,6 @@ func firstRunSaveIdentity(w codebox.SetupWizard, j *codebox.SetupJournal, fs cod
 		fields = append(fields, huh.NewInput().Title("Adresse e-mail").Value(&email))
 	}
 	if err := runSetupIdentityForm(fields); err != nil {
-		if errors.Is(err, huh.ErrUserAborted) {
-			recordSetupAbandon(stateDir, "identity")
-		}
 		return err
 	}
 	if strings.TrimSpace(name) == "" || strings.TrimSpace(email) == "" {

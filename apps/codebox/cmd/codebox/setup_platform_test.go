@@ -452,55 +452,6 @@ func TestSetupPlatformStageResumeHuhModifyDeselectsProvider(t *testing.T) {
 	}
 }
 
-// TestSetupWizardResumeNeverRestoresWithdrawnStatsConsent pins criterion 4 of
-// #305 at the full-wizard level: consent withdrawn with `stats off` after the
-// interruption must stay withdrawn even when the journal still carries the
-// stale "yes" from the interrupted run.
-func TestSetupWizardResumeNeverRestoresWithdrawnStatsConsent(t *testing.T) {
-	stateDir, _ := setupTestEnv(t)
-	forceNonTTY(t)
-	origHuh := wizardHuhFn
-	wizardHuhFn = func() bool { return false }
-	t.Cleanup(func() { wizardHuhFn = origHuh })
-	settingsPath, err := codebox.UserSettingsPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Durable state after `codebox stats off`: consent asked, answer no.
-	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
-		SchemaVersion: 1, StatsEnabled: false, StatsConsentAsked: true,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	j, err := codebox.ReadSetupJournal(codebox.DefaultFS, stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	j.Stage = codebox.StageCredential
-	j.Platforms = []codebox.SetupPlatform{{Kind: "albert"}}
-	j.CredentialKinds = []string{string(codebox.CredentialAlbert)}
-	// Stale on purpose: the interrupted run had answered yes, and this
-	// journal was never re-synchronized. The withdrawal must still win.
-	j.StatsConsentAsked = true
-	j.StatsEnabled = true
-	j.SkipGitHub = true
-	j.GitName, j.GitEmail = "Test User", "test@example.test"
-	if err := codebox.WriteSetupJournal(codebox.DefaultFS, stateDir, j); err != nil {
-		t.Fatal(err)
-	}
-	code, err := setupWizardRun(true, bufio.NewReader(strings.NewReader("\na\n")),
-		func(context.Context, string) error { return nil },
-		func(context.Context) error { return nil },
-		func(string) string { return "" })
-	if code != 0 || err != nil {
-		t.Fatalf("resume run: code=%d err=%v", code, err)
-	}
-	enabled, asked := codebox.ReadStatsConsent(codebox.DefaultFS, settingsPath)
-	if !asked || enabled {
-		t.Fatalf("withdrawn consent must stay withdrawn: enabled=%v asked=%v", enabled, asked)
-	}
-}
-
 // TestProviderKeyStagePresentsIncompatibleURLMessage pins the message the
 // user actually sees for a 404 on /models (#309): a French URL-compatibility
 // explanation and the URL re-prompt, never "check your connection".

@@ -37,14 +37,6 @@ func run(args []string) (int, error) {
 		return 0, nil
 	}
 
-	// The detached statistics flusher is a hidden subcommand: it never
-	// blocks the wizard that started it, and it re-checks consent before
-	// sending anything.
-	if len(args) > 0 && args[0] == codebox.StatsFlushCommand {
-		_ = codebox.FlushStats(context.Background(), codebox.DefaultFS, codebox.DefaultStateDir())
-		return 0, nil
-	}
-
 	// Parse arguments before the legacy dotenv load: `config explain`
 	// reports the new resolver's view (flags > CODEBOX_* env > project >
 	// user > default), and a legacy .env must not leak into that view as
@@ -86,12 +78,6 @@ func run(args []string) (int, error) {
 	if parsed.action == "setup" {
 		return setupCmd(parsed.setupArgs)
 	}
-	// stats manages the product-statistics consent and the local queue. It
-	// needs no project config and must work before any credential resolves.
-	if parsed.action == "stats" {
-		return statsCmd(parsed.statsArgs)
-	}
-
 	cfg := codebox.LoadConfigEnvQuiet()
 	cfg.GuestCredentialsAcknowledged = parsed.ackGuestCreds
 	if parsed.networkMode != "" {
@@ -638,8 +624,6 @@ type parsedArgs struct {
 	initArgs []string
 	// setupArgs holds the words after the setup command.
 	setupArgs []string
-	// statsArgs holds the words after the stats command.
-	statsArgs []string
 	// updateArgs holds the words after the update command.
 	updateArgs []string
 }
@@ -788,11 +772,6 @@ func parseArgs(args []string) (parsedArgs, error) {
 			actionSet = true
 			// Everything after the setup command belongs to it.
 			p.setupArgs = args[i+1:]
-			return p, nil
-		case a == "stats" && !actionSet:
-			p.action = "stats"
-			actionSet = true
-			p.statsArgs = args[i+1:]
 			return p, nil
 		case a == "update" && !actionSet:
 			p.action = "update"
@@ -1764,7 +1743,6 @@ Commandes :
   setup      Configurer le poste : prérequis, identifiants, identité, modèle,
              puis installer le runtime géré (setup doctor pour le diagnostic
              en lecture seule)
-  stats      Gérer le partage optionnel de statistiques d'usage (on, off, show)
   update     Relire et appliquer les mises à jour de skills pinnées du projet
   version    Afficher l'identité de compilation
   help       Afficher cette aide

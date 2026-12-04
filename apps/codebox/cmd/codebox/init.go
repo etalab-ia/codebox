@@ -800,7 +800,6 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 			fmt.Print(codebox.FormatInteractiveInitReview(plan))
 		}
 	}
-	recordInitStats(plan.Answers)
 	// The trailer is advice for the standalone command. When the launch flow
 	// drives the setup, the launch is already continuing: telling the user to
 	// run it would describe a step the code does not need.
@@ -816,67 +815,6 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		fmt.Println("\nProjet configuré.\nLancez l'agent : codebox")
 	}
 	return 0, nil
-}
-
-func recordInitAbandon(root, stage string) {
-	codebox.RecordStatsEvent(codebox.DefaultFS, codebox.DefaultStateDir(), codebox.StatsEventInput{
-		Kind: "abandon", Stage: stage, Version: version, ProjectRoot: root,
-	})
-}
-
-// recordInitStats queues the non-nominative init summary. It is a no-op
-// without consent, and it never carries the project path or name.
-func recordInitStats(answers codebox.InitAnswers) {
-	selectedSkills := map[string]bool{}
-	for _, id := range answers.Skills {
-		selectedSkills[id] = true
-	}
-	skills := map[string]bool{}
-	for _, id := range answers.KnownSkills {
-		skills[id] = selectedSkills[id]
-	}
-	for id := range selectedSkills {
-		if _, known := skills[id]; !known {
-			skills[id] = true
-		}
-	}
-	selectedMCPs := map[string]bool{}
-	for _, id := range answers.MCPConnectors {
-		selectedMCPs[id] = true
-	}
-	mcps := map[string]bool{}
-	for _, connector := range codebox.MCPConnectors() {
-		mcps[connector.ID] = selectedMCPs[connector.ID]
-	}
-	for _, connector := range codebox.BrowserMCPs() {
-		mcps[connector.ID] = selectedMCPs[connector.ID]
-	}
-	storage := "versioned"
-	if answers.SkillsLocalOnly {
-		storage = "local-only"
-	}
-	codebox.RecordStatsEvent(codebox.DefaultFS, codebox.DefaultStateDir(), codebox.StatsEventInput{
-		Kind:        "init",
-		Version:     version,
-		ProjectRoot: answers.Root,
-		Init: &codebox.InitStats{
-			Skills:        skills,
-			MCPs:          mcps,
-			GitHubCase:    answers.GitHubCase,
-			Advanced:      answers.Advanced,
-			Harness:       initHarnessStatsValue(answers.Harness),
-			Runtime:       string(answers.Runtime),
-			Isolation:     string(answers.Isolation),
-			SkillsStorage: storage,
-		},
-	})
-}
-
-func initHarnessStatsValue(harness string) string {
-	if strings.TrimSpace(harness) == "" {
-		return "opencode"
-	}
-	return harness
 }
 
 // invalidInheritedInitSetting reports the first inherited setting that this
@@ -1722,7 +1660,6 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 					return answers, err
 				}
 				if quit {
-					recordInitAbandon(answers.Root, "github")
 					return answers, fmt.Errorf("vous avez quitté l'assistant ; rien n'a été écrit")
 				}
 				answers.GitHubWorkflow = false
@@ -1736,7 +1673,6 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 					return answers, err
 				}
 				if quit {
-					recordInitAbandon(answers.Root, "github")
 					return answers, fmt.Errorf("vous avez quitté l'assistant ; rien n'a été écrit")
 				}
 				answers.GitHubWorkflow = false
@@ -1754,7 +1690,6 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 					return answers, err
 				}
 				if quit {
-					recordInitAbandon(answers.Root, "github")
 					return answers, fmt.Errorf("vous avez quitté l'assistant ; rien n'a été écrit")
 				}
 				answers.GitHubWorkflow = false

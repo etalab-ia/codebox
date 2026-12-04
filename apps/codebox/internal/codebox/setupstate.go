@@ -72,10 +72,6 @@ type SetupJournal struct {
 	// resume could confuse an interruption with an explicit choice and restore
 	// a previously saved model set.
 	ModelChosen bool `json:"modelChosen,omitempty"`
-	// StatsEnabled and StatsConsentAsked persist the statistics consent
-	// answered during this run, so a resume does not ask again.
-	StatsEnabled      bool `json:"statsEnabled,omitempty"`
-	StatsConsentAsked bool `json:"statsConsentAsked,omitempty"`
 }
 
 // SetupPlatform is the journal form of one chosen inference platform.
@@ -210,7 +206,7 @@ func RemoveSetupJournal(fs FS, stateDir string) error {
 // configuration. Successful setup has durable settings and no resume journal;
 // any journal means an interrupted run must resume, even when older settings
 // also exist. The content check recognizes completed installations from before
-// the provider list was introduced without treating a stats-only settings file
+// the provider list was introduced without treating a schema-only settings file
 // as a completed setup.
 func HasCompletedSetup(fs FS, stateDir, settingsPath string) (bool, error) {
 	if _, err := fs.ReadFile(setupJournalPath(stateDir)); err == nil {
