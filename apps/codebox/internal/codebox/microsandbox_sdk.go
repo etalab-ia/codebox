@@ -215,7 +215,7 @@ func msbPortMappings(isolation Isolation) map[uint16]uint16 {
 	ports := make(map[uint16]uint16, 1)
 	// Full mode runs the TUI in the guest and has no OpenCode HTTP server.
 	// Keep the server port only for backend mode, where the host TUI attaches.
-	// Preview ports are published on demand via `codebox ports add` (#562).
+	// Preview ports come from the `ports` field of `.codebox/project.json` (#562).
 	if isolation == IsolationBackend {
 		ports[DefaultPort] = DefaultPort
 	}
