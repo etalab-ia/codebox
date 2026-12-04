@@ -115,3 +115,4 @@ Keep this file concise. Put detailed procedures in the linked documents, propose
 - The loop script signs with `git commit -S`; a human merges.
 - A role answers `STOP: <reason>` when a decision or an input is missing; the run stops for a human.
 - Gates have 3 rounds at most.
+- Reprise : relancer `scripts/loop.sh <n>` reprend tout seul (plan validé, dev commité, PR déjà ouverte) ; pour tout repartir de zéro : supprimer `.loop/<n>/` et la branche locale.

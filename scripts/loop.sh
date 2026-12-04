@@ -6,6 +6,11 @@
 #
 # Usage : scripts/loop.sh <n>
 #
+# Reprise : si .loop/<n>/plan.md a été validé, si la branche locale du ticket
+# porte déjà le dev, ou si une PR est déjà ouverte pour elle, le script
+# reprend automatiquement là où le run précédent s'est arrêté. Pour repartir
+# de zéro : supprimer .loop/<n>/ et la branche locale.
+#
 # Codes de sortie :
 #   0  PR verte (checks requis OK)
 #   1  pré-vol : arbre sale, outil manquant, issue illisible, push refusé
@@ -48,7 +53,17 @@ git fetch origin >/dev/null || { echo "loop: git fetch origin a échoué" >&2; e
 # Le script ne bascule jamais sur main : chaque piste tourne dans son worktree,
 # créé une fois avec `git worktree add ../codebox-<piste> --detach origin/main`,
 # donc plusieurs boucles peuvent tourner en parallèle.
+loop_old_head=$(git rev-parse HEAD)
 git switch --detach origin/main >/dev/null
+# Re-exécution : main() a lu tout le script en mémoire au lancement, donc si
+# origin/main a changé scripts/loop.sh, ce run continuerait sur l'ancienne
+# version. On relance sur le script du disque ; LOOP_REEXEC coupe la boucle si
+# un second changement survenait pendant la relance. "$@" transmet les
+# arguments d'origine (le numéro d'issue).
+if [ -z "${LOOP_REEXEC:-}" ] && [ "$(git rev-parse "$loop_old_head:scripts/loop.sh")" != "$(git rev-parse "HEAD:scripts/loop.sh")" ]; then
+  say "loop.sh mis à jour, relance sur la nouvelle version"
+  LOOP_REEXEC=1 exec "$ROOT/scripts/loop.sh" "$@"
+fi
 # La loop utilise la même toolchain que la CI (go.mod), pas celle du poste.
 export GOTOOLCHAIN="$(sed -n 's/^toolchain //p' apps/codebox/go.mod)"
 if [ -z "$GOTOOLCHAIN" ]; then echo "loop: pas de directive toolchain dans apps/codebox/go.mod" >&2; exit 1; fi
@@ -178,6 +193,30 @@ verdict() {
     awk '/^(VERDICT: PASS|VERDICT: FAIL|STOP:)/ { print; exit }'
 }
 
+# plan_validated <dir> : 0 si le plan existe, est non vide, et que sa dernière
+# relecture (le plan-review de plus haut round) a rendu "VERDICT: PASS" ;
+# 1 sinon. Renseigne PLAN_REVIEW_V et PLAN_REVIEW_ROUND depuis le fichier
+# retenu : le corps de PR s'en sert.
+plan_validated() {
+  local dir=$1 f r round=0 latest= v
+  [ -s "$dir/plan.md" ] || return 1
+  for f in "$dir"/plan-review-r*.md; do
+    [ -f "$f" ] || continue
+    r=${f##*plan-review-r}
+    r=${r%.md}
+    case $r in *[!0-9]*) continue ;; esac
+    if [ "$r" -gt "$round" ]; then round=$r; latest=$f; fi
+  done
+  [ -n "$latest" ] || return 1
+  v=$(verdict "$latest")
+  if [ "$v" = "VERDICT: PASS" ]; then
+    PLAN_REVIEW_ROUND=$round
+    PLAN_REVIEW_V=$v
+    return 0
+  fi
+  return 1
+}
+
 # Les relecteurs et la QA lisent .loop/<n>/diff.patch : reconstruit avant chaque
 # round et avant la QA pour ne jamais relire le diff d'avant le fix.
 refresh_diff() { git diff origin/main...HEAD > "$LOOP/diff.patch"; }
@@ -209,45 +248,62 @@ commit_work() {
 }
 
 # ---------- plan ⇄ plan-review : 3 rounds ----------
-rm -f "$LOOP/usage.jsonl"
-say "plan ($MODEL_PLAN)"
-run_agent "/plan $N" "$LOOP/plan.md" plan 0 "$MODEL_PLAN"
-case "$(verdict "$LOOP/plan.md")" in
-  STOP:*) printf '%s\n' "$(verdict "$LOOP/plan.md")"; exit 2 ;;
-  "VERDICT: PASS") say "plan ok" ;;
-  *) echo "loop: le plan n'a donné ni VERDICT ni STOP" >&2; exit 3 ;;
-esac
-PLAN_REVIEW_ROUND=0; PLAN_REVIEW_V=
-for p in 1 2 3; do
-  say "plan-review round $p ($MODEL_PLAN_REVIEW)"
-  run_agent "/plan-review $N $p" "$LOOP/plan-review-r$p.md" plan-review "$p" "$MODEL_PLAN_REVIEW"
-  PLAN_REVIEW_ROUND=$p
-  PLAN_REVIEW_V=$(verdict "$LOOP/plan-review-r$p.md")
-  case "$PLAN_REVIEW_V" in
-    STOP:*) printf '%s\n' "$PLAN_REVIEW_V"; exit 2 ;;
-    "VERDICT: PASS") say "plan-review round $p : PASS" ; break ;;
-  esac
-  if [ "$p" -eq 3 ]; then
-    echo "loop: plan toujours refusé après 3 rounds" >&2
-    exit 3
-  fi
-  say "plan-review round $p : FAIL, le plan est revu"
-  run_agent "/plan $N $LOOP/plan-review-r$p.md" "$LOOP/plan.md" plan "$p" "$MODEL_PLAN"
+# Reprise : un plan validé (plan.md non vide + dernier plan-review PASS)
+# saute plan et plan-review ; PLAN_REVIEW_V/ROUND reprennent les valeurs du
+# fichier pour le corps de PR.
+if plan_validated "$LOOP"; then
+  say "reprise : plan déjà validé (round $PLAN_REVIEW_ROUND)"
+  touch "$LOOP/usage.jsonl"
+else
+  rm -f "$LOOP/usage.jsonl"
+  say "plan ($MODEL_PLAN)"
+  run_agent "/plan $N" "$LOOP/plan.md" plan 0 "$MODEL_PLAN"
   case "$(verdict "$LOOP/plan.md")" in
     STOP:*) printf '%s\n' "$(verdict "$LOOP/plan.md")"; exit 2 ;;
-    "VERDICT: PASS") ;;
+    "VERDICT: PASS") say "plan ok" ;;
     *) echo "loop: le plan n'a donné ni VERDICT ni STOP" >&2; exit 3 ;;
   esac
-done
+  PLAN_REVIEW_ROUND=0; PLAN_REVIEW_V=
+  for p in 1 2 3; do
+    say "plan-review round $p ($MODEL_PLAN_REVIEW)"
+    run_agent "/plan-review $N $p" "$LOOP/plan-review-r$p.md" plan-review "$p" "$MODEL_PLAN_REVIEW"
+    PLAN_REVIEW_ROUND=$p
+    PLAN_REVIEW_V=$(verdict "$LOOP/plan-review-r$p.md")
+    case "$PLAN_REVIEW_V" in
+      STOP:*) printf '%s\n' "$PLAN_REVIEW_V"; exit 2 ;;
+      "VERDICT: PASS") say "plan-review round $p : PASS" ; break ;;
+    esac
+    if [ "$p" -eq 3 ]; then
+      echo "loop: plan toujours refusé après 3 rounds" >&2
+      exit 3
+    fi
+    say "plan-review round $p : FAIL, le plan est revu"
+    run_agent "/plan $N $LOOP/plan-review-r$p.md" "$LOOP/plan.md" plan "$p" "$MODEL_PLAN"
+    case "$(verdict "$LOOP/plan.md")" in
+      STOP:*) printf '%s\n' "$(verdict "$LOOP/plan.md")"; exit 2 ;;
+      "VERDICT: PASS") ;;
+      *) echo "loop: le plan n'a donné ni VERDICT ni STOP" >&2; exit 3 ;;
+    esac
+  done
+fi
 
 # ---------- branche, dev, commit signé ----------
-if git switch -c "$BRANCH" origin/main >/dev/null 2>&1; then :; else git switch "$BRANCH" >/dev/null; fi
-say "dev ($MODEL_DEV_USE) sur $BRANCH"
-run_agent "/dev $N" "$LOOP/dev.md" dev 0 "$MODEL_DEV_USE"
-case "$(verdict "$LOOP/dev.md")" in
-  STOP:*) printf '%s\n' "$(verdict "$LOOP/dev.md")"; exit 2 ;;
-esac
-commit_work "$TITLE"
+# Reprise : si la branche locale existe et porte au moins un commit au-delà de
+# origin/main, le dev est déjà commité : on reswitch la branche et on reprend
+# à la review (review, QA et CI repartent de leur premier round).
+if git rev-list --count "origin/main..$BRANCH" >/dev/null 2>&1 &&
+   [ "$(git rev-list --count "origin/main..$BRANCH")" -gt 0 ]; then
+  git switch "$BRANCH" >/dev/null
+  say "reprise : dev déjà commité, on reprend à la review"
+else
+  if git switch -c "$BRANCH" origin/main >/dev/null 2>&1; then :; else git switch "$BRANCH" >/dev/null; fi
+  say "dev ($MODEL_DEV_USE) sur $BRANCH"
+  run_agent "/dev $N" "$LOOP/dev.md" dev 0 "$MODEL_DEV_USE"
+  case "$(verdict "$LOOP/dev.md")" in
+    STOP:*) printf '%s\n' "$(verdict "$LOOP/dev.md")"; exit 2 ;;
+  esac
+  commit_work "$TITLE"
+fi
 
 # ---------- review (+ review-security) ⇄ fix : 4 passes, 3 rounds de fix ----------
 rounds=0
@@ -387,9 +443,23 @@ PY
   cat "$LOOP/usage-summary.txt"
   printf '\n</details>\n'
 } > "$LOOP/pr-body.md"
-PR_URL=$(gh pr create --title "$TITLE" --body-file "$LOOP/pr-body.md") || { echo "loop: échec de la création de la PR" >&2; exit 1; }
-PR_NUMBER=$(basename "$PR_URL")
-say "PR créée : $PR_URL"
+# Reprise : si une PR ouverte existe déjà pour $BRANCH, on réutilise son
+# numéro et son URL au lieu d'un gh pr create qui échouerait ; la branche a
+# déjà été poussée ci-dessus.
+PR_URL=
+PR_NUMBER=
+if gh pr view "$BRANCH" --json number,state,url > "$LOOP/pr.json" 2>/dev/null; then
+  if [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["state"])' "$LOOP/pr.json")" = OPEN ]; then
+    PR_NUMBER=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["number"])' "$LOOP/pr.json")
+    PR_URL=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["url"])' "$LOOP/pr.json")
+    say "reprise : PR #$PR_NUMBER déjà ouverte"
+  fi
+fi
+if [ -z "$PR_URL" ]; then
+  PR_URL=$(gh pr create --title "$TITLE" --body-file "$LOOP/pr-body.md") || { echo "loop: échec de la création de la PR" >&2; exit 1; }
+  PR_NUMBER=$(basename "$PR_URL")
+  say "PR créée : $PR_URL"
+fi
 
 # ---------- checks requis ----------
 # Rouge : d'abord `gh run rerun --failed` une fois (la plupart des échecs CI
