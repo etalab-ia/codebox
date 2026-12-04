@@ -55,9 +55,6 @@ func run(args []string) (int, error) {
 	if parsed.action == "config" {
 		return configCmd(parsed)
 	}
-	if parsed.action == "ports" {
-		return portsCommand(parsed.portsArgs)
-	}
 	if parsed.action == "secrets" {
 		return secretsCmd(parsed.secretsArgs)
 	}
@@ -598,7 +595,6 @@ type parsedArgs struct {
 	version       bool
 	// configArgs holds the words after the config command.
 	configArgs []string
-	portsArgs  []string
 	// authArgs holds the words after the auth command.
 	authArgs []string
 	// bindingsArgs holds the words after the bindings command.
@@ -622,8 +618,7 @@ var actionNames = map[string]bool{
 	"start": true, "stop": true, "check": true, "logs": true, "shell": true,
 	"restart": true, "recreate": true, "clean": true, "doctor": true,
 	"help": true, "version": true, "config": true, "acp": true,
-	"ports": true,
-	"auth":  true, "bindings": true,
+	"auth": true, "bindings": true,
 	"workspace": true,
 	"init":      true,
 }
@@ -706,11 +701,6 @@ func parseArgs(args []string) (parsedArgs, error) {
 			actionSet = true
 			// Everything after the config command belongs to it.
 			p.configArgs = args[i+1:]
-			return p, nil
-		case a == "ports" && !actionSet:
-			p.action = "ports"
-			actionSet = true
-			p.portsArgs = args[i+1:]
 			return p, nil
 		case a == "secrets" && !actionSet:
 			p.action = "secrets"
@@ -1681,7 +1671,6 @@ Commandes :
              ce projet (list, approve, revoke)
   trust      Approuver les entrées de projet liées à l'exécution (status,
              approve)
-  ports      Gérer les ports de preview publiés à la demande (list, add, remove)
   init       Configurer ce projet : mode de partage, modèle, ressources de la
              sandbox, MCP distants et référence d'identifiant.
              Interactif par défaut ; voir 'codebox init --help' pour les options.
