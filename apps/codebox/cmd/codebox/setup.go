@@ -442,7 +442,7 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 	// configuration the user never asked to change.
 	// Preserve answered-ness separately so a resumed run can distinguish an
 	// explicit selection from an interruption before the prompt was answered.
-	if modelAnswered && (j.DefaultModel != model || !sameStrings(j.Models, models) || !j.ModelChosen) {
+	if modelAnswered && (j.DefaultModel != model || !slices.Equal(j.Models, models) || !j.ModelChosen) {
 		j.DefaultModel = model
 		j.Models = append([]string(nil), models...)
 		j.ModelChosen = true
