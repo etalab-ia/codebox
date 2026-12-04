@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -27,32 +26,24 @@ import (
 // An interrupted setup resumes at the unfinished stage via the host journal.
 //
 //	setup              # interactive wizard
-//	setup doctor       # read-only diagnosis, no prompts, no writes
-//	setup doctor --json # machine-readable read-only diagnosis
 //	setup --fallback   # use the consented file credential store
 //	setup --no-color   # plain terminal output
 //
 // The setup wizard retains its line-based rendering for pasted and non-TTY
-// input. The read-only doctor report uses the installed TUI table library
-// only when stdout is a styled terminal; both renderers consume engine data.
+// input.
 func setupCmd(args []string) (int, error) {
-	sub := ""
-	fallback, noColor, jsonOutput := false, false, false
+	fallback, noColor := false, false
 	checkComplete := false
 	for _, a := range args {
 		switch a {
-		case "doctor":
-			sub = "doctor"
 		case "--fallback":
 			fallback = true
 		case "--no-color":
 			noColor = true
-		case "--json":
-			jsonOutput = true
 		case "--check-complete":
 			checkComplete = true
 		default:
-			return 2, fmt.Errorf("argument inconnu pour setup : %s (attendu : doctor, --fallback, --no-color, --json ou --check-complete)", a)
+			return 2, fmt.Errorf("argument inconnu pour setup : %s (attendu : --fallback, --no-color ou --check-complete)", a)
 		}
 	}
 	if checkComplete {
@@ -61,9 +52,6 @@ func setupCmd(args []string) (int, error) {
 		}
 		return setupCheckComplete()
 	}
-	if jsonOutput && sub != "doctor" {
-		return 2, fmt.Errorf("--json n'est valable qu'avec 'codebox setup doctor'")
-	}
 	if noColor {
 		// --no-color promises plain terminal output; the line renderer
 		// emits no styling, so keep it even on a TTY.
@@ -71,19 +59,10 @@ func setupCmd(args []string) (int, error) {
 		defer func() { wizardNoColor = previous }()
 		wizardNoColor = true
 	}
-	if sub == "doctor" {
-		return setupDoctorCmd(jsonOutput)
-	}
 	if isTTY() && !stdoutIsTTY() {
 		return 1, fmt.Errorf("la configuration interactive exige que la sortie standard soit un terminal ; elle est redirigée ou pointe vers %s", os.DevNull)
 	}
 	return setupRunCmd(fallback)
-}
-
-// setupDoctorCmd prints the read-only diagnosis. Its probes are injectable so
-// tests do not depend on the host's KVM state, PATH, network, or settings.
-var setupDoctorCollectFn = func() codebox.DiagnosticsReport {
-	return (codebox.Diagnostics{}).Collect(context.Background())
 }
 
 // setupPreflightFn runs the host preflight the wizard gates on. It is a package
@@ -92,56 +71,6 @@ var setupDoctorCollectFn = func() codebox.DiagnosticsReport {
 // KVM-less CI runner.
 var setupPreflightFn = func(ctx context.Context) codebox.SetupPreflight {
 	return (codebox.SetupPreflighter{}).RunPreflight(ctx)
-}
-
-func setupDoctorCmd(jsonOutput bool) (int, error) {
-	report := setupDoctorCollectFn()
-	if jsonOutput {
-		if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
-			return 1, err
-		}
-		if report.Fatal || hasFailedDiagnostics(report) {
-			return 1, nil
-		}
-		return 0, nil
-	}
-	if doctorRendererFn() {
-		fmt.Println(huhDiagnosticsDescription(report))
-	} else {
-		printDiagnosticsPlain(report)
-	}
-	if report.Fatal || hasFailedDiagnostics(report) {
-		fmt.Println("Résultat : au moins un contrôle a échoué. Corrigez les échecs ci-dessus puis relancez.")
-		return 1, nil
-	}
-	fmt.Println("Résultat : aucun problème bloquant détecté. Lancez 'codebox' dans un dossier de projet pour démarrer.")
-	return 0, nil
-}
-
-// printDiagnosticsPlain is the stable non-TTY representation: no styling, no
-// terminal control, and the same section/item/status facts as the TUI view.
-func printDiagnosticsPlain(report codebox.DiagnosticsReport) {
-	fmt.Printf("Plateforme : %s\n", report.Platform)
-	for _, section := range report.Sections {
-		fmt.Println(section.Title + ":")
-		for _, item := range section.Items {
-			fmt.Printf("  %s: %s (%s)\n", item.Name, item.Value, item.Status)
-			if item.Detail != "" {
-				fmt.Printf("    %s\n", item.Detail)
-			}
-		}
-	}
-}
-
-func hasFailedDiagnostics(report codebox.DiagnosticsReport) bool {
-	for _, section := range report.Sections {
-		for _, item := range section.Items {
-			if item.Status == codebox.DiagnosticFailed {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func yn(b bool) string {
@@ -1611,7 +1540,7 @@ func providerKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in 
 }
 
 func setupCompletionMessage() string {
-	return "Configuration terminée.\n\nÉtape suivante, dans le dossier d'un projet :\n  cd mon-projet\n  codebox\n\nVérifier l'installation à tout moment : codebox setup doctor"
+	return "Configuration terminée.\n\nÉtape suivante, dans le dossier d'un projet :\n  cd mon-projet\n  codebox"
 }
 
 func runSetupIdentityForm(fields []huh.Field) error {

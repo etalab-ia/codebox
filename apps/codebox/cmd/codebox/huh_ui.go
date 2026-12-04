@@ -17,10 +17,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 	lipgloss "charm.land/lipgloss/v2"
-	lipglosstable "charm.land/lipgloss/v2/table"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
-	"golang.org/x/term"
 )
 
 // huh_ui.go renders the interactive surfaces with charmbracelet/huh forms
@@ -32,12 +30,6 @@ import (
 // wizardHuhFn decides which legacy wizard surface runs. Tests stub it to false;
 // the combined entry point rejects that mode rather than reading piped answers.
 var wizardHuhFn = func() bool { return !wizardNoColor && isTTY() && stdoutIsTTY() }
-
-// doctorRendererFn decides whether the assembled diagnostics use the styled
-// TUI table. It deliberately does not depend on stdin: a diagnostic must be
-// readable when the command is run non-interactively while stdout is a real
-// terminal. Tests stub it to force the plain path.
-var doctorRendererFn = func() bool { return !wizardNoColor && os.Getenv("TERM") != "dumb" && stdoutIsTTY() }
 
 // wizardNoColor is set by setup --no-color: the huh renderer styles its
 // output, so the flag keeps the plain line renderer even on a terminal.
@@ -1058,59 +1050,6 @@ func parseGuestMemoryInput(value string, maximum int) (memoryMB int, useDefault 
 		return 0, false, fmt.Errorf("au moins 1 Mo. Maximum sur ce poste : %s", codebox.FormatMemorySize(maximum))
 	}
 	return memoryMB, false, nil
-}
-
-func huhReviewTableWidth() int {
-	width := 80
-	if detected, _, err := term.GetSize(int(os.Stdout.Fd())); err == nil && detected > 0 {
-		width = detected - 8
-	}
-	if width < 48 {
-		return 48
-	}
-	if width > 112 {
-		return 112
-	}
-	return width
-}
-
-// huhDiagnosticsDescription renders the assembled support report as styled
-// sections. Status is a label, not color alone: the same text survives in the
-// accessible/no-color renderer and when a user pastes the output.
-func huhDiagnosticsDescription(report codebox.DiagnosticsReport) string {
-	var b strings.Builder
-	for _, section := range report.Sections {
-		t := lipglosstable.New().
-			Headers("Contrôle", "État", "Valeur").
-			Width(huhReviewTableWidth()).
-			StyleFunc(func(row, column int) lipgloss.Style {
-				if row == lipglosstable.HeaderRow || column == 0 {
-					return lipgloss.NewStyle().Bold(true)
-				}
-				if column == 1 && row >= 0 && row < len(section.Items) {
-					color := lipgloss.Color("244")
-					switch section.Items[row].Status {
-					case codebox.DiagnosticOK:
-						color = lipgloss.Color("42")
-					case codebox.DiagnosticWarn:
-						color = lipgloss.Color("214")
-					case codebox.DiagnosticFailed:
-						color = lipgloss.Color("196")
-					}
-					return lipgloss.NewStyle().Bold(true).Foreground(color)
-				}
-				return lipgloss.NewStyle()
-			})
-		for _, item := range section.Items {
-			value := item.Value
-			if item.Detail != "" {
-				value += " — " + item.Detail
-			}
-			t.Row(item.Name, string(item.Status), value)
-		}
-		b.WriteString(section.Title + "\n" + t.String() + "\n")
-	}
-	return strings.TrimRight(b.String(), "\n")
 }
 
 // askInitQuestionsHuh renders the init wizard as one huh form. Groups the
