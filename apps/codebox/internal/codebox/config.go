@@ -67,12 +67,17 @@ type Config struct {
 	NetworkMode    NetworkMode
 	NetworkModeErr error
 	Username       string
-	// Password is the HTTP basic-auth password. It is empty when
-	// OPENCODE_SERVER_PASSWORD was explicitly set to an empty value, which
-	// means "no auth". PasswordSet records whether the variable was present,
-	// distinguishing "unset" (use default) from "set empty" (no auth).
+	// Password is the HTTP basic-auth password. When OPENCODE_SERVER_PASSWORD
+	// is unset, LoadConfigEnvQuiet generates and stores a per-host value in
+	// the state directory; an explicitly empty value means "no auth", which
+	// backend mode refuses (ValidateOpenCodeBackend). PasswordSet records
+	// whether the variable was present, distinguishing "unset" (generate a
+	// value) from "set empty" (no auth). PasswordErr records a failure to
+	// read or generate the per-host value, with the same deferred-validation
+	// contract as the other *Err fields.
 	Password    string
 	PasswordSet bool
+	PasswordErr error
 	// AgentVMTemplate is the Lima base template the managed VM is cloned from.
 	// The default name is owned by codebox, which builds it on first use;
 	// any other value is treated as user-managed and never built or replaced.
@@ -139,7 +144,6 @@ type EnvLookup func(string) (string, bool)
 
 const (
 	DefaultUsername = "opencode"
-	DefaultPassword = "albert-dev-pass"
 	DefaultPort     = 4096
 	// DefaultAgentVMTemplate is the base template codebox builds and owns
 	// when it is absent. Any other AGENT_VM_TEMPLATE value is treated as
@@ -227,14 +231,20 @@ func WarnIgnoredDotenv(w io.Writer) {
 
 // LoadConfigEnvQuiet resolves configuration from the process environment
 // without printing the ignored-.env notice. Like LoadConfigEnv, it never reads
-// a .env file implicitly.
+// a .env file implicitly. When OPENCODE_SERVER_PASSWORD is unset it generates
+// and stores the per-host backend password (BackendPassword) and records any
+// failure in PasswordErr, which the caller decides how to surface.
 func LoadConfigEnvQuiet() Config {
 	if _, ok := os.LookupEnv("WORKSPACE_DIR"); !ok {
 		if _, legacy := os.LookupEnv("PROJECT_DIR"); legacy {
 			fmt.Fprintln(os.Stderr, "Attention : PROJECT_DIR est déprécié ; utilisez WORKSPACE_DIR à la place.")
 		}
 	}
-	return LoadConfig(os.LookupEnv)
+	cfg := LoadConfig(os.LookupEnv)
+	if !cfg.PasswordSet {
+		cfg.Password, cfg.PasswordErr = BackendPassword(DefaultFS, DefaultStateDir())
+	}
+	return cfg
 }
 
 // LoadConfigEnv resolves configuration from the process environment.
@@ -423,8 +433,6 @@ func LoadConfig(lookup EnvLookup) Config {
 	if v, ok := lookup("OPENCODE_SERVER_PASSWORD"); ok {
 		cfg.Password = v
 		cfg.PasswordSet = true
-	} else {
-		cfg.Password = DefaultPassword
 	}
 	cfg.APIKey, _ = lookup("ALBERT_API_KEY")
 	cfg.APIKey = strings.TrimSpace(cfg.APIKey)
