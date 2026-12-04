@@ -107,17 +107,10 @@ func run(args []string) (int, error) {
 	if projErr == nil {
 		projectRoot = pc.Root
 	}
-	manualRecovery := parsed.action == "update" && updateCommandSkipsStartupRecovery(parsed.updateArgs)
-	if projErr == nil && (parsed.action == "init" || parsed.action == "update" || isLaunchAction(parsed.action)) && !manualRecovery {
+	if projErr == nil && (parsed.action == "init" || isLaunchAction(parsed.action)) {
 		if err := codebox.RecoverProjectUpdate(codebox.DefaultFS, projectRoot); err != nil {
-			return 1, fmt.Errorf("impossible de récupérer la mise à jour des dépendances du projet : %w\nSi la récupération a refusé de modifier les fichiers gérés, inspectez le journal et lancez 'codebox update --recover --rollback' pour restaurer la paire précédente à partir des sauvegardes", err)
+			return 1, fmt.Errorf("impossible de récupérer la mise à jour des dépendances du projet : %w\nSi la récupération a refusé de modifier les fichiers gérés, inspectez .codebox/update-journal.json avant de relancer", err)
 		}
-	}
-	if parsed.action == "update" {
-		if projErr != nil {
-			return 2, fmt.Errorf("update exige un dossier de projet configuré : %w", projErr)
-		}
-		return updateCmd(parsed.updateArgs, projectRoot)
 	}
 	// The sealed transfer source (P22/P12).
 	cfg = withProjectRootAsWorkspaceSource(cfg, pc, projErr)
@@ -620,8 +613,6 @@ type parsedArgs struct {
 	initArgs []string
 	// setupArgs holds the words after the setup command.
 	setupArgs []string
-	// updateArgs holds the words after the update command.
-	updateArgs []string
 }
 
 // actionNames lists the commands that can be typed. It deliberately excludes
@@ -636,7 +627,6 @@ var actionNames = map[string]bool{
 	"auth":  true, "bindings": true,
 	"workspace": true,
 	"init":      true,
-	"update":    true,
 }
 
 func runtimeFlag(a string) bool {
@@ -763,12 +753,6 @@ func parseArgs(args []string) (parsedArgs, error) {
 			actionSet = true
 			// Everything after the setup command belongs to it.
 			p.setupArgs = args[i+1:]
-			return p, nil
-		case a == "update" && !actionSet:
-			p.action = "update"
-			actionSet = true
-			// Everything after the update command belongs to it.
-			p.updateArgs = args[i+1:]
 			return p, nil
 		case a == "mcp" && !actionSet:
 			p.action = "mcp"
@@ -1715,7 +1699,6 @@ Commandes :
   setup      Configurer le poste : prérequis, identifiants, identité, modèle,
              puis installer le runtime géré (setup doctor pour le diagnostic
              en lecture seule)
-  update     Relire et appliquer les mises à jour de skills pinnées du projet
   version    Afficher l'identité de compilation
   help       Afficher cette aide
 
