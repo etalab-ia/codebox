@@ -16,7 +16,7 @@ import (
 // production uses.
 func TestSharedThemeRendersExplicitCheckboxes(t *testing.T) {
 	selected := []string{}
-	field := newProjectMCPsMultiSelect(
+	field := newResizeTestMultiSelect(
 		[]huh.Option[string]{huh.NewOption("data.gouv.fr", "data-gouv"), huh.NewOption("chrome-devtools", "chrome-devtools")},
 		&selected, "MCP (facultatif)")
 	form := huh.NewForm(huh.NewGroup(field)).WithTheme(codeboxTheme{}).WithKeyMap(frenchKeyMap())
