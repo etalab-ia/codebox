@@ -326,12 +326,6 @@ func run(args []string) (int, error) {
 		return bindingsCmd(parsed.bindingsArgs, instance)
 	}
 
-	// models shows the validated Albert catalogue (P10). It runs before
-	// any runtime is constructed and needs no project.
-	if parsed.action == "models" {
-		return modelsCmd(parsed.modelsArgs)
-	}
-
 	// trust manages the host-local approval of execution-relevant project
 	// inputs (P10). It runs before any runtime is constructed.
 	if parsed.action == "trust" {
@@ -632,8 +626,6 @@ type parsedArgs struct {
 	bindingsArgs []string
 	// trustArgs holds the words after the trust command.
 	trustArgs []string
-	// modelsArgs holds the words after the models command.
-	modelsArgs []string
 	// workspaceArgs holds the words after the workspace command.
 	workspaceArgs []string
 	secretsArgs   []string
@@ -790,12 +782,6 @@ func parseArgs(args []string) (parsedArgs, error) {
 			actionSet = true
 			// Everything after the trust command belongs to it.
 			p.trustArgs = args[i+1:]
-			return p, nil
-		case a == "models" && !actionSet:
-			p.action = "models"
-			actionSet = true
-			// Everything after the models command belongs to it.
-			p.modelsArgs = args[i+1:]
 			return p, nil
 		case a == "setup" && !actionSet:
 			p.action = "setup"

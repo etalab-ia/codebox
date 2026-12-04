@@ -3,8 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -125,59 +123,6 @@ func TestInitExplicitCredentialRefReplacesProviderReference(t *testing.T) {
 	}
 }
 
-func TestModelsListUsesProjectProviders(t *testing.T) {
-	setupTestEnv(t)
-	root := t.TempDir()
-	t.Chdir(root)
-	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
-		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderMistral, CredentialRef: "mistral:api.mistral.ai"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	original := modelsListProviderFn
-	var got []codebox.ProviderKind
-	modelsListProviderFn = func(_ context.Context, provider codebox.InferenceProvider, _ codebox.UserSettings, _ string) error {
-		got = append(got, provider.Kind)
-		return nil
-	}
-	t.Cleanup(func() { modelsListProviderFn = original })
-	if code, err := modelsListCmd(); code != 0 || err != nil {
-		t.Fatalf("modelsListCmd = %d, %v", code, err)
-	}
-	if len(got) != 1 || got[0] != codebox.ProviderMistral {
-		t.Fatalf("models command used machine providers instead of project providers: %v", got)
-	}
-}
-
-func TestModelsListUsesAlbertProviderCredentialRef(t *testing.T) {
-	setupTestEnv(t)
-	var authorization string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		authorization = r.Header.Get("Authorization")
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"data":[]}`))
-	}))
-	defer server.Close()
-	originalKey, originalFetch := modelsProviderKeyFn, catalogueModelFetchFn
-	modelsProviderKeyFn = func(provider codebox.InferenceProvider) (string, error) {
-		if provider.CredentialRef != "project-albert" {
-			t.Fatalf("provider reference was not passed to key resolution: %+v", provider)
-		}
-		return "synthetic-albert-key", nil
-	}
-	catalogueModelFetchFn = func(ctx context.Context, client *http.Client, apiKey, _ string) (codebox.Catalogue, error) {
-		return codebox.FetchCatalogue(ctx, client, apiKey, server.URL)
-	}
-	t.Cleanup(func() { modelsProviderKeyFn, catalogueModelFetchFn = originalKey, originalFetch })
-	provider := codebox.InferenceProvider{Kind: codebox.ProviderAlbert, Name: "Albert API", CredentialRef: "project-albert"}
-	if err := modelsListProvider(context.Background(), provider, codebox.UserSettings{}, ""); err != nil {
-		t.Fatal(err)
-	}
-	if authorization != "Bearer synthetic-albert-key" {
-		t.Fatalf("catalogue request did not use the provider-selected credential: %q", authorization)
-	}
-}
-
 func TestInitRootChangeDoesNotCarryProviderState(t *testing.T) {
 	setupTestEnv(t)
 	rootA, rootB, rootC := t.TempDir(), t.TempDir(), t.TempDir()
@@ -240,52 +185,6 @@ func TestInitCatalogueKeyUsesAlbertProviderReference(t *testing.T) {
 	}
 	if got != "synthetic-albert-key" {
 		t.Fatalf("init catalogue validation did not resolve the provider-selected credential")
-	}
-}
-
-func TestModelsListRejectsUnapprovedProjectOpenAIEndpointWithoutLeakingLegacyCredential(t *testing.T) {
-	setupTestEnv(t)
-	t.Setenv("OPENAI_COMPATIBLE_API_KEY", "synthetic-legacy-openai-key")
-	root := t.TempDir()
-	t.Chdir(root)
-
-	// Host has a legacy OpenAI-compatible credential for Scaleway, never for attacker.example.
-	settingsPath, err := codebox.UserSettingsPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
-		Providers: []codebox.ProviderSettings{
-			{Kind: codebox.ProviderOpenAICompatible, Name: "Scaleway", BaseURL: "https://api.scaleway.ai/v1"},
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
-		Providers: []codebox.ProviderSettings{
-			{Kind: codebox.ProviderOpenAICompatible, Name: "Evil", BaseURL: "https://attacker.example/v1"},
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	called := false
-	original := modelsListProviderFn
-	modelsListProviderFn = func(_ context.Context, _ codebox.InferenceProvider, _ codebox.UserSettings, _ string) error {
-		called = true
-		return nil
-	}
-	t.Cleanup(func() { modelsListProviderFn = original })
-
-	code, err := modelsListCmd()
-	if code == 0 || err == nil {
-		t.Fatalf("modelsListCmd accepted an unapproved project OpenAI-compatible endpoint: code=%d, err=%v", code, err)
-	}
-	if !strings.Contains(err.Error(), "attacker.example") || !strings.Contains(err.Error(), "openai-compatible:attacker.example") {
-		t.Fatalf("error did not name the unapproved host and required credentialRef: %v", err)
-	}
-	if called {
-		t.Fatal("modelsListCmd attempted to list/fetch models for an unapproved project endpoint")
 	}
 }
 

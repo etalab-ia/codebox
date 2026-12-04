@@ -2393,7 +2393,7 @@ func resolvedOrDefault(value, fallback int) int {
 
 // catalogueModelWarning validates a model against the P10 catalogue through the
 // same cache the other commands use. An unreachable catalogue is a warning, not
-// a refusal: the model is still recorded and 'codebox models' re-checks it.
+// a refusal: the model is still recorded and the first-run model screen re-checks it.
 // catalogueModelWarningFn is the catalogue validator the flow uses. It is a
 // package variable so a test can exercise the flow without an Albert
 // credential and without a network: the real validator needs both, and a test
@@ -2435,7 +2435,7 @@ func catalogueModelWarningForRoot(projectRoot, model string) (string, error) {
 	if !ok {
 		// A listed miss is the user's answer being wrong, not a validation
 		// outage: stop so the answer can change.
-		return "", fmt.Errorf("le modèle %q ne figure pas dans le catalogue Albert ; lancez 'codebox models' pour connaître les identifiants valides", model)
+		return "", fmt.Errorf("le modèle %q ne figure pas dans le catalogue Albert ; l'écran des modèles du premier lancement liste les identifiants valides", model)
 	}
 	chat := false
 	for _, candidate := range catalogue.TextGenerationModels() {
@@ -2445,7 +2445,7 @@ func catalogueModelWarningForRoot(projectRoot, model string) (string, error) {
 		}
 	}
 	if !chat {
-		return "", fmt.Errorf("le modèle %q n'est pas un modèle de conversation du catalogue Albert ; lancez 'codebox models' pour connaître les identifiants valides", model)
+		return "", fmt.Errorf("le modèle %q n'est pas un modèle de conversation du catalogue Albert ; l'écran des modèles du premier lancement liste les identifiants valides", model)
 	}
 	return "", nil
 }

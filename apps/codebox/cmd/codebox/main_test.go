@@ -371,33 +371,6 @@ func TestResolveProviderOverlaysProbesLocalServerWhenNoModelsConfigured(t *testi
 	})
 }
 
-func TestModelsListSupportsKeylessLocalServer(t *testing.T) {
-	setupTestEnv(t)
-	origProbe := probeLocalModelServerFn
-	t.Cleanup(func() { probeLocalModelServerFn = origProbe })
-	probeLocalModelServerFn = func(context.Context, string) ([]string, error) {
-		return []string{"qwen2.5:3b", "llama3.2:3b"}, nil
-	}
-	localProv, err := codebox.ResolveProvider(codebox.ProviderSettings{
-		Kind:    codebox.ProviderLocal,
-		Name:    "Ollama",
-		BaseURL: "http://localhost:11434/v1",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := captureStdout(t, func() {
-		if err := modelsListProvider(context.Background(), localProv, codebox.UserSettings{Models: []string{"local/qwen2.5:3b"}}, "local/qwen2.5:3b"); err != nil {
-			t.Fatalf("modelsListProvider(local): %v", err)
-		}
-	})
-	for _, want := range []string{"modèles Ollama (live)", "qwen2.5:3b", "llama3.2:3b"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("models list output missing %q:\n%s", want, out)
-		}
-	}
-}
-
 func TestParsePortsArgs(t *testing.T) {
 	parsed, err := parseArgs([]string{"ports", "add", "8080:80"})
 	if err != nil {
@@ -935,11 +908,23 @@ func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 		{"import", "--help"},
 		{"config", "import-env", ".env"},
 		{"ports", "list"},
-		{"models"},
 	} {
 		if _, err := parseArgs(args); err != nil {
 			t.Errorf("hidden compatibility command %v failed to parse: %v", args, err)
 		}
+	}
+}
+
+// TestRemovedCommandsAreUnknown checks that commands removed from the CLI
+// are rejected as unknown arguments. Later removal tickets add their command here.
+func TestRemovedCommandsAreUnknown(t *testing.T) {
+	for _, name := range []string{"models"} {
+		t.Run(name, func(t *testing.T) {
+			_, err := parseArgs([]string{name})
+			if err == nil || !strings.Contains(err.Error(), "Argument inconnu") {
+				t.Fatalf("parseArgs(%q) error = %v, want Argument inconnu", name, err)
+			}
+		})
 	}
 }
 

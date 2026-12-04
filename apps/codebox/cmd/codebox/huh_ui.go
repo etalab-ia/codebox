@@ -675,7 +675,7 @@ func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.
 		if choice == "model" && input == initCustomModelSentinel {
 			customInput := answers.Model
 			customField := huh.NewInput().Title("Modèle principal (identifiant personnalisé)").
-				Description("Identifiant du modèle ('codebox models' liste les modèles disponibles). Vide ou 'défaut' reprend le modèle par défaut. Échap : annuler.").
+				Description("Identifiant du modèle (l'écran des modèles du premier lancement liste les modèles disponibles). Vide ou 'défaut' reprend le modèle par défaut. Échap : annuler.").
 				Validate(func(s string) error {
 					_, err := validateInitModelInput(answers.Root, s, initHarnessValue(answers))
 					return err
@@ -871,7 +871,7 @@ func newInitModelSelect(answers codebox.InitAnswers, value *string) *huh.Select[
 	options = append(options, huh.NewOption("Saisir un identifiant personnalisé…", initCustomModelSentinel))
 	return huh.NewSelect[string]().
 		Title("Modèle principal").
-		Description("Choisissez le modèle principal du projet ou saisissez un identifiant personnalisé ('codebox models'). Échap : annuler.").
+		Description("Choisissez le modèle principal du projet ou saisissez un identifiant personnalisé (voir l'écran des modèles du premier lancement). Échap : annuler.").
 		Options(options...).
 		Validate(func(s string) error {
 			if s == initCustomModelSentinel {
