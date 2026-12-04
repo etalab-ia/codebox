@@ -8,8 +8,9 @@
 #
 # Reprise : si .loop/<n>/plan.md a été validé, si la branche locale du ticket
 # porte déjà le dev, ou si une PR est déjà ouverte pour elle, le script
-# reprend automatiquement là où le run précédent s'est arrêté. Pour repartir
-# de zéro : supprimer .loop/<n>/ et la branche locale.
+# reprend automatiquement là où le run précédent s'est arrêté. Une issue
+# modifiée depuis le dernier run refait le plan. Pour repartir de zéro :
+# supprimer .loop/<n>/ et la branche locale.
 #
 # Codes de sortie :
 #   0  PR verte (checks requis OK)
@@ -71,7 +72,15 @@ if [ -z "$GOTOOLCHAIN" ]; then echo "loop: pas de directive toolchain dans apps/
 # ---------- issue, modèle, branche ----------
 json=$(gh issue view "$N" --json title,body) || { echo "loop: impossible de lire l'issue #$N" >&2; exit 1; }
 TITLE=$(printf '%s' "$json" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["title"])')
-printf '%s' "$json" | python3 -I -c 'import json,sys; sys.stdout.write(json.load(sys.stdin)["body"])' > "$LOOP/issue.md"
+printf '%s' "$json" | python3 -I -c 'import json,sys; sys.stdout.write(json.load(sys.stdin)["body"])' > "$LOOP/issue.new"
+# Issue modifiée depuis le dernier run : un ancien plan validé n'a plus de
+# sens, on supprime plan.md et ses relectures pour le refaire. On compare le
+# corps (issue.md ne contient que le corps), pas le titre.
+if [ -f "$LOOP/issue.md" ] && ! cmp -s "$LOOP/issue.md" "$LOOP/issue.new"; then
+  rm -f "$LOOP/plan.md" "$LOOP"/plan-review-r*.md
+  say "issue modifiée depuis le dernier run, le plan est refait"
+fi
+mv "$LOOP/issue.new" "$LOOP/issue.md"
 . "$ROOT/scripts/loop-models.env"
 
 # Ligne `**Loop:**` de l'issue : `dev <haiku|deepseek>` (absent = albert/
@@ -120,8 +129,12 @@ PIFLAGS=(-p --no-session --no-mcp --no-skills --no-extensions -e "$ROOT/.pi/exte
 run_agent() {
   local invocation=$1 out=$2 role=$3 round=$4 model=$5
   local attempt tries=2 fb="" used=$model from="" pi_rc=1 usage="" json="" err="" cause=""
-  local n429=0 fb_var="FALLBACK_$(printf '%s' "$role" | tr '[:lower:]' '[:upper:]')"
-  if [ "${model#aws/}" != "$model" ]; then
+  local n429=0 fb_var="FALLBACK_$(printf '%s' "$role" | tr '[:lower:]-' '[:upper:]_')"
+  # Garde : on ne lit que les noms d'environnement valides ; les rôles de ce
+  # script (plan, plan-review, dev, fix, review, review-security, qa) en
+  # produisent toujours un, ce test est une ceinture-bretelles : sans lui,
+  # un nom invalide serait lu par eval comme une autre variable parasite.
+  if [ "${model#aws/}" != "$model" ] && printf '%s' "$fb_var" | grep -Eq '^[A-Z_][A-Z0-9_]*$'; then
     eval "fb=\${$fb_var:-}"  # les noms de rôles sont fixés par ce script
     if [ -z "$fb" ]; then
       tries=1
@@ -453,6 +466,10 @@ if gh pr view "$BRANCH" --json number,state,url > "$LOOP/pr.json" 2>/dev/null; t
     PR_NUMBER=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["number"])' "$LOOP/pr.json")
     PR_URL=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["url"])' "$LOOP/pr.json")
     say "reprise : PR #$PR_NUMBER déjà ouverte"
+    # Le corps portait le plan, les verdicts et la QA de l'ancien run : on le
+    # remplace par ceux du nouveau (plan, verdicts, QA, tokens). Un échec de
+    # cette mise à jour n'arrête pas la loop : la PR reste ouverte.
+    gh pr edit "$PR_NUMBER" --body-file "$LOOP/pr-body.md" || say "corps de PR non mis à jour"
   fi
 fi
 if [ -z "$PR_URL" ]; then
