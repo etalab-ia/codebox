@@ -2352,7 +2352,7 @@ func containsString(values []string, want string) bool {
 // validateModelAgainstCatalogue checks the chosen model against the P10
 // catalogue (cache-first, network when reachable). It returns a warning
 // string; catalogue unavailability is NOT a warning (the model is still
-// written, and 'codebox models' re-checks later).
+// written, and the first-run model screen re-checks later).
 func validateModelAgainstCatalogue(model string) string {
 	apiKey, err := resolveAlbertKeyForCatalogue()
 	if err != nil {
@@ -2370,7 +2370,7 @@ func validateModelAgainstCatalogue(model string) string {
 		return "" // catalogue unreachable and no cache: not a validation failure
 	}
 	if _, ok := catalogue.Find(model); !ok {
-		return fmt.Sprintf("le modèle %q n'est pas dans le catalogue ; il a peut-être été retiré. 'codebox models' liste les identifiants valides.", model)
+		return fmt.Sprintf("le modèle %q n'est pas dans le catalogue ; il a peut-être été retiré. L'écran des modèles du premier lancement liste les identifiants valides.", model)
 	}
 	return ""
 }
