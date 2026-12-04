@@ -54,8 +54,8 @@ pi_config_marker=/var/lib/codebox/pi-config-ready
 printf '%s\n' "$CODEBOX_PI_CONFIG_FINGERPRINT" > "${pi_config_marker}.tmp"
 mv "${pi_config_marker}.tmp" "$pi_config_marker"
 
-# The identity configured by the global setup (P11) reaches the guest through
-# the sandbox environment; these defaults keep an unconfigured machine usable.
-git config --global user.name "${CODEBOX_GIT_NAME:-Albert Code Agent}"
-git config --global user.email "${CODEBOX_GIT_EMAIL:-albert-code@noreply.etalab.gouv.fr}"
+# Codebox sets the agent identity in the sandbox environment; the defaults
+# cover a missing variable so a guest can always commit.
+git config --global user.name "${CODEBOX_GIT_NAME:-codebox (AI agent)}"
+git config --global user.email "${CODEBOX_GIT_EMAIL:-codebox@noreply.etalab.gouv.fr}"
 git config --global --add safe.directory '*'

@@ -1,29 +1,59 @@
 package codebox
 
 import (
+	"context"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
-func TestGuestGitIdentityConfiguredAndDefault(t *testing.T) {
-	// Configured values win; empty fields fall back per-field, so a
-	// partially configured identity keeps the documented default for the
-	// missing half only.
-	name, email := guestGitIdentity("Luis", "luis@example.gouv.fr")
-	if name != "Luis" || email != "luis@example.gouv.fr" {
-		t.Fatalf("configured identity = %q <%s>", name, email)
+func TestGuestGitIdentityIsAgent(t *testing.T) {
+	// A host identity saved by the old setup wizard must not shape guest
+	// commits: the agent commits under its own fixed identity, never the
+	// host's saved one.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("AppData", filepath.Join(home, "AppData"))
+	settingsPath, err := UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
 	}
-	name, email = guestGitIdentity("", "")
-	if name != "Albert Code Agent" || email != "albert-code@noreply.etalab.gouv.fr" {
-		t.Fatalf("default identity = %q <%s>", name, email)
+	if err := WriteUserSettings(DefaultFS, settingsPath, UserSettings{
+		SchemaVersion: 1, GitName: "Host User", GitEmail: "host@example.test",
+	}); err != nil {
+		t.Fatal(err)
 	}
-	name, email = guestGitIdentity("Luis", "")
-	if name != "Luis" || email != "albert-code@noreply.etalab.gouv.fr" {
-		t.Fatalf("partial identity = %q <%s>", name, email)
+
+	name, email := guestGitIdentity()
+	if name != agentGitName || email != agentGitEmail {
+		t.Fatalf("guestGitIdentity = %q <%s>", name, email)
 	}
-	name, email = guestGitIdentity("", "luis@example.gouv.fr")
-	if name != "Albert Code Agent" || email != "luis@example.gouv.fr" {
-		t.Fatalf("email-only identity = %q <%s>", name, email)
+
+	client := &fakeMSBClient{}
+	m := newTestMicrosandbox(t, client)
+	env := m.sandboxEnv()
+	if env[msbGitNameEnv] != agentGitName || env[msbGitEmailEnv] != agentGitEmail {
+		t.Fatalf("sandboxEnv identity = %q <%s>", env[msbGitNameEnv], env[msbGitEmailEnv])
+	}
+	next := m.nextStartEnv()
+	if next[msbGitNameEnv] != agentGitName || next[msbGitEmailEnv] != agentGitEmail {
+		t.Fatalf("nextStartEnv identity = %q <%s>", next[msbGitNameEnv], next[msbGitEmailEnv])
+	}
+
+	// The initial snapshot commit in the guest uses the same identity, and
+	// the host's saved one never reaches the bootstrap script.
+	if err := m.ensureGuestRepository(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(client.calls, "\n")
+	if !strings.Contains(joined, "user.name='codebox (AI agent)'") || !strings.Contains(joined, "user.email='codebox@noreply.etalab.gouv.fr'") {
+		t.Fatalf("the guest bootstrap does not commit under the agent identity; calls: %v", client.calls)
+	}
+	if strings.Contains(joined, "Host User") {
+		t.Fatalf("the host identity reached the guest bootstrap; calls: %v", client.calls)
 	}
 }
 

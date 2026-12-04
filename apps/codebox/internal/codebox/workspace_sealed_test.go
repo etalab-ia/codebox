@@ -401,9 +401,9 @@ func TestExportGuestChangesEmptyWhenClean(t *testing.T) {
 	}
 }
 
-// TestGuestRepositoryUsesConfiguredIdentity pins the P11 identity reaching
-// the guest repository through the command the provisioning path runs, rather
-// than the guest script's hardcoded default.
+// TestGuestRepositoryUsesConfiguredIdentity pins the agent identity reaching
+// the guest repository through the command the provisioning path runs,
+// whatever the host settings hold.
 func TestGuestRepositoryUsesConfiguredIdentity(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -415,7 +415,7 @@ func TestGuestRepositoryUsesConfiguredIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := WriteUserSettings(DefaultFS, path, UserSettings{
-		SchemaVersion: 1, GitName: "Luis Arias", GitEmail: "luis@example.gouv.fr",
+		SchemaVersion: 1, GitName: "Host User", GitEmail: "host@example.test",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -425,8 +425,11 @@ func TestGuestRepositoryUsesConfiguredIdentity(t *testing.T) {
 		t.Fatalf("ensureGuestRepository: %v", err)
 	}
 	joined := strings.Join(client.calls, "\n")
-	if !strings.Contains(joined, "Luis Arias") || !strings.Contains(joined, "luis@example.gouv.fr") {
-		t.Fatalf("the guest commit must use the configured identity: %v", client.calls)
+	if !strings.Contains(joined, "user.name='codebox (AI agent)'") || !strings.Contains(joined, "user.email='codebox@noreply.etalab.gouv.fr'") {
+		t.Fatalf("the guest commit must use the agent identity: %v", client.calls)
+	}
+	if strings.Contains(joined, "Host User") {
+		t.Fatalf("the host identity reached the guest repository: %v", client.calls)
 	}
 }
 

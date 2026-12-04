@@ -334,9 +334,9 @@ func TestParseAppliedPortMappingsReadsPersistedNetworkConfig(t *testing.T) {
 	}
 }
 
-// TestMSBSandboxEnvCarriesGitIdentity pins the P11 identity reaching the
+// TestMSBSandboxEnvCarriesGitIdentity pins the agent identity reaching the
 // guest through the environment the prep script reads, so commits made inside
-// the sandbox carry the configured identity rather than the script default.
+// the sandbox always carry the agent identity, never a host-saved one.
 func TestMSBSandboxEnvCarriesGitIdentity(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -348,13 +348,13 @@ func TestMSBSandboxEnvCarriesGitIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := WriteUserSettings(DefaultFS, path, UserSettings{
-		SchemaVersion: 1, GitName: "Luis Arias", GitEmail: "luis@example.gouv.fr",
+		SchemaVersion: 1, GitName: "Host User", GitEmail: "host@example.test",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	m := newTestMicrosandbox(t, &fakeMSBClient{})
 	env := m.sandboxEnv()
-	if env[msbGitNameEnv] != "Luis Arias" || env[msbGitEmailEnv] != "luis@example.gouv.fr" {
+	if env[msbGitNameEnv] != agentGitName || env[msbGitEmailEnv] != agentGitEmail {
 		t.Fatalf("guest env identity = %q <%s>", env[msbGitNameEnv], env[msbGitEmailEnv])
 	}
 	// The prep script must actually read those names, or the env is inert.
