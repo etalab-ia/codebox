@@ -3,6 +3,7 @@ package codebox
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -28,14 +29,74 @@ func TestLoadConfigEmptyPasswordPreserved(t *testing.T) {
 	}
 }
 
-func TestLoadConfigUnsetPasswordUsesDefault(t *testing.T) {
-	cfg := LoadConfig(lookupFrom(map[string]string{}))
-	if cfg.PasswordSet {
-		t.Fatal("PasswordSet = true, want false when unset")
+// TestLoadConfigPasswordPrecedence pins the backend-password contract: the
+// variable wins when present, an explicitly empty value means no auth, and an
+// unset variable stays empty in LoadConfig (the per-host generated value is
+// added by LoadConfigEnvQuiet, never by the pure resolver).
+func TestLoadConfigPasswordPrecedence(t *testing.T) {
+	cases := []struct {
+		name     string
+		env      map[string]string
+		wantPass string
+		wantSet  bool
+	}{
+		{"explicit value wins", map[string]string{"OPENCODE_SERVER_PASSWORD": "s3cret"}, "s3cret", true},
+		{"explicit empty means no auth", map[string]string{"OPENCODE_SERVER_PASSWORD": ""}, "", true},
+		{"unset stays empty", map[string]string{}, "", false},
 	}
-	if cfg.Password != DefaultPassword {
-		t.Fatalf("Password = %q, want %q", cfg.Password, DefaultPassword)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := LoadConfig(lookupFrom(c.env))
+			if cfg.Password != c.wantPass {
+				t.Errorf("Password = %q, want %q", cfg.Password, c.wantPass)
+			}
+			if cfg.PasswordSet != c.wantSet {
+				t.Errorf("PasswordSet = %v, want %v", cfg.PasswordSet, c.wantSet)
+			}
+			if cfg.PasswordErr != nil {
+				t.Errorf("PasswordErr = %v, want nil", cfg.PasswordErr)
+			}
+		})
 	}
+
+	// LoadConfigEnvQuiet wires the per-host generation: when the variable is
+	// unset it writes a 64-hex value to <HOME>/.local/state/codebox, and an
+	// explicit variable wins without touching the file.
+	t.Run("LoadConfigEnvQuiet generates a per-host value", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		t.Setenv("OPENCODE_SERVER_PASSWORD", "")
+		os.Unsetenv("OPENCODE_SERVER_PASSWORD")
+		cfg := LoadConfigEnvQuiet()
+		if cfg.PasswordErr != nil {
+			t.Fatalf("PasswordErr = %v, want nil", cfg.PasswordErr)
+		}
+		if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(cfg.Password) {
+			t.Fatalf("Password = %q, want 64 lowercase hex characters", cfg.Password)
+		}
+		path := filepath.Join(home, ".local", "state", "codebox", "backend-password")
+		stored, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		if strings.TrimSpace(string(stored)) != cfg.Password {
+			t.Fatalf("stored value = %q, want the generated password %q", stored, cfg.Password)
+		}
+
+		t.Setenv("OPENCODE_SERVER_PASSWORD", "s3cret")
+		cfg = LoadConfigEnvQuiet()
+		if cfg.Password != "s3cret" || !cfg.PasswordSet {
+			t.Fatalf("an explicit variable must win: Password=%q set=%v", cfg.Password, cfg.PasswordSet)
+		}
+		after, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s again: %v", path, err)
+		}
+		if string(after) != string(stored) {
+			t.Fatalf("an explicit OPENCODE_SERVER_PASSWORD must not touch the per-host file: %q -> %q", stored, after)
+		}
+	})
 }
 
 func TestLoadConfigDefaults(t *testing.T) {
@@ -186,14 +247,14 @@ func TestAgentVMBaseTemplateSpecUsesConfigResources(t *testing.T) {
 }
 
 func TestParseDotenv(t *testing.T) {
-	m := parseDotenv("# comment\nALBERT_API_KEY=\nOPENCODE_SERVER_USERNAME=opencode\nexport OPENCODE_SERVER_PASSWORD=\"albert-dev-pass\"\nRUNTIME=agent-vm\n")
+	m := parseDotenv("# comment\nALBERT_API_KEY=\nOPENCODE_SERVER_USERNAME=opencode\nexport OPENCODE_SERVER_PASSWORD=\"s3cret\"\nRUNTIME=agent-vm\n")
 	if m["ALBERT_API_KEY"] != "" {
 		t.Errorf("empty value not preserved: %q", m["ALBERT_API_KEY"])
 	}
 	if m["OPENCODE_SERVER_USERNAME"] != "opencode" {
 		t.Errorf("username = %q", m["OPENCODE_SERVER_USERNAME"])
 	}
-	if m["OPENCODE_SERVER_PASSWORD"] != "albert-dev-pass" {
+	if m["OPENCODE_SERVER_PASSWORD"] != "s3cret" {
 		t.Errorf("quoted value not stripped: %q", m["OPENCODE_SERVER_PASSWORD"])
 	}
 	if m["RUNTIME"] != "agent-vm" {
@@ -270,6 +331,9 @@ func TestWorkspaceDirSetRecordsExplicitConfiguration(t *testing.T) {
 // silently.
 func TestLoadConfigEnvDoesNotApplyDotenvImplicitly(t *testing.T) {
 	dir := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	wd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -318,6 +382,9 @@ func TestLoadConfigEnvDoesNotApplyDotenvImplicitly(t *testing.T) {
 
 func TestLoadConfigEnvQuietDoesNotApplyDotenvOrWarn(t *testing.T) {
 	dir := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	wd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -346,6 +413,9 @@ func TestLoadConfigEnvQuietDoesNotApplyDotenvOrWarn(t *testing.T) {
 }
 
 func TestLoadConfigEnvTrimsAlbertAPIKey(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("ALBERT_API_KEY", "  environment-secret \n")
 	cfg := LoadConfigEnv()
 	if cfg.APIKey != "environment-secret" {

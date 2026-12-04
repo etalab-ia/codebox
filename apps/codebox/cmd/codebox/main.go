@@ -76,6 +76,12 @@ func run(args []string) (int, error) {
 		return setupCmd(parsed.setupArgs)
 	}
 	cfg := codebox.LoadConfigEnvQuiet()
+	// A launch must never run with an empty backend password: an unreadable
+	// state dir cannot fall back to a value, so the generation failure is
+	// surfaced before anything dispatches.
+	if cfg.PasswordErr != nil {
+		return 1, cfg.PasswordErr
+	}
 	cfg.CodeboxVersion = version
 	cfg.GuestCredentialsAcknowledged = parsed.ackGuestCreds
 	if parsed.networkMode != "" {
