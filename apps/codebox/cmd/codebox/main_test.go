@@ -510,6 +510,11 @@ func TestParseArgsConflictingRuntimes(t *testing.T) {
 // version` used to fail with "select --microsandbox or --agent-vm, ...".
 func TestRunNeedsNoRuntimeForLocalActions(t *testing.T) {
 	t.Setenv("RUNTIME", "")
+	home := t.TempDir()
+	// LoadConfigEnvQuiet generates and stores the per-host backend password,
+	// so run must point the home at a disposable dir.
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	for _, args := range [][]string{{"version"}, {"help"}, {"-V"}} {
 		if _, err := run(args); err != nil {
 			t.Errorf("run(%v) = %v, want no error", args, err)
