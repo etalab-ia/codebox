@@ -507,15 +507,13 @@ func seedCompletedMachine(t *testing.T, env journeyEnv) {
 
 	settingsPath := filepath.Join(userConfigBaseFor(env.home), "codebox", "settings.json")
 	settings := codebox.UserSettings{
-		SchemaVersion:     1,
-		DefaultModel:      "albert/deepseek-v4-flash",
-		Models:            []string{"albert/deepseek-v4-flash"},
-		Providers:         codebox.DefaultProviderSettings(),
-		CredentialRef:     string(codebox.CredentialAlbert),
-		GitName:           "Test User",
-		GitEmail:          "test@example.gouv.fr",
-		StatsEnabled:      false,
-		StatsConsentAsked: true,
+		SchemaVersion: 1,
+		DefaultModel:  "albert/deepseek-v4-flash",
+		Models:        []string{"albert/deepseek-v4-flash"},
+		Providers:     codebox.DefaultProviderSettings(),
+		CredentialRef: string(codebox.CredentialAlbert),
+		GitName:       "Test User",
+		GitEmail:      "test@example.gouv.fr",
 	}
 	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, settings); err != nil {
 		t.Fatalf("write user settings: %v", err)

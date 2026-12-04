@@ -169,14 +169,12 @@ jobs:
             echo "CLI_DIR=apps/codebox" >> "$GITHUB_ENV"
             echo "GO_MOD_FILE=apps/codebox/go.mod" >> "$GITHUB_ENV"
             echo "GO_SUM_FILE=apps/codebox/go.sum" >> "$GITHUB_ENV"
-            echo "STATS_SYM=github.com/etalab-ia/codebox/apps/codebox/internal/codebox.StatsEndpointDefault" >> "$GITHUB_ENV"
             echo "GATEWAY_SYM=github.com/etalab-ia/codebox/apps/codebox/internal/codebox.CodeboxServerURLDefault" >> "$GITHUB_ENV"
             echo "DIST_OUT=../../dist" >> "$GITHUB_ENV"
           else
             echo "CLI_DIR=." >> "$GITHUB_ENV"
             echo "GO_MOD_FILE=go.mod" >> "$GITHUB_ENV"
             echo "GO_SUM_FILE=go.sum" >> "$GITHUB_ENV"
-            echo "STATS_SYM=github.com/etalab-ia/codebox/internal/codebox.StatsEndpointDefault" >> "$GITHUB_ENV"
             echo "GATEWAY_SYM=github.com/etalab-ia/codebox/internal/codebox.CodeboxServerURLDefault" >> "$GITHUB_ENV"
             echo "DIST_OUT=dist" >> "$GITHUB_ENV"
           fi
@@ -193,19 +191,11 @@ jobs:
       - name: Build release binary
         env:
           VERSION: ${{ needs.release-please.outputs.codebox_tag_name }}
-          # Where usage statistics are sent. Kept in the CODEBOX_STATS_URL
-          # repository variable so changing the receiving document is a
-          # settings change, not a code change. Empty (unset variable, forks)
-          # means no endpoint, and nothing is ever sent.
-          STATS_URL: ${{ vars.CODEBOX_STATS_URL }}
           GATEWAY_URL: ${{ vars.CODEBOX_SERVER_URL }}
         run: |
           VERSION="${VERSION#codebox-}"
           mkdir -p dist
           LDFLAGS="-s -w -X main.version=$VERSION"
-          if [ -n "$STATS_URL" ]; then
-            LDFLAGS="$LDFLAGS -X ${STATS_SYM}=$STATS_URL"
-          fi
           if [ -n "$GATEWAY_URL" ]; then
             LDFLAGS="$LDFLAGS -X ${GATEWAY_SYM}=$GATEWAY_URL"
           fi
@@ -258,14 +248,12 @@ jobs:
             echo "CLI_DIR=apps/codebox" >> "$GITHUB_ENV"
             echo "GO_MOD_FILE=apps/codebox/go.mod" >> "$GITHUB_ENV"
             echo "GO_SUM_FILE=apps/codebox/go.sum" >> "$GITHUB_ENV"
-            echo "STATS_SYM=github.com/etalab-ia/codebox/apps/codebox/internal/codebox.StatsEndpointDefault" >> "$GITHUB_ENV"
             echo "GATEWAY_SYM=github.com/etalab-ia/codebox/apps/codebox/internal/codebox.CodeboxServerURLDefault" >> "$GITHUB_ENV"
             echo "DIST_OUT=../../dist" >> "$GITHUB_ENV"
           else
             echo "CLI_DIR=." >> "$GITHUB_ENV"
             echo "GO_MOD_FILE=go.mod" >> "$GITHUB_ENV"
             echo "GO_SUM_FILE=go.sum" >> "$GITHUB_ENV"
-            echo "STATS_SYM=github.com/etalab-ia/codebox/internal/codebox.StatsEndpointDefault" >> "$GITHUB_ENV"
             echo "GATEWAY_SYM=github.com/etalab-ia/codebox/internal/codebox.CodeboxServerURLDefault" >> "$GITHUB_ENV"
             echo "DIST_OUT=dist" >> "$GITHUB_ENV"
           fi
@@ -313,15 +301,11 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ needs.release-please.outputs.codebox_tag_name }}
-          STATS_URL: ${{ vars.CODEBOX_STATS_URL }}
           GATEWAY_URL: ${{ vars.CODEBOX_SERVER_URL }}
         run: |
           VERSION="${VERSION#codebox-}"
           mkdir -p dist
           LDFLAGS="-s -w -X main.version=$VERSION"
-          if [ -n "$STATS_URL" ]; then
-            LDFLAGS="$LDFLAGS -X ${STATS_SYM}=$STATS_URL"
-          fi
           if [ -n "$GATEWAY_URL" ]; then
             LDFLAGS="$LDFLAGS -X ${GATEWAY_SYM}=$GATEWAY_URL"
           fi

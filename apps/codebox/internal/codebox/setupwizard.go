@@ -398,7 +398,7 @@ func (w SetupWizard) SaveIdentity(name, email string) error {
 // modelChosen is false when the model prompt was never answered (EOF, Ctrl-D):
 // the stored model is then left exactly as it was, so an unanswered run cannot
 // silently reset a configuration the user never asked to change.
-func (w SetupWizard) SaveSettings(model string, models []string, modelChosen bool, providers []InferenceProvider, statsEnabled, statsConsentAsked bool) error {
+func (w SetupWizard) SaveSettings(model string, models []string, modelChosen bool, providers []InferenceProvider) error {
 	path, err := UserSettingsPath()
 	if err != nil {
 		return err
@@ -434,8 +434,6 @@ func (w SetupWizard) SaveSettings(model string, models []string, modelChosen boo
 		// custom credentialRef already chosen by the user (#308).
 		us.CredentialRef = string(CredentialAlbert)
 	}
-	us.StatsEnabled = statsEnabled
-	us.StatsConsentAsked = statsConsentAsked
 	if err := WriteUserSettings(w.FS, path, us); err != nil {
 		return err
 	}
@@ -444,8 +442,6 @@ func (w SetupWizard) SaveSettings(model string, models []string, modelChosen boo
 		j.Models = append([]string(nil), models...)
 		j.ModelChosen = true
 	}
-	j.StatsEnabled = statsEnabled
-	j.StatsConsentAsked = statsConsentAsked
 	return WriteSetupJournal(w.FS, w.StateDir, j)
 }
 

@@ -322,7 +322,6 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 			// Intro before any prompt on a genuinely fresh run. A resumed run
 			// skips it (the else branch below).
 			if !printSetupIntro() {
-				recordSetupAbandon(stateDir, "intro")
 				return 1, nil
 			}
 		}
@@ -373,7 +372,6 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 		selected, defaultModel, ok, err := promptSetupModels(providers, models, model)
 		if errors.Is(err, huh.ErrUserAborted) {
 			fmt.Println("Configuration annulée.")
-			recordSetupAbandon(stateDir, "models")
 			return 1, nil
 		}
 		if err != nil {
@@ -546,7 +544,6 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 				// Identity is persisted here, not at final apply: an
 				// abort must cancel setup, not save partial values.
 				fmt.Println("\nConfiguration annulée.")
-				recordSetupAbandon(stateDir, "identity")
 				return 1, nil
 			}
 			if err != nil && !errors.Is(err, huh.ErrUserAborted) {
@@ -575,15 +572,6 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 		}
 	}
 
-	// Statistics are opt-in via `codebox stats on` (#462). Preserve any
-	// existing explicit choice (durable or journaled) without prompting during
-	// setup; new or undecided installations remain off by default.
-	statsEnabled, statsAsked := codebox.ReadStatsConsent(fs, userSettingsPathOrEmpty())
-	if j.StatsConsentAsked {
-		statsEnabled, statsAsked = j.StatsEnabled, true
-	}
-	consentDurableEnabled, consentDurableAsked := statsEnabled, statsAsked
-	j.StatsEnabled = statsEnabled
 	if j.GitHubReplacePending {
 		fmt.Println("Remplacement GitHub annulé ; le token existant sera conservé.")
 		j.GitHubReplacePending = false
@@ -597,19 +585,7 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 	if err := w.SaveIdentity(j.GitName, j.GitEmail); err != nil {
 		return 1, err
 	}
-	// Re-resolve consent at apply time: the runtime install below can take
-	// minutes, during which the user may run `stats on` or `stats off` in
-	// another terminal. Only a durable decision that CHANGED since the
-	// consent answer counts as external; an unchanged durable value is the
-	// user's own answer in this wizard, not something to override it.
-	if latest, latestAsked := codebox.ReadStatsConsent(fs, userSettingsPathOrEmpty()); latestAsked && (latest != consentDurableEnabled || latestAsked != consentDurableAsked) {
-		statsEnabled, statsAsked = latest, true
-		j.StatsEnabled = latest
-		j.StatsConsentAsked = true
-	} else if latest, jerr := codebox.ReadSetupJournal(fs, stateDir); jerr == nil && latest.StatsConsentAsked {
-		statsEnabled, statsAsked = latest.StatsEnabled, true
-	}
-	if err := w.SaveSettings(model, models, modelAnswered, providers, statsEnabled, statsAsked); err != nil {
+	if err := w.SaveSettings(model, models, modelAnswered, providers); err != nil {
 		return 1, err
 	}
 	// The configuration is applied (#333): the recap is the summary of what
@@ -678,27 +654,11 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 	} else {
 		fmt.Println("  Modèles             DeepSeek V4 Flash (par défaut)")
 	}
-	if statsEnabled {
-		fmt.Println("  Statistiques d'usage : partagées (désactiver avec 'codebox stats off')")
-	} else {
-		fmt.Println("  Statistiques d'usage : désactivées (activer avec 'codebox stats on')")
-	}
 	fmt.Println()
 	fmt.Println(setupRuntimeSummary(j.Preflight))
 	if err := w.CompleteSetup(); err != nil {
 		return 1, fmt.Errorf("la configuration a été enregistrée, mais son état final n'a pas pu être écrit : %w", err)
 	}
-	codebox.RecordStatsEvent(fs, stateDir, codebox.StatsEventInput{
-		Kind:    "setup",
-		Version: version,
-		Setup: &codebox.SetupStats{
-			Platforms:    setupStatsProviders(providers),
-			Models:       append([]string(nil), j.Models...),
-			DefaultModel: j.DefaultModel,
-			GitHubToken:  codebox.ContainsCredentialKind(j.CredentialKinds, "github") || setupCredentialPresentFn(ctx, codebox.CredentialGithub),
-			GitConfig:    strings.TrimSpace(j.GitName) != "" && strings.TrimSpace(j.GitEmail) != "",
-		},
-	})
 	fmt.Println()
 	fmt.Println(setupCompletionMessage())
 	return 0, nil
@@ -1417,7 +1377,6 @@ func albertEnvKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in
 			fmt.Printf("%s (%s)\n", providerUnreachableMessage(provider), probe.Detail)
 			retry, abort := credentialRetryChoice(in, providerUnreachableMessage(provider))
 			if abort {
-				recordSetupAbandon(stateDir, "credentials")
 				return true, false, cancelledSetupError(stateDir)
 			}
 			if retry {
@@ -1579,13 +1538,11 @@ func providerKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in 
 		} else {
 			value, ok := promptSecret(in, providerKeyPrompt(provider))
 			if !ok {
-				recordSetupAbandon(stateDir, "credentials")
 				return provider, false, cancelledSetupError(stateDir)
 			}
 			key = value
 		}
 		if key == "" {
-			recordSetupAbandon(stateDir, "credentials")
 			return provider, false, cancelledSetupError(stateDir)
 		}
 		probe, err := w.ValidateProviderCredential(ctx, provider, key)
@@ -1630,7 +1587,6 @@ func providerKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in 
 			}
 			retry, abort := credentialRetryChoice(in, providerUnreachableMessage(provider))
 			if abort {
-				recordSetupAbandon(stateDir, "credentials")
 				return provider, false, cancelledSetupError(stateDir)
 			}
 			if retry {
@@ -2381,30 +2337,6 @@ var errSetupCancelled = errors.New("setup annulé")
 
 func cancelledSetupError(stateDir string) error {
 	return fmt.Errorf("%w ; relancez 'codebox setup' pour reprendre là où il s'était arrêté (journal : %s)", errSetupCancelled, codebox.SetupJournalPath(stateDir))
-}
-
-// recordSetupAbandon queues the last stage reached when the user leaves the
-// wizard. RecordStatsEvent resolves consent itself: a journal answer wins
-// when present, and the durable decision applies otherwise (a user who
-// already opted in does not lose their exits on a fresh run).
-func recordSetupAbandon(stateDir, stage string) {
-	codebox.RecordStatsEvent(codebox.DefaultFS, stateDir, codebox.StatsEventInput{
-		Kind:    "abandon",
-		Stage:   stage,
-		Version: version,
-	})
-}
-
-// setupStatsProviders lists the platforms actually connected at the end of
-// setup, by kind. The final selection is what counts: a platform removed
-// during "Modifier" must not be reported because its key was stored earlier.
-// A user-supplied platform name is never recorded.
-func setupStatsProviders(providers []codebox.InferenceProvider) []string {
-	platforms := make([]string, 0, len(providers))
-	for _, provider := range providers {
-		platforms = append(platforms, string(provider.Kind))
-	}
-	return platforms
 }
 
 // Albert API links shown on the key screen: where to create a key, and the

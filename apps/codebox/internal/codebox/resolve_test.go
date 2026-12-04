@@ -265,6 +265,23 @@ func TestReadUserSettingsRoundTrip(t *testing.T) {
 	}
 }
 
+// TestUserSettingsLoadsLegacyStatsFields checks that a settings file written by
+// an older version, which still holds the removed statistics fields, loads.
+func TestUserSettingsLoadsLegacyStatsFields(t *testing.T) {
+	fs := newMapFS()
+	fs.WriteFile("/x/settings.json", []byte(`{"schemaVersion":2,"defaultModel":"albert/x","statsEnabled":true,"statsConsentAsked":true}`), 0o600)
+	us, err := ReadUserSettings(fs, "/x/settings.json")
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if us.DefaultModel != "albert/x" {
+		t.Errorf("DefaultModel = %q, want albert/x", us.DefaultModel)
+	}
+	if us.SchemaVersion != userSettingsSchemaVersion {
+		t.Errorf("SchemaVersion = %d, want %d", us.SchemaVersion, userSettingsSchemaVersion)
+	}
+}
+
 func TestReadUserSettingsNewerSchemaRejected(t *testing.T) {
 	fs := newMapFS()
 	fs.WriteFile("/x/settings.json", []byte(`{"schemaVersion": 99, "defaultRuntime": "agent-vm"}`), 0o600)

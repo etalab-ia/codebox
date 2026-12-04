@@ -1169,7 +1169,6 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 			answers, stepErr = askHarnessStepHuh(opts, answers)
 		}
 		if stepErr != nil {
-			recordInitAbandon(answers.Root, "harness")
 			return answers, stepErr
 		}
 		if showStepLines && !step3Printed {
@@ -1178,7 +1177,6 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 		}
 		answers, stepErr = askVMStepHuh(opts, answers)
 		if stepErr != nil {
-			recordInitAbandon(answers.Root, "vm")
 			return answers, stepErr
 		}
 		if showStepLines && !step4Printed {
@@ -1270,7 +1268,6 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 		}
 		if len(skillsFormGroups) > 0 {
 			if err := huhRun(huh.NewForm(skillsFormGroups...)); err != nil {
-				recordInitAbandon(answers.Root, "skills")
 				return answers, err
 			}
 		}
@@ -1312,7 +1309,6 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 		if needsSkillsConfirm && !emptySkillsConfirmed {
 			proceed, err := initEmptySkillsConfirmFn()
 			if err != nil {
-				recordInitAbandon(answers.Root, "skills")
 				return answers, err
 			}
 			if !proceed {
@@ -1331,13 +1327,11 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 			if err := huhRun(huh.NewForm(mcpGroup)); err != nil {
 				// The MCP form is a distinct step: an interruption here
 				// must not be attributed to skills (#310).
-				recordInitAbandon(answers.Root, "mcp")
 				return answers, err
 			}
 		}
 		retryMCPs, err := commitInitHuhMCPs(opts, &answers, mcps)
 		if err != nil {
-			recordInitAbandon(answers.Root, "mcp")
 			return answers, err
 		}
 		if retryMCPs {
@@ -1359,7 +1353,6 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 				var err error
 				answers, err = askGitHubStepHuh(answers, initGitHubStepTitle(opts))
 				if err != nil {
-					recordInitAbandon(answers.Root, "github")
 					return answers, err
 				}
 			}
