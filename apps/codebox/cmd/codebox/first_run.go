@@ -28,7 +28,7 @@ var firstRunChooseModelsFn = func(providers []codebox.InferenceProvider, current
 	return models, defaultModel, err
 }
 
-// combinedFirstRun runs the approved six-screen flow: welcome, provider/key &
+// combinedFirstRun runs the approved six-screen flow: provider/key &
 // models, agent, runtime, skills and MCP. The last four screens belong to
 // initRun; GitHub and advanced settings are conditional, not additional
 // default steps.
@@ -39,7 +39,6 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	if err := firstRunWelcome(opts.Root); err != nil {
 		return 1, err
 	}
-	fmt.Printf("[1/6] Bienvenue : %s ✅\n", firstRunProjectName(opts.Root))
 
 	ctx := context.Background()
 	fs := codebox.DefaultFS
@@ -202,19 +201,6 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	return 0, nil
 }
 
-func firstRunProjectName(root string) string {
-	if root == "" {
-		root, _ = os.Getwd()
-	} else if abs, err := filepath.Abs(root); err == nil {
-		root = abs
-	}
-	project := filepath.Base(filepath.Clean(root))
-	if project == "." || project == string(filepath.Separator) || project == "" {
-		return root
-	}
-	return project
-}
-
 func setupPlatformsContain(platforms []codebox.SetupPlatform, kind codebox.ProviderKind) bool {
 	for _, p := range platforms {
 		if codebox.ProviderKind(p.Kind) == kind {
@@ -290,7 +276,7 @@ func firstRunWelcome(root string) error {
 		proceed := false
 		err := huhRun(huh.NewForm(huh.NewGroup(
 			huh.NewConfirm().
-				Title("[1/6] Bienvenue dans codebox — dossier personnel (~)").
+				Title("codebox : dossier personnel (~)").
 				Description(fmt.Sprintf("Projet : %s\nDossier : %s\n\nAttention : vous êtes dans votre dossier personnel (~), pas dans un dossier de projet.\nPlacez-vous plutôt dans un dossier de projet ('cd mon-projet && codebox').\n\nContinuer quand même dans %s ?", project, displayRoot, displayRoot)).
 				Affirmative("Oui").
 				Negative("Non").
@@ -304,11 +290,7 @@ func firstRunWelcome(root string) error {
 		}
 		return nil
 	}
-	return huhRun(huh.NewForm(huh.NewGroup(
-		huh.NewNote().
-			Title("[1/6] Bienvenue dans codebox").
-			Description(fmt.Sprintf("Projet : %s\nDossier : %s\n\nSix écrans courts configurent le poste si nécessaire, puis ce projet. Les réglages techniques restent disponibles avec 'codebox init --advanced'.\n\nAppuyez sur Entrée pour commencer, ou sur Ctrl+C pour quitter.", project, displayRoot)),
-	)))
+	return nil
 }
 
 func relWithinDir(base, target string) (string, bool) {

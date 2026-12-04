@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
 
@@ -735,157 +734,6 @@ func (w InitWizard) resolveDefaultModel(harness Harness) string {
 	return defaultOpencodeModel
 }
 
-// FormatInteractiveInitReview is the concise, shared interactive recap (#171).
-// The non-interactive FormatInitReview intentionally remains the detailed
-// --yes output, including its pinned skill revisions and content digests.
-func FormatInteractiveInitReview(plan InitPlan) string {
-	var b strings.Builder
-	a := plan.Answers
-	row := func(label, value string) { fmt.Fprintf(&b, "  %-12s %s\n", label, value) }
-	continuation := func(value string) { fmt.Fprintf(&b, "                %s\n", value) }
-	fmt.Fprintf(&b, "Récapitulatif du projet : %s\n\n", filepath.Base(a.Root))
-
-	if len(a.Skills) == 0 {
-		row("Skills", "aucune sélectionnée")
-	} else {
-		names := make([]string, 0, len(a.Skills))
-		for _, id := range a.Skills {
-			names = append(names, strings.TrimPrefix(id, "official/"))
-		}
-		storage := "(avec le projet)"
-		if a.SkillsLocalOnly {
-			storage = "(sur ce poste)"
-		}
-		row("Skills", strings.Join(names, ", ")+"                "+storage)
-		if plan.Expert {
-			for _, id := range a.Skills {
-				if lock := plan.SkillLocks[id]; lock.Revision != "" {
-					continuation(fmt.Sprintf("%s : révision %s", id, lock.Revision))
-				}
-			}
-		}
-	}
-
-	if len(a.MCPConnectors) == 0 {
-		row("MCP", "aucun sélectionné")
-	}
-	checked := make(map[string]InitMCPCheck, len(plan.MCPChecks))
-	for _, check := range plan.MCPChecks {
-		checked[check.ID] = check
-	}
-	firstMCP := true
-	writeMCP := func(id, detail string) {
-		if firstMCP {
-			row("MCP", detail)
-			firstMCP = false
-		} else {
-			continuation(detail)
-		}
-	}
-	for _, connector := range MCPConnectors() {
-		if !containsMCPConnector(a.MCPConnectors, connector.ID) {
-			continue
-		}
-		check := checked[connector.ID]
-		status := "⚠️ accès non vérifié"
-		if check.Checked {
-			status = "⚠️ injoignable"
-			if check.Reachable {
-				status = "✅ joignable"
-			}
-		}
-		writeMCP(connector.ID, fmt.Sprintf("%s → %s   %s", connector.ID, connector.Endpoint, status))
-	}
-	for _, choice := range BrowserMCPs() {
-		if containsMCPConnector(a.MCPConnectors, choice.ID) {
-			writeMCP(choice.ID, choice.ID+" — "+choice.Description+" ; installation au premier lancement")
-		}
-	}
-	for _, id := range a.MCPConnectors {
-		if reason, removed := RemovedMCPIDs[id]; removed {
-			writeMCP(id, id+" : non repris — "+reason)
-		}
-	}
-
-	if a.GitHubWorkflow {
-		row("GitHub", "pull requests en draft sur "+a.GitHubRemote.Repo)
-	} else {
-		row("GitHub", "non (récupération par codebox workspace apply)")
-		continuation("une autorisation déjà enregistrée sur ce poste reste inchangée")
-	}
-
-	isolation := "complète"
-	if a.Isolation == IsolationBackend {
-		isolation = "partielle"
-	}
-	cpuLabel := "processeurs"
-	if plan.GuestCPUs == 1 {
-		cpuLabel = "processeur"
-	}
-	runtimeName := string(a.Runtime)
-	if a.Runtime == RuntimeMicrosandbox {
-		runtimeName = "Microsandbox"
-	}
-	row("Sandbox", fmt.Sprintf("%s, isolation %s, %d %s, %s", runtimeName, isolation, plan.GuestCPUs, cpuLabel, formatInitReviewMemory(plan.GuestMemoryMB)))
-	model := initReviewModelName(a.Model)
-	if a.Model == "" && plan.DefaultModelName != "" {
-		model = plan.DefaultModelName
-	}
-	harness := DefaultHarness
-	if resolved, err := ResolveHarness(a.Harness); err == nil {
-		harness = resolved
-	}
-	row("Agent", harness.DisplayName()+", modèle "+model)
-	if localSummary := formatLocalServerSummary(a.Providers); localSummary != "" {
-		row("Serveur local", localSummary)
-	}
-	credential := "clé Albert API globale (jamais sa valeur)"
-	if plan.Expert && a.CredentialRef != "" {
-		credential = fmt.Sprintf("référence %q (jamais sa valeur)", a.CredentialRef)
-	} else if plan.Expert {
-		credential = "clé Albert API globale (référence, jamais sa valeur)"
-	}
-	row("Identifiant", credential)
-	for _, warning := range plan.Warnings {
-		fmt.Fprintf(&b, "Attention : %s\n", warning)
-	}
-	if plan.ExistingManifest != nil {
-		b.WriteString("Attention : la configuration existante sera remplacée :\n")
-		b.WriteString(formatManifestSummary(*plan.ExistingManifest))
-	}
-
-	b.WriteString("\nFichiers modifiés dans votre projet :\n")
-	localChanges := make([]InitFileChange, 0, 1)
-	for _, change := range plan.FileChanges {
-		if change.Local {
-			localChanges = append(localChanges, change)
-			continue
-		}
-		writeInitFileChange(&b, a.Root, change)
-	}
-	if len(localChanges) > 0 {
-		b.WriteString("Fichiers modifiés sur ce poste, hors du projet :\n")
-		for _, change := range localChanges {
-			writeInitFileChange(&b, a.Root, change)
-		}
-	}
-
-	b.WriteString("\nL'initialisation ne démarre ni ne redémarre de sandbox.\n")
-	b.WriteString("Au premier lancement : téléchargement de la sandbox, puis installation et démarrage. La durée dépend de votre connexion.\n")
-	if len(a.Skills) > 0 {
-		b.WriteString("Les skills sont installés dans la sandbox au premier lancement.\n")
-	}
-	if HasBrowserMCPSelection(a.MCPConnectors) {
-		b.WriteString(BrowserDownloadNote + "\n")
-	}
-	if initPlanMayRequireRecreate(plan) {
-		b.WriteString("Certains réglages (navigateur, serveur de modèles local, agent, isolation ou ressources) sont fixés à la création : sur une sandbox existante, le prochain lancement proposera de sauvegarder le travail puis de la recréer.\n")
-	} else if len(a.MCPConnectors) > 0 {
-		b.WriteString("Les changements de MCP prennent effet au prochain lancement ; cela peut redémarrer la sandbox sans effacer son contenu.\n")
-	}
-	return b.String()
-}
-
 // InitPlanReplacesCreationFixed reports whether replacing an existing project
 // manifest changes a creation-fixed sandbox attribute (runtime, isolation,
 // harness, browser MCP, local model server, or guest sizing) that requires
@@ -995,35 +843,6 @@ func initReviewModelName(model string) string {
 		}
 	}
 	return name
-}
-
-func formatInitReviewMemory(memoryMB int) string {
-	if memoryMB > 0 && memoryMB%1024 == 0 {
-		return strconv.Itoa(memoryMB/1024) + " Go"
-	}
-	return FormatMemorySize(memoryMB)
-}
-
-func writeInitFileChange(b *strings.Builder, root string, change InitFileChange) {
-	marker := "+"
-	if change.Existed {
-		marker = "~"
-	}
-	fmt.Fprintf(b, "  %s %-32s %s\n", marker, initReviewPath(root, change.Path), change.Description)
-}
-
-// initReviewPath displays the user's home as ~ and project files relative to
-// the worktree, avoiding machine-specific paths in the confirmation screen.
-func initReviewPath(root, path string) string {
-	if rel, err := filepath.Rel(root, path); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return filepath.ToSlash(rel)
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		if rel, err := filepath.Rel(home, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return filepath.ToSlash(filepath.Join("~", rel))
-		}
-	}
-	return path
 }
 
 // FormatInitInstructionsDiff returns only the managed AGENTS.md section.

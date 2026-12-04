@@ -83,10 +83,14 @@ func TestCombinedFirstRunFreshMachineUsesSixScreenContract(t *testing.T) {
 	if providerTitle != "[2/6] Provider et clé" {
 		t.Fatalf("provider title = %q", providerTitle)
 	}
-	if len(*forms) != 3 || !strings.Contains((*forms)[0], "[1/6] Bienvenue dans codebox") ||
-		!strings.Contains((*forms)[1], "[2/6] Sélection des modèles à utiliser") ||
-		!strings.Contains((*forms)[2], "[2/6] Modèle par défaut") {
+	if len(*forms) != 2 || !strings.Contains((*forms)[0], "[2/6] Sélection des modèles à utiliser") ||
+		!strings.Contains((*forms)[1], "[2/6] Modèle par défaut") {
 		t.Fatalf("first-run forms = %v", *forms)
+	}
+	for _, form := range *forms {
+		if strings.Contains(form, "Bienvenue") {
+			t.Fatalf("first-run must not show a welcome screen:\n%s", form)
+		}
 	}
 	if !initOpts.Combined || !initOpts.Set["providers"] || len(initOpts.Providers) != 1 || initOpts.Providers[0].Kind != codebox.ProviderAlbert {
 		t.Fatalf("init options = %+v", *initOpts)
@@ -1309,7 +1313,7 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		}
 	})
 
-	t.Run("advanced keeps full interactive review", func(t *testing.T) {
+	t.Run("advanced prints no recap", func(t *testing.T) {
 		root := initTestProject(t)
 		origHuh, origGH := wizardHuhFn, githubInitProbeFn
 		wizardHuhFn = func() bool { return true }
@@ -1330,8 +1334,11 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		if err != nil || code != 0 {
 			t.Fatalf("initRun advanced = %d, %v", code, err)
 		}
-		if !strings.Contains(stdout, "Récapitulatif du projet") || !strings.Contains(stdout, "Écrit ") {
-			t.Fatalf("--advanced must preserve full interactive review, got:\n%s", stdout)
+		if strings.Contains(stdout, "Récapitulatif du projet") || strings.Contains(stdout, "Fichiers modifiés") {
+			t.Fatalf("--advanced must print no recap, got:\n%s", stdout)
+		}
+		if !strings.Contains(stdout, "Écrit ") {
+			t.Fatalf("--advanced must still report the write, got:\n%s", stdout)
 		}
 	})
 }
@@ -1408,10 +1415,13 @@ func TestCombinedFirstRunPrintsCheckedLinesAndKeepsKeyScreenInsideHuh(t *testing
 			t.Fatalf("step [2/6] leaked %q to stdout instead of clearing:\n%s", leaked, stdout)
 		}
 	}
-	for _, want := range []string{"[1/6] Bienvenue :", "[2/6] Provider et clé :", "✅"} {
+	for _, want := range []string{"[2/6] Provider et clé :", "✅"} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("expected checked step line %q in stdout:\n%s", want, stdout)
 		}
+	}
+	if strings.Contains(stdout, "Bienvenue") {
+		t.Fatalf("stdout must not print a welcome line:\n%s", stdout)
 	}
 }
 
@@ -1591,6 +1601,9 @@ func TestFirstRunWelcomeWarnsAndDefaultsToAbortInHomeDir(t *testing.T) {
 	if err == nil {
 		t.Fatalf("firstRunWelcome(HOME) must abort when the user keeps the default Non; rendered:\n%s", rendered)
 	}
+	if !strings.Contains(rendered, "codebox : dossier personnel (~)") || strings.Contains(rendered, "[1/6]") {
+		t.Fatalf("firstRunWelcome(HOME) must show the home guard title without a counter:\n%s", rendered)
+	}
 	if !strings.Contains(rendered, "dossier personnel") || !strings.Contains(rendered, "cd ") {
 		t.Fatalf("firstRunWelcome(HOME) must warn about home directory and suggest cd into a project:\n%s", rendered)
 	}
@@ -1632,19 +1645,40 @@ func TestFirstRunWelcomeDoesNotWarnInProjectSubdirOfHome(t *testing.T) {
 	origRun := huhRun
 	t.Cleanup(func() { huhRun = origRun })
 
-	var rendered string
+	var forms int
 	huhRun = func(form *huh.Form) error {
-		form.Init()
-		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-		rendered = ansi.Strip(form.View())
+		forms++
 		return nil
 	}
 
 	if err := firstRunWelcome(project); err != nil {
 		t.Fatalf("firstRunWelcome(~/mon-projet) = %v, want nil", err)
 	}
-	if strings.Contains(rendered, "dossier personnel") {
-		t.Fatalf("project subdirectory under HOME must not trigger home-dir warning:\n%s", rendered)
+	if forms != 0 {
+		t.Fatalf("project subdirectory under HOME must show no form, got %d", forms)
+	}
+}
+
+func TestFirstRunWelcomeShowsNothingInProjectFolder(t *testing.T) {
+	home := t.TempDir()
+	project := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	origRun := huhRun
+	t.Cleanup(func() { huhRun = origRun })
+
+	var forms int
+	huhRun = func(form *huh.Form) error {
+		forms++
+		return nil
+	}
+
+	if err := firstRunWelcome(project); err != nil {
+		t.Fatalf("firstRunWelcome(project) = %v, want nil", err)
+	}
+	if forms != 0 {
+		t.Fatalf("firstRunWelcome(project) must show no form, got %d", forms)
 	}
 }
 
@@ -1676,7 +1710,7 @@ func TestFirstRunWelcomeWarnsOnRelativeRootInHomeDir(t *testing.T) {
 	if err := firstRunWelcome("."); err == nil {
 		t.Fatalf("firstRunWelcome(\".\") in HOME must abort on default Non; rendered:\n%s", rendered)
 	}
-	if !strings.Contains(rendered, "dossier personnel") || !strings.Contains(rendered, "Dossier : ~") {
+	if !strings.Contains(rendered, "codebox : dossier personnel (~)") || !strings.Contains(rendered, "Dossier : ~") {
 		t.Fatalf("firstRunWelcome(\".\") in HOME must display ~ and warn:\n%s", rendered)
 	}
 }
@@ -1717,7 +1751,7 @@ func TestFirstRunWelcomeDisplaysTildeWhenHomeIsSymlinked(t *testing.T) {
 	if err := firstRunWelcome("."); err == nil {
 		t.Fatalf("firstRunWelcome(\".\") in symlinked HOME must abort on default Non; rendered:\n%s", rendered)
 	}
-	if !strings.Contains(rendered, "Dossier : ~") || !strings.Contains(rendered, "dossier personnel") {
+	if !strings.Contains(rendered, "Dossier : ~") || !strings.Contains(rendered, "codebox : dossier personnel (~)") {
 		t.Fatalf("firstRunWelcome(\".\") in symlinked HOME must display Dossier : ~ and warn:\n%s", rendered)
 	}
 }

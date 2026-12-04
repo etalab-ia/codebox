@@ -23,162 +23,6 @@ func initTestRoot(t *testing.T) string {
 	return root
 }
 
-func TestInteractiveInitReviewMatchesAcceptanceText(t *testing.T) {
-	root := initTestRoot(t)
-	cache := t.TempDir()
-	oldCacheDir := userCacheDirFn
-	userCacheDirFn = func() (string, error) { return cache, nil }
-	t.Cleanup(func() { userCacheDirFn = oldCacheDir })
-	const privateRules = "Private user rules must stay out of the managed-zone diff.\n"
-	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte(privateRules), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	plan, err := (InitWizard{
-		ResolveSkills: fixtureSkillResolver(t),
-		ProbeRemoteMCP: func(context.Context, MCPConnector) error {
-			return errors.New("simulated offline endpoint")
-		},
-	}).Plan(InitAnswers{
-		Root: root, Model: "albert/qwen3-coder", GitHubWorkflow: true,
-		GitHubRemote: GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"},
-		Skills:       []string{"official/securite-developpement", "official/rgaa"}, SkillsSet: true,
-		MCPConnectors: []string{"data-gouv", "chrome-devtools"}, MCPsSet: true,
-	})
-	if err != nil {
-		t.Fatalf("an offline MCP must not block the plan: %v", err)
-	}
-	review := FormatInteractiveInitReview(plan)
-	for _, want := range []string{
-		"Récapitulatif du projet : " + filepath.Base(root),
-		"securite-developpement, rgaa                (avec le projet)",
-		"data-gouv → https://mcp.data.gouv.fr/mcp   ⚠️ injoignable",
-		"pull requests en draft sur owner/repo",
-		"Sandbox      Microsandbox, isolation complète, 2 processeurs, 4 Go",
-		"chrome-devtools — navigateur dans la sandbox, pour tester une application web : console, réseau, performances ; installation au premier lancement",
-		"L'initialisation ne démarre ni ne redémarre de sandbox.",
-		"Agent        OpenCode, modèle Qwen3 Coder",
-		"+ .codebox/project.json",
-		"+ .codebox/lock.json",
-		"~ AGENTS.md",
-		"section codebox ajoutée",
-		"La durée dépend de votre connexion.",
-		"simulated offline endpoint",
-	} {
-		if !strings.Contains(review, want) {
-			t.Errorf("interactive recap lacks %q:\n%s", want, review)
-		}
-	}
-	for _, unwanted := range []string{"sha256", "managed-zone diff", privateRules, "None selected"} {
-		if strings.Contains(review, unwanted) {
-			t.Errorf("interactive recap must omit %q:\n%s", unwanted, review)
-		}
-	}
-	if len(plan.MCPChecks) != 1 || !plan.MCPChecks[0].Checked || plan.MCPChecks[0].Reachable {
-		t.Fatalf("remote MCP check = %+v, want one checked unreachable endpoint", plan.MCPChecks)
-	}
-	diff := FormatInitInstructionsDiff(plan)
-	if !strings.Contains(diff, "Diff de la section codebox dans AGENTS.md") || !strings.Contains(diff, "official/rgaa") || strings.Contains(diff, privateRules) {
-		t.Fatalf("on-demand diff must contain only the managed section:\n%s", diff)
-	}
-}
-
-func TestInteractiveInitReviewMarksAnExistingEmptyInstructionsFileAsModified(t *testing.T) {
-	root := initTestRoot(t)
-	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	plan, err := (InitWizard{}).Plan(InitAnswers{Root: root})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !plan.InstructionsExisted || !strings.Contains(FormatInteractiveInitReview(plan), "~ AGENTS.md") {
-		t.Fatalf("an existing empty AGENTS.md must be shown as modified, not created:\n%s", FormatInteractiveInitReview(plan))
-	}
-}
-
-func TestInteractiveInitReviewPreservesExistingConfigAndLocalSkillRevisions(t *testing.T) {
-	root := initTestRoot(t)
-	if err := WriteProjectManifest(DefaultFS, ProjectManifestPath(root), ProjectManifest{Model: "albert/original", CPUs: 8}); err != nil {
-		t.Fatal(err)
-	}
-	plan, err := (InitWizard{}).Plan(InitAnswers{Root: root})
-	if err != nil {
-		t.Fatal(err)
-	}
-	review := FormatInteractiveInitReview(plan)
-	if !strings.Contains(review, "albert/original") || !strings.Contains(review, "processeurs") || !strings.Contains(review, "8") {
-		t.Fatalf("replacement recap hides the old configuration:\n%s", review)
-	}
-
-	cache := t.TempDir()
-	oldCacheDir := userCacheDirFn
-	userCacheDirFn = func() (string, error) { return cache, nil }
-	t.Cleanup(func() { userCacheDirFn = oldCacheDir })
-	stateDir := t.TempDir()
-	answers := InitAnswers{
-		Root: root, Skills: []string{"official/rgaa"}, SkillsSet: true,
-		SkillsLocalOnly: true, SkillsLocalOnlySet: true,
-	}
-	plan, err = (InitWizard{StateDir: stateDir, ResolveSkills: fixtureSkillResolver(t)}).Plan(answers)
-	if err != nil {
-		t.Fatal(err)
-	}
-	review = FormatInteractiveInitReview(plan)
-	revision := plan.SkillLocks["official/rgaa"].Revision
-	if revision == "" {
-		t.Fatal("fixture did not pin a skill revision")
-	}
-	// The beginner recap names the skill and where it lives, but hides the
-	// pinned revision: that identifier is expert-only (#312).
-	if !strings.Contains(review, "rgaa") || !strings.Contains(review, "(sur ce poste)") {
-		t.Fatalf("beginner recap must name the local-only skill:\n%s", review)
-	}
-	if strings.Contains(review, revision) || strings.Contains(review, "sha256") {
-		t.Fatalf("beginner recap leaked a technical identifier:\n%s", review)
-	}
-
-	expertPlan, err := (InitWizard{StateDir: stateDir, ResolveSkills: fixtureSkillResolver(t), Expert: true}).Plan(answers)
-	if err != nil {
-		t.Fatal(err)
-	}
-	expertReview := FormatInteractiveInitReview(expertPlan)
-	if !strings.Contains(expertReview, "official/rgaa : révision "+revision) || strings.Contains(expertReview, "sha256") {
-		t.Fatalf("expert recap must keep the pinned revision and never the digest:\n%s", expertReview)
-	}
-}
-
-func TestInteractiveInitReviewMCPReachabilityAndLocalState(t *testing.T) {
-	root := initTestRoot(t)
-	cache := t.TempDir()
-	oldCacheDir := userCacheDirFn
-	userCacheDirFn = func() (string, error) { return cache, nil }
-	t.Cleanup(func() { userCacheDirFn = oldCacheDir })
-	probes := 0
-	plan, err := (InitWizard{
-		StateDir: t.TempDir(), ResolveSkills: fixtureSkillResolver(t),
-		ProbeRemoteMCP: func(context.Context, MCPConnector) error { probes++; return nil },
-	}).Plan(InitAnswers{
-		Root: root, Skills: []string{"official/rgaa"}, SkillsSet: true,
-		SkillsLocalOnly: true, SkillsLocalOnlySet: true,
-		MCPConnectors: []string{"data-gouv"}, MCPsSet: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	review := FormatInteractiveInitReview(plan)
-	if probes != 1 || !strings.Contains(review, "✅ joignable") {
-		t.Fatalf("successful MCP probe = %d calls; review:\n%s", probes, review)
-	}
-	for _, want := range []string{"rgaa                (sur ce poste)", "non (récupération par codebox workspace apply)", "Fichiers modifiés sur ce poste, hors du projet :", "skills conservés sur ce poste"} {
-		if !strings.Contains(review, want) {
-			t.Errorf("local-state recap lacks %q:\n%s", want, review)
-		}
-	}
-	if strings.Contains(review, "AGENTS.md") {
-		t.Fatalf("a fresh local-only plan must not claim AGENTS.md:\n%s", review)
-	}
-}
-
 func TestInitPlanDoesNotWriteProjectStateBeforeApply(t *testing.T) {
 	root := initTestRoot(t)
 	if _, err := (InitWizard{}).Plan(InitAnswers{Root: root}); err != nil {
@@ -1667,10 +1511,6 @@ func TestInitPlanRecordsTheHarnessAndRefusesPiWithPartialIsolation(t *testing.T)
 	if plan.Answers.Harness != string(HarnessPi) {
 		t.Fatalf("plan answers harness = %q", plan.Answers.Harness)
 	}
-	review := FormatInteractiveInitReview(plan)
-	if !strings.Contains(review, "Agent        Pi, modèle") {
-		t.Fatalf("the review does not name the harness:\n%s", review)
-	}
 
 	backendRoot := initTestRoot(t)
 	_, err = (InitWizard{}).Plan(InitAnswers{Root: backendRoot, Harness: string(HarnessPi), Isolation: IsolationBackend})
@@ -1709,7 +1549,7 @@ func TestInitPlanRecordsThePiModelItShows(t *testing.T) {
 	}
 	// The recap is unchanged by the recording: it shows the same model it
 	// always did, and now the manifest agrees with it.
-	if review := FormatInteractiveInitReview(plan); !strings.Contains(review, "modèle DeepSeek V4 Flash") {
+	if review := FormatInitReview(plan); !strings.Contains(review, "albert/deepseek-v4-flash") {
 		t.Fatalf("the recap does not name the recorded model:\n%s", review)
 	}
 	if err := wizard.Apply(plan, false); err != nil {
@@ -1757,8 +1597,7 @@ func TestInitReviewWarnsHonestRecreateForCreationFixedChanges(t *testing.T) {
 		},
 	}
 	for name, out := range map[string]string{
-		"interactive": FormatInteractiveInitReview(plan),
-		"scripted":    FormatInitReview(plan),
+		"scripted": FormatInitReview(plan),
 	} {
 		if strings.Contains(out, "sans effacer son contenu") {
 			t.Errorf("%s review falsely promised non-destructive apply when local server changed:\n%s", name, out)

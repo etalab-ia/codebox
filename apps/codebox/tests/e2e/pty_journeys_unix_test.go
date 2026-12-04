@@ -62,7 +62,7 @@ func TestMain(m *testing.M) {
 // piped installer seam into the real compiled `codebox` binary when invoked
 // from `$HOME`. It verifies:
 //   - scripts/install.sh resolves a real PTY slave device and invokes bare `codebox`
-//   - the real binary renders Huh step [1/6] with the `$HOME` confirmation guard
+//   - the real binary renders the `$HOME` confirmation guard ("codebox : dossier personnel (~)")
 //   - pressing Enter selects default `Non` and aborts cleanly
 //   - scripts/install.sh checks real `codebox setup --check-complete` (exit 1)
 //     and prints the unfinished-setup recovery hint with `~/.local/bin/codebox`
@@ -81,7 +81,7 @@ func TestE2EPipedInstallHomeDirGuardAndRecovery(t *testing.T) {
 	for _, want := range []string{
 		"Installation de codebox",
 		"Lancement de la configuration",
-		"[1/6] Bienvenue dans codebox",
+		"codebox : dossier personnel (~)",
 		"configuration annulée",
 		"codebox est installé, mais la configuration n'est pas terminée.",
 		"Reprenez-la quand vous voulez : ~/.local/bin/codebox",
@@ -203,8 +203,8 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 	}
 
 	// Running `codebox init` without `--replace` asks upfront before running the
-	// 6 screens (#563). Declining (n) exits cleanly without showing step [1/6]
-	// or mutating `.codebox/project.json`.
+	// 6 screens (#563). Declining (n) exits cleanly without showing the first
+	// screen [2/6] Provider et clé or mutating `.codebox/project.json`.
 	declineReplace := startCommandPTY(t, env, project, builtCodeboxBin, "init")
 	_ = declineReplace.waitForAll(20*time.Second, "Remplacer la configuration ?", "Ce projet est déjà configuré", "n Non")
 	declineReplace.write("n\r")
@@ -212,7 +212,7 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("declining upfront replacement failed (exit %d):\n%s", code, out)
 	}
-	if strings.Contains(out, "[1/6] Bienvenue dans codebox") {
+	if strings.Contains(out, "[2/6] Provider et clé") {
 		t.Fatalf("declining upfront replacement still entered the 6-step wizard:\n%s", out)
 	}
 	afterDecline, err := os.ReadFile(codebox.ProjectManifestPath(project))
@@ -242,7 +242,7 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 	}
 
 	// Running `codebox init --replace` skips the upfront confirmation and opens
-	// step [1/6] directly.
+	// the provider screen [2/6] directly.
 	withReplace := startCommandPTY(t, env, project, builtCodeboxBin, "init", "--replace")
 	driveCombinedSixScreens(withReplace, false, false)
 	code, out = withReplace.waitExit(20 * time.Second)
@@ -348,9 +348,6 @@ func TestE2ENonTTYRefusesInteractiveWizardWithoutWrites(t *testing.T) {
 
 func driveCombinedSixScreens(session *ptySession, expectDefaultModelScreen, selectPi bool) {
 	session.t.Helper()
-	_ = session.waitForAll(20*time.Second, "[1/6] Bienvenue dans codebox", "entrée continuer")
-	session.write("\r")
-
 	_ = session.waitForAll(15*time.Second, "[2/6] Provider et clé", "entrée continuer")
 	session.write("\r")
 

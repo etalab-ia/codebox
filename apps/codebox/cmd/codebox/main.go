@@ -52,10 +52,6 @@ func run(args []string) (int, error) {
 		os.Stdout = os.Stderr
 		defer func() { os.Stdout = acpOutput }()
 	}
-	if parsed.action == "mcp" {
-		return mcpCommand(parsed.mcpArgs)
-	}
-
 	if parsed.action == "config" {
 		return configCmd(parsed)
 	}
@@ -73,6 +69,12 @@ func run(args []string) (int, error) {
 		return setupCmd(parsed.setupArgs)
 	}
 	cfg := codebox.LoadConfigEnvQuiet()
+	// A launch must never run with an empty backend password: an unreadable
+	// state dir cannot fall back to a value, so the generation failure is
+	// surfaced before anything dispatches.
+	if cfg.PasswordErr != nil {
+		return 1, cfg.PasswordErr
+	}
 	cfg.CodeboxVersion = version
 	cfg.GuestCredentialsAcknowledged = parsed.ackGuestCreds
 	if parsed.networkMode != "" {
@@ -602,9 +604,6 @@ type parsedArgs struct {
 	// workspaceArgs holds the words after the workspace command.
 	workspaceArgs []string
 	secretsArgs   []string
-	// mcpArgs holds the words belonging to the mcp command; global flags are
-	// still parsed around it by the shared argument pass.
-	mcpArgs []string
 	// initArgs holds the words after the init command.
 	initArgs []string
 	// setupArgs holds the words after the setup command.
@@ -744,11 +743,6 @@ func parseArgs(args []string) (parsedArgs, error) {
 			// Everything after the setup command belongs to it.
 			p.setupArgs = args[i+1:]
 			return p, nil
-		case a == "mcp" && !actionSet:
-			p.action = "mcp"
-			actionSet = true
-		case p.action == "mcp":
-			p.mcpArgs = append(p.mcpArgs, a)
 		case actionNames[a] && !actionSet:
 			p.action = a
 			actionSet = true
@@ -1677,7 +1671,6 @@ Commandes :
              ce projet (list, approve, revoke)
   trust      Approuver les entrées de projet liées à l'exécution (status,
              approve)
-  mcp        Vérifier les endpoints MCP distants configurés (status)
   init       Configurer ce projet : mode de partage, modèle, ressources de la
              sandbox, MCP distants et référence d'identifiant.
              Interactif par défaut ; voir 'codebox init --help' pour les options.
