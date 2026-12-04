@@ -44,7 +44,6 @@ func TestACPCmdStartsPreparedRuntimeAndMediatesInput(t *testing.T) {
 		codebox.RuntimeMicrosandbox: backend,
 		codebox.RuntimeAgentVM:      backend,
 	})
-	d.Runner = noLegacyLaunchRunner{}
 	input := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientCapabilities\":{\"fs\":{\"readTextFile\":true,\"writeTextFile\":true},\"terminal\":true}}}\n" +
 		"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":\"/host/project\",\"mcpServers\":[]}}\n"
 	var output, diagnostics bytes.Buffer

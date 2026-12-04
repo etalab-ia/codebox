@@ -16,10 +16,7 @@ import (
 type Dispatcher struct {
 	cfg      Config
 	backends map[Runtime]Backend
-	// Runner is used only by the migration cleanup for the removed Docker
-	// runtime; each backend carries its own.
-	Runner Runner
-	Launch *LaunchUX
+	Launch   *LaunchUX
 	// ProjectName is the readable project name displayed in conflict prompts
 	// and errors instead of the internal runtime identifier (#562).
 	ProjectName string
@@ -124,7 +121,7 @@ func NewDispatcherForInstance(cfg Config, instance string) *Dispatcher {
 // NewDispatcherWith builds a dispatcher over an explicit set of backends,
 // primarily for tests.
 func NewDispatcherWith(cfg Config, backends map[Runtime]Backend) *Dispatcher {
-	return &Dispatcher{cfg: cfg, backends: backends, Runner: OSRunner{}}
+	return &Dispatcher{cfg: cfg, backends: backends}
 }
 
 // SetOpenCodeOverlay applies the managed OpenCode configuration layer

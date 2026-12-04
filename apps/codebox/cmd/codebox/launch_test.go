@@ -36,12 +36,6 @@ func (b *lifecycleLaunchBackend) Endpoint(context.Context) (string, error) { ret
 func (b *lifecycleLaunchBackend) Restart(context.Context) error            { b.operations++; return nil }
 func (b *lifecycleLaunchBackend) Recreate(context.Context) error           { b.operations++; return nil }
 
-type noLegacyLaunchRunner struct{ codebox.Runner }
-
-func (noLegacyLaunchRunner) Run(context.Context, string, ...string) (codebox.ExecResult, error) {
-	return codebox.ExecResult{ExitCode: 1}, nil
-}
-
 func TestLifecycleLaunchWaitsForBackendReadiness(t *testing.T) {
 	oldConfirm := confirmRecreateFn
 	confirmRecreateFn = func(codebox.Runtime) (int, error) { return 0, nil }
@@ -63,7 +57,6 @@ func TestLifecycleLaunchWaitsForBackendReadiness(t *testing.T) {
 				d := codebox.NewDispatcherWith(codebox.Config{Isolation: codebox.IsolationBackend, StartTimeout: time.Nanosecond}, map[codebox.Runtime]codebox.Backend{
 					codebox.RuntimeMicrosandbox: b, codebox.RuntimeAgentVM: b,
 				})
-				d.Runner = noLegacyLaunchRunner{}
 				d.Launch = &codebox.LaunchUX{Terminal: true}
 				var err error
 				output := captureStderr(t, func() {
