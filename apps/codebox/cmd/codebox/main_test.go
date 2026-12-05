@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -968,5 +969,35 @@ func TestResolveHarnessFlagWins(t *testing.T) {
 	got, err = resolveHarnessSelection("", root)
 	if err != nil || got != codebox.HarnessOpenCode {
 		t.Fatalf("no flag: got %q, %v; want opencode", got, err)
+	}
+}
+
+// A manifest that still carries the legacy `secrets` block must keep loading
+// on the launch path once the gateway wiring is gone (#712).
+func TestLaunchReadsManifestWithLegacySecretsBlock(t *testing.T) {
+	root := t.TempDir()
+	path := codebox.ProjectManifestPath(root)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"schemaVersion":7,"runtime":"microsandbox","isolation":"full",` +
+		`"secrets":{"projectId":"22222222-2222-4222-8222-222222222222",` +
+		`"bindings":[{"component":".env","name":"API_KEY","destinations":["api.example.com"]}]}}`
+	if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// projectRuntimeIsolation returns "" on any load error; "full" is not the
+	// default, so a match proves the file was read.
+	rt, iso := projectRuntimeIsolation(root)
+	if rt != codebox.RuntimeMicrosandbox || iso != codebox.IsolationFull {
+		t.Fatalf("manifest with a secrets block did not load: %q / %q", rt, iso)
+	}
+	var configured bool
+	var err error
+	stderr := captureStderr(t, func() {
+		configured, _, err = offerProjectInitWithReader(root, parsedArgs{action: "start"}, nil, false)
+	})
+	if !configured || err != nil || strings.Contains(stderr, "illisible") {
+		t.Fatalf("launch must accept the manifest: configured=%v err=%v stderr=%q", configured, err, stderr)
 	}
 }
