@@ -879,10 +879,10 @@ func TestAskInitQuestionsHuhShowsNoMCPScreen(t *testing.T) {
 			if err != nil {
 				t.Fatalf("askInitQuestionsHuh: %v", err)
 			}
-			// The combined flow has no Agent form (#651): sandbox and skills only.
+			// The combined flow has no Agent or Sandbox form (#651, #652): skills only.
 			wantForms := 3
 			if tc.combined {
-				wantForms = 2
+				wantForms = 1
 			}
 			if len(views) != wantForms {
 				t.Fatalf("recorded %d forms, want %d", len(views), wantForms)
