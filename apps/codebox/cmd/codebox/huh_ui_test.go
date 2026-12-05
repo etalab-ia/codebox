@@ -60,9 +60,6 @@ func TestInitMultiSelectsAnnounceSelectionKeys(t *testing.T) {
 	skillsValue := []string{}
 	assertHint("Project skills", newProjectSkillsMultiSelect(
 		[]huh.Option[string]{huh.NewOption("pdf", "pdf")}, &skillsValue, "[1/3] "))
-	dotenvValue := []string{}
-	assertHint("Fichiers dotenv", newDotenvFilesMultiSelect(
-		[]huh.Option[string]{huh.NewOption(".env", ".env")}, &dotenvValue))
 }
 
 func TestInitSkillsAreTheSixDescribedOfficialEntries(t *testing.T) {

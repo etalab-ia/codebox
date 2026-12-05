@@ -843,14 +843,6 @@ func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 			t.Errorf("default usage() must hide %q, got:\n%s", hidden, out)
 		}
 	}
-	// Hidden compatibility commands remain directly invocable.
-	for _, args := range [][]string{
-		{"secrets", "--help"},
-	} {
-		if _, err := parseArgs(args); err != nil {
-			t.Errorf("hidden compatibility command %v failed to parse: %v", args, err)
-		}
-	}
 }
 
 // TestUsageDoesNotAdvertiseSetup: the reconfiguration wizard stays callable
@@ -873,7 +865,7 @@ func TestUsageDoesNotAdvertiseSetup(t *testing.T) {
 // TestRemovedCommandsAreUnknown checks that commands removed from the CLI
 // are rejected as unknown arguments. Later removal tickets add their command here.
 func TestRemovedCommandsAreUnknown(t *testing.T) {
-	for _, name := range []string{"models", "stats", "import", "update", "ports", "mcp"} {
+	for _, name := range []string{"models", "stats", "import", "update", "ports", "mcp", "secrets"} {
 		t.Run(name, func(t *testing.T) {
 			_, err := parseArgs([]string{name})
 			if err == nil || !strings.Contains(err.Error(), "Argument inconnu") {

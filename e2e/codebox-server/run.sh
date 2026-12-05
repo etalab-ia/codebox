@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Cross-service smoke test for the #385 development-secrets server.
 # It uses dummy Scaleway/ProConnect values and never calls either provider:
-# /healthz only reports the configured store kind. The codebox CLI check is
-# expected to fail closed without an OS-stored gateway session token.
+# /healthz only reports the configured store kind.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -36,22 +35,4 @@ if ! curl -fsS http://127.0.0.1:18080/healthz | grep -q '"status":"ok"'; then
   exit 1
 fi
 
-# Build the CLI with the same public gateway URL. `secrets login` is never
-# called, so `secrets check` must report the missing session rather than
-# attempting a network call with a fabricated token.
-cd "$repo_root/apps/codebox"
-export GATEWAY_URL="https://gateway.test.local"
-go build -trimpath -ldflags="-X github.com/etalab-ia/codebox/apps/codebox/internal/codebox.CodeboxServerURLDefault=$GATEWAY_URL" \
-  -o "$tmp/codebox" ./cmd/codebox
-set +e
-CODEBOX_SERVER_URL="" "$tmp/codebox" secrets check >"$tmp/codebox.out" 2>&1
-code=$?
-set -e
-if [ "$code" -eq 0 ]; then
-  echo "codebox secrets check unexpectedly succeeded without a session token" >&2
-  cat "$tmp/codebox.out" >&2
-  exit 1
-fi
-grep -q "aucune session de passerelle" "$tmp/codebox.out"
-
-echo "codebox-server e2e smoke: health OK, CLI failed closed without a session"
+echo "codebox-server e2e smoke: health OK"
