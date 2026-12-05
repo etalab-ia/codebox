@@ -879,8 +879,13 @@ func TestAskInitQuestionsHuhShowsNoMCPScreen(t *testing.T) {
 			if err != nil {
 				t.Fatalf("askInitQuestionsHuh: %v", err)
 			}
-			if len(views) < 3 {
-				t.Fatalf("recorded %d forms, want the harness, sandbox and skills forms", len(views))
+			// The combined flow has no Agent form (#651): sandbox and skills only.
+			wantForms := 3
+			if tc.combined {
+				wantForms = 2
+			}
+			if len(views) != wantForms {
+				t.Fatalf("recorded %d forms, want %d", len(views), wantForms)
 			}
 			for _, view := range views {
 				if strings.Contains(view, "MCP (facultatif)") {
