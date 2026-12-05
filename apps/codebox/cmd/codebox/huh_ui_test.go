@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -271,142 +270,6 @@ func TestCommitInitHuhSkillsRecordsRetainedSkills(t *testing.T) {
 	}
 }
 
-func TestAskInitAdvancedHuhEscKeepsAnswers(t *testing.T) {
-	originalRun, originalInstall := runInitAdvancedForm, runtimeInstallHintFn
-	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
-	runInitAdvancedForm = func(*huh.Form) (bool, error) { return true, nil }
-	t.Cleanup(func() { runInitAdvancedForm, runtimeInstallHintFn = originalRun, originalInstall })
-	before := codebox.InitAnswers{Root: "/tmp/example", Runtime: codebox.RuntimeAgentVM, CPUs: 4}
-	opts := initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384}
-	after, err := askInitAdvancedHuh(opts, before)
-	if err != nil {
-		t.Fatalf("Escape returns to the recap, got %v", err)
-	}
-	if !reflect.DeepEqual(after, before) {
-		t.Fatalf("esc must not change a single answer: %+v became %+v", before, after)
-	}
-}
-
-// TestAskInitAdvancedHuhSubmitKeepsDefaults pins that a completed form leaves
-// accepted defaults implicit (zero CPU/memory answers), so the project keeps
-// inheriting built-in default changes.
-func TestAskInitAdvancedHuhSubmitKeepsDefaults(t *testing.T) {
-	originalRun := runInitAdvancedForm
-	runInitAdvancedForm = func(form *huh.Form) (bool, error) {
-		picker := form.GetFocusedField().(*huh.Select[string])
-		picker.Focus()
-		for i := 0; i < 6; i++ {
-			picker.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-		}
-		picker.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		return false, nil
-	}
-	t.Cleanup(func() { runInitAdvancedForm = originalRun })
-	originalInstallHint := runtimeInstallHintFn
-	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
-	t.Cleanup(func() { runtimeInstallHintFn = originalInstallHint })
-	opts := initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384}
-	answers, err := askInitAdvancedHuh(opts, codebox.InitAnswers{Root: "/tmp/example"})
-	if err != nil {
-		t.Fatalf("askInitAdvancedHuh: %v", err)
-	}
-	if answers.CPUs != 0 || answers.MemoryMB != 0 {
-		t.Fatalf("accepted defaults must stay implicit, got %d/%d", answers.CPUs, answers.MemoryMB)
-	}
-	if answers.Runtime != "" || answers.Isolation != "" {
-		t.Fatalf("opening advanced settings must not materialize defaults: %+v", answers)
-	}
-}
-
-func TestInitAdvancedRetainsAcceptedEditOnEscape(t *testing.T) {
-	originalRun, originalInstall := runInitAdvancedForm, runtimeInstallHintFn
-	t.Cleanup(func() { runInitAdvancedForm, runtimeInstallHintFn = originalRun, originalInstall })
-	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
-	calls := 0
-	runInitAdvancedForm = func(form *huh.Form) (bool, error) {
-		calls++
-		field := form.GetFocusedField()
-		field.Focus()
-		switch calls {
-		case 1:
-			field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		case 2:
-			if _, ok := field.(*huh.Input); !ok {
-				t.Fatalf("expected CPU editor, got %T", field)
-			}
-			field.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
-			field.Update(tea.KeyPressMsg{Code: '3', Text: "3"})
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		case 3:
-			return true, nil
-		default:
-			t.Fatal("advanced screen failed to return after Escape")
-		}
-		return false, nil
-	}
-	opts := initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384}
-	before := codebox.InitAnswers{Root: "/tmp/example", Skills: []string{"official/rgaa"}, CredentialRef: "work"}
-	after, err := askInitAdvancedHuh(opts, before)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := before
-	want.CPUs = 3
-	if !reflect.DeepEqual(after, want) {
-		t.Fatalf("accepted edit lost on Escape: got %+v, want %+v", after, want)
-	}
-}
-
-func TestInitAdvancedCtrlCCancels(t *testing.T) {
-	originalRun, originalInstall := runInitAdvancedForm, runtimeInstallHintFn
-	t.Cleanup(func() { runInitAdvancedForm, runtimeInstallHintFn = originalRun, originalInstall })
-	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
-	runInitAdvancedForm = func(*huh.Form) (bool, error) { return false, huh.ErrUserAborted }
-	_, err := askInitAdvancedHuh(initOptions{}, codebox.InitAnswers{})
-	if !errors.Is(err, huh.ErrUserAborted) {
-		t.Fatalf("Ctrl+C must cancel, got %v", err)
-	}
-}
-
-func TestInitHuhRepairsInheritedResources(t *testing.T) {
-	root := initTestProject(t)
-	writeManifest(t, root, codebox.ProjectManifest{Runtime: "microsandbox", Isolation: "full", CPUs: 64, MemoryMB: 4096})
-	originalHuh, originalRun, originalAdvanced := wizardHuhFn, huhRun, runInitAdvancedForm
-	t.Cleanup(func() { wizardHuhFn, huhRun, runInitAdvancedForm = originalHuh, originalRun, originalAdvanced })
-	wizardHuhFn = func() bool { return true }
-	huhRun = func(*huh.Form) error { return nil }
-	calls := 0
-	runInitAdvancedForm = func(form *huh.Form) (bool, error) {
-		calls++
-		field := form.GetFocusedField()
-		field.Focus()
-		switch calls {
-		case 1:
-			field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		case 2:
-			field.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
-			field.Update(tea.KeyPressMsg{Code: '3', Text: "3"})
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		case 3:
-			return true, nil
-		default:
-			t.Fatal("repair reopened after becoming valid")
-		}
-		return false, nil
-	}
-	opts := initOptions{Root: root, Replace: true, Set: map[string]bool{"root": true, "github": true, "skills": true, "mcps": true}}
-	code, err := initRun(opts, bufio.NewReader(strings.NewReader("")), true)
-	if err != nil || code != 0 || calls != 3 {
-		t.Fatalf("huh repair failed: code=%d calls=%d err=%v", code, calls, err)
-	}
-	got, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
-	if err != nil || got.CPUs != 3 {
-		t.Fatalf("huh repair not applied: %+v, %v", got, err)
-	}
-}
-
 func TestInitHuhRepairsRemovedTartManifest(t *testing.T) {
 	root := initTestProject(t)
 	writeManifest(t, root, codebox.ProjectManifest{Runtime: "tart", Isolation: "full", CPUs: 2, MemoryMB: 4096})
@@ -429,96 +292,6 @@ func TestInitHuhRepairsRemovedTartManifest(t *testing.T) {
 	got, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
 	if err != nil || got.Runtime != string(codebox.RuntimeMicrosandbox) {
 		t.Fatalf("repaired manifest runtime = %q, want %q (err=%v)", got.Runtime, codebox.RuntimeMicrosandbox, err)
-	}
-}
-
-func TestInitAdvancedModelEditSurvivesEscape(t *testing.T) {
-	originalRun, originalInstall := runInitAdvancedForm, runtimeInstallHintFn
-	t.Cleanup(func() { runInitAdvancedForm, runtimeInstallHintFn = originalRun, originalInstall })
-	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
-	stubCatalogueCheck(t, func(root, model string) (string, error) {
-		if root != "/tmp/example" || model != "albert/qwen3-coder" {
-			t.Fatalf("unexpected catalogue check: %q, %q", root, model)
-		}
-		return "", nil
-	})
-	calls := 0
-	runInitAdvancedForm = func(form *huh.Form) (bool, error) {
-		calls++
-		field := form.GetFocusedField()
-		field.Focus()
-		switch calls {
-		case 1:
-			for i := 0; i < 3; i++ {
-				field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-			}
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		case 2:
-			if _, ok := field.(*huh.Select[string]); !ok {
-				t.Fatalf("expected model select, got %T", field)
-			}
-			// Index 0 is "Modèle par défaut", index 1 is Qwen3 Coder (albert/qwen3-coder).
-			field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		case 3:
-			return true, nil
-		default:
-			t.Fatal("unexpected form after Escape")
-		}
-		return false, nil
-	}
-	opts := initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384}
-	after, err := askInitAdvancedHuh(opts, codebox.InitAnswers{Root: "/tmp/example"})
-	if err != nil || after.Model != "albert/qwen3-coder" {
-		t.Fatalf("model edit lost: %+v, %v", after, err)
-	}
-}
-
-func TestInitAdvancedModelCustomInputFallback(t *testing.T) {
-	originalRun, originalInstall := runInitAdvancedForm, runtimeInstallHintFn
-	t.Cleanup(func() { runInitAdvancedForm, runtimeInstallHintFn = originalRun, originalInstall })
-	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
-	stubCatalogueCheck(t, func(root, model string) (string, error) {
-		if root != "/tmp/example" || model != "albert/custom-model" {
-			t.Fatalf("unexpected catalogue check: %q, %q", root, model)
-		}
-		return "", nil
-	})
-	calls := 0
-	runInitAdvancedForm = func(form *huh.Form) (bool, error) {
-		calls++
-		field := form.GetFocusedField()
-		field.Focus()
-		switch calls {
-		case 1:
-			for i := 0; i < 3; i++ {
-				field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-			}
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		case 2:
-			// Move to the last option ("Saisir un identifiant personnalisé…").
-			for i := 0; i < len(codebox.CuratedAlbertModels())+1; i++ {
-				field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-			}
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		case 3:
-			if _, ok := field.(*huh.Input); !ok {
-				t.Fatalf("expected custom model input, got %T", field)
-			}
-			for _, r := range "albert/custom-model" {
-				field.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
-			}
-		case 4:
-			return true, nil
-		default:
-			t.Fatal("unexpected form after Escape")
-		}
-		return false, nil
-	}
-	opts := initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384}
-	after, err := askInitAdvancedHuh(opts, codebox.InitAnswers{Root: "/tmp/example"})
-	if err != nil || after.Model != "albert/custom-model" {
-		t.Fatalf("custom model edit lost: %+v, %v", after, err)
 	}
 }
 
@@ -569,39 +342,6 @@ func TestInitModelInputRefusesUnsupportedModelForPi(t *testing.T) {
 	}
 }
 
-func TestInitAdvancedEditorEscapeKeepsPriorValue(t *testing.T) {
-	originalRun, originalInstall := runInitAdvancedForm, runtimeInstallHintFn
-	t.Cleanup(func() { runInitAdvancedForm, runtimeInstallHintFn = originalRun, originalInstall })
-	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
-	calls := 0
-	runInitAdvancedForm = func(form *huh.Form) (bool, error) {
-		calls++
-		field := form.GetFocusedField()
-		field.Focus()
-		switch calls {
-		case 1:
-			field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-			field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-			return false, nil
-		case 2:
-			field.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
-			field.Update(tea.KeyPressMsg{Code: '9', Text: "9"})
-			return true, nil
-		case 3:
-			return true, nil
-		default:
-			t.Fatal("unexpected form after Escape")
-			return false, nil
-		}
-	}
-	before := codebox.InitAnswers{CPUs: 4, MemoryMB: 8192}
-	after, err := askInitAdvancedHuh(initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384}, before)
-	if err != nil || !reflect.DeepEqual(after, before) {
-		t.Fatalf("cancelled editor overwrote prior settings: %+v, %v", after, err)
-	}
-}
-
 func TestInitRuntimeNoticeNamesOnlySharedRuntimes(t *testing.T) {
 	original := runtimeInstallHintFn
 	t.Cleanup(func() { runtimeInstallHintFn = original })
@@ -634,25 +374,6 @@ func TestInitRuntimeNoticeOmitsAutoDownloadedMicrosandbox(t *testing.T) {
 	}
 	if got := initRuntimeNotice(codebox.RuntimeMicrosandbox); got != "" {
 		t.Fatalf("auto-downloaded Microsandbox must not warn as uninstalled: %q", got)
-	}
-}
-
-func TestHuhResourceInputsCanRestoreImplicitDefaults(t *testing.T) {
-	for _, input := range []string{"", "  ", "default", "DEFAULT", "défaut", "DÉFAUT"} {
-		cpus, useDefault, err := parseGuestCPUsInput(input, 8)
-		if err != nil || !useDefault || cpus != 0 {
-			t.Errorf("CPU input %q = %d, %v, %v; want implicit default", input, cpus, useDefault, err)
-		}
-		memory, useDefault, err := parseGuestMemoryInput(input, 8192)
-		if err != nil || !useDefault || memory != 0 {
-			t.Errorf("memory input %q = %d, %v, %v; want implicit default", input, memory, useDefault, err)
-		}
-	}
-	if cpus, reset, err := parseGuestCPUsInput("4", 8); err != nil || reset || cpus != 4 {
-		t.Fatalf("explicit CPU input = %d, %v, %v; want 4", cpus, reset, err)
-	}
-	if memory, reset, err := parseGuestMemoryInput("2.5G", 8192); err != nil || reset || memory != 2560 {
-		t.Fatalf("explicit memory input = %d, %v, %v; want 2560 MiB", memory, reset, err)
 	}
 }
 

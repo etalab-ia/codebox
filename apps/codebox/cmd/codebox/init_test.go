@@ -1201,8 +1201,8 @@ func TestInitInteractiveUsesDefaultsOnEmptyAnswers(t *testing.T) {
 	}
 }
 
-func TestInitRepairsInvalidInheritedAdvancedSettings(t *testing.T) {
-	for _, kind := range []string{"cpus", "memory", "model", "runtime", "tart-removed", "tart-default-enter", "agent-vm-windows"} {
+func TestInitReplaceHandlesInvalidInheritedSettings(t *testing.T) {
+	for _, kind := range []string{"cpus", "memory", "runtime", "tart-removed", "tart-default-enter", "agent-vm-windows"} {
 		t.Run(kind, func(t *testing.T) {
 			if strings.HasSuffix(kind, "-windows") && runtime.GOOS != "windows" {
 				t.Skip("host-incompatible runtime cases run on Windows CI")
@@ -1214,8 +1214,6 @@ func TestInitRepairsInvalidInheritedAdvancedSettings(t *testing.T) {
 				manifest.CPUs = 64
 			case "memory":
 				manifest.MemoryMB = 524288
-			case "model":
-				manifest.Model = "albert/removed"
 			case "runtime":
 				manifest.Runtime = "removed-runtime"
 			case "tart-removed", "tart-default-enter":
@@ -1224,26 +1222,26 @@ func TestInitRepairsInvalidInheritedAdvancedSettings(t *testing.T) {
 				manifest.Runtime = "agent-vm"
 			}
 			writeManifest(t, root, manifest)
-			stubCatalogueCheck(t, func(_, model string) (string, error) {
-				if model == "albert/removed" {
-					return "", fmt.Errorf("model removed from catalogue")
-				}
-				return "", nil
-			})
+			stubCatalogueCheck(t, func(_, model string) (string, error) { return "", nil })
 			opts := initOptions{Root: root, Replace: true, Set: map[string]bool{"root": true, "github": true, "skills": true, "skills-storage": true, "mcps": true}}
-			// The harness step always asks; an invalid runtime reopens the VM step,
-			// anything else reopens the expert settings (isolation, CPUs, memory,
-			// main model). The run then applies without a review.
-			input := "\n\n\n2\n4G\ndéfaut\n" // harness, VM, isolation, CPUs, memory, main model
-			// The repair screen follows the same rule as the code: an unusable
-			// runtime reopens the VM step (removed runtimes such as tart on all
-			// hosts, and agent-vm on Windows), anything else reopens the expert
-			// settings.
-			if _, runtimeErr := codebox.ResolveRuntime("", manifest.Runtime); runtimeErr != nil {
-				input = "\nmicrosandbox\n" // harness, VM
-				if kind == "tart-default-enter" {
-					input = "\n\n" // harness, pressing Enter defaults to microsandbox without looping
+			// Only an invalid runtime is repaired interactively. An invalid CPU or
+			// memory value fails with the flag that fixes it, and writes nothing.
+			if flag := map[string]string{"cpus": "--cpus", "memory": "--memory-mb"}[kind]; flag != "" {
+				code, err := initRun(opts, bufio.NewReader(strings.NewReader("\n\n")), true) // harness, VM
+				if code != 1 || err == nil || !strings.Contains(err.Error(), flag) {
+					t.Fatalf("inherited %s must fail naming %s: code=%d, %v", kind, flag, code, err)
 				}
+				got, _ := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
+				if got.CPUs != manifest.CPUs || got.MemoryMB != manifest.MemoryMB {
+					t.Fatalf("a refused repair must not write: %+v", got)
+				}
+				return
+			}
+			// An unusable runtime reopens the VM step (removed runtimes such as
+			// tart on all hosts, and agent-vm on Windows).
+			input := "\nmicrosandbox\n" // harness, VM
+			if kind == "tart-default-enter" {
+				input = "\n\n" // harness, pressing Enter defaults to microsandbox without looping
 			}
 			code, err := initRun(opts, bufio.NewReader(strings.NewReader(input)), true)
 			if err != nil || code != 0 {
@@ -1254,6 +1252,32 @@ func TestInitRepairsInvalidInheritedAdvancedSettings(t *testing.T) {
 				t.Fatalf("repair not applied: %+v, %v", got, err)
 			}
 		})
+	}
+}
+
+// TestInitReplaceInvalidInheritedModelFailsWithFlagHint pins #658: with the
+// expert screens gone, an inherited model the catalogue rejects is not
+// repaired interactively; init --replace fails with the cause and names
+// --model, and writes nothing.
+func TestInitReplaceInvalidInheritedModelFailsWithFlagHint(t *testing.T) {
+	root := initTestProject(t)
+	manifest := codebox.ProjectManifest{Runtime: "microsandbox", Isolation: "full", CPUs: 2, MemoryMB: 4096, Model: "albert/removed"}
+	writeManifest(t, root, manifest)
+	stubCatalogueCheck(t, func(_, model string) (string, error) {
+		if model == "albert/removed" {
+			return "", fmt.Errorf("model removed from catalogue")
+		}
+		return "", nil
+	})
+	opts := initOptions{Root: root, Replace: true, Set: map[string]bool{"root": true, "github": true, "skills": true, "skills-storage": true, "mcps": true}}
+	// harness, VM, then what the removed expert screen would have accepted.
+	code, err := initRun(opts, bufio.NewReader(strings.NewReader("\n\n\n\n\ndéfaut\n")), true)
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "--model") || !strings.Contains(err.Error(), "model removed from catalogue") {
+		t.Fatalf("init --replace must fail naming --model and the cause: code=%d, %v", code, err)
+	}
+	got, readErr := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
+	if readErr != nil || got.Model != manifest.Model {
+		t.Fatalf("a refused repair must leave the manifest unchanged: %+v, %v", got, readErr)
 	}
 }
 
@@ -1309,37 +1333,6 @@ func TestInitInvalidInheritedSettingsStillRejectNonInteractiveAndEOF(t *testing.
 				t.Fatalf("rejected configuration modified manifest: %+v, %v", got, readErr)
 			}
 		})
-	}
-}
-
-// TestInitAdvancedLineWarnsOnSharedFolderRuntime pins two #170 acceptance
-// points on the line path: picking agent-vm displays the shared-folder
-// consequence, and a runtime that is not installed is flagged with the command
-// that installs it. It exercises the expert line screen directly (the repair
-// path is its only live caller).
-func TestInitAdvancedLineWarnsOnSharedFolderRuntime(t *testing.T) {
-	originalInstallHint := runtimeInstallHintFn
-	runtimeInstallHintFn = func(rt codebox.Runtime) (bool, string) {
-		if rt == codebox.RuntimeAgentVM {
-			return false, "brew install lima"
-		}
-		return true, ""
-	}
-	t.Cleanup(func() { runtimeInstallHintFn = originalInstallHint })
-	opts := initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384,
-		Set: map[string]bool{"isolation": true, "cpus": true, "memory-mb": true, "model": true}}
-	var err error
-	out := captureStdout(t, func() {
-		_, err = askInitAdvancedLine(bufio.NewReader(strings.NewReader("")), opts, codebox.InitAnswers{Runtime: codebox.RuntimeAgentVM})
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out, "l'agent voit tous les fichiers du projet, y compris .env") {
-		t.Fatalf("the shared-folder consequence must be displayed: %q", out)
-	}
-	if !strings.Contains(out, "n'est pas installé") || !strings.Contains(out, "brew install lima") {
-		t.Fatalf("an uninstalled runtime must name its install command: %q", out)
 	}
 }
 
@@ -2007,30 +2000,16 @@ func TestInitStopsOnAModelTheCatalogueDoesNotList(t *testing.T) {
 	}
 }
 
-// TestInitRejectsATypedZero pins parity with the flag in the advanced
-// settings screen (#170): an empty answer means "use the default", so a typed
-// 0 is an out-of-range value — and the screen re-asks instead of aborting,
-// so a typo never loses the answers already given.
+// TestInitRejectsATypedZero pins that an explicit 0 is out of range, not
+// "use the default" (#170): the flag is the only way left to set resources.
 func TestInitRejectsATypedZero(t *testing.T) {
-	originalInstallHint := runtimeInstallHintFn
-	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
-	t.Cleanup(func() { runtimeInstallHintFn = originalInstallHint })
-	opts := initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384,
-		Set: map[string]bool{"isolation": true, "memory-mb": true, "model": true}}
-	var answers codebox.InitAnswers
-	var err error
-	out := captureStdout(t, func() {
-		// cpus "0" rejected, then Enter keeps the implicit default.
-		answers, err = askInitAdvancedLine(bufio.NewReader(strings.NewReader("0\n\n")), opts, codebox.InitAnswers{})
-	})
-	if err != nil {
-		t.Fatalf("the screen must not abort on a typed 0: %v", err)
-	}
-	if !strings.Contains(out, "Au moins 1 processeur.") {
-		t.Fatalf("a typed 0 must be rejected in the advanced screen without leaving it: %q", out)
-	}
-	if answers.CPUs != 0 {
-		t.Fatalf("a rejected 0 must leave the implicit default, got %d CPUs", answers.CPUs)
+	for flag, opts := range map[string]initOptions{
+		"--cpus":      {Set: map[string]bool{"cpus": true}},
+		"--memory-mb": {Set: map[string]bool{"memory-mb": true}},
+	} {
+		if err := validateInitOptions(opts); err == nil || !strings.Contains(err.Error(), flag) {
+			t.Errorf("%s 0 must be rejected naming the flag, got %v", flag, err)
+		}
 	}
 }
 
@@ -2756,7 +2735,6 @@ func TestInteractiveInitPrintsNoRecap(t *testing.T) {
 	setupTestEnv(t)
 	root := initTestProject(t)
 	origRun := huhRun
-	origAdv := runInitAdvancedForm
 	origHost := detectHostResourcesFn
 	origGitHub := githubInitProbeFn
 	origCatalogue := catalogueModelWarningFn
@@ -2764,7 +2742,6 @@ func TestInteractiveInitPrintsNoRecap(t *testing.T) {
 	origHuh := wizardHuhFn
 	t.Cleanup(func() {
 		huhRun = origRun
-		runInitAdvancedForm = origAdv
 		detectHostResourcesFn = origHost
 		githubInitProbeFn = origGitHub
 		catalogueModelWarningFn = origCatalogue
@@ -2773,7 +2750,6 @@ func TestInteractiveInitPrintsNoRecap(t *testing.T) {
 	})
 	wizardHuhFn = func() bool { return true }
 	huhRun = func(*huh.Form) error { return nil }
-	runInitAdvancedForm = func(*huh.Form) (bool, error) { return true, nil }
 	detectHostResourcesFn = func() (codebox.HostResources, error) {
 		return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
 	}
