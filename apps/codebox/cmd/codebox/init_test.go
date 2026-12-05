@@ -275,6 +275,9 @@ func initTestProject(t *testing.T) string {
 		return codebox.GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"}, nil
 	}
 	t.Cleanup(func() { githubInitProbeFn, githubInitPreflightFn = originalProbe, originalPreflight })
+	originalSaveLastSkills := saveLastSkillsFn
+	saveLastSkillsFn = func([]string) error { return nil }
+	t.Cleanup(func() { saveLastSkillsFn = originalSaveLastSkills })
 	originalHostResources := detectHostResourcesFn
 	detectHostResourcesFn = func() (codebox.HostResources, error) {
 		return codebox.HostResources{CPUs: 32, MemoryMB: 262144}, nil
@@ -1162,6 +1165,75 @@ func TestInitPartialWizardKeepsSuppliedAnswers(t *testing.T) {
 	manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
 	if err != nil || len(manifest.Skills) != 1 || manifest.Skills[0] != "official/securite-developpement" || len(manifest.MCPConnectors) != 0 || manifest.SkillsLocalOnly {
 		t.Fatalf("supplied choices were not retained: %+v, %v", manifest, err)
+	}
+}
+
+// TestInitSavesLastSkills pins #663: an interactive init remembers its skill
+// selection in the user settings; a --yes run leaves it untouched.
+func TestInitSavesLastSkills(t *testing.T) {
+	setupTestEnv(t)
+	root := initTestProject(t)
+	saveLastSkillsFn = saveLastSkills // initTestProject stubs it out; restored by its cleanup
+	originalCatalogue := projectSkillCatalogueFn
+	projectSkillCatalogueFn = func(context.Context) ([]codebox.ProjectSkill, error) {
+		return initSkillFixtureCatalogue(), nil
+	}
+	t.Cleanup(func() { projectSkillCatalogueFn = originalCatalogue })
+	stubInitSkillResolver(t)
+
+	settingsPath, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{GitName: "Keep Me"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Interactive: harness and VM keep their defaults, two skills chosen.
+	opts := initOptions{
+		Root: root, MCPConnectors: []string{},
+		Set: map[string]bool{"root": true, "skills-storage": true, "mcps": true, "github": true},
+	}
+	want := []string{"official/securite-developpement", "official/rgaa"}
+	captureStdout(t, func() {
+		code, err := initRun(opts, bufio.NewReader(strings.NewReader("\n\nsecurite-developpement,rgaa\n")), true)
+		if code != 0 || err != nil {
+			t.Fatalf("interactive init: code=%d err=%v", code, err)
+		}
+	})
+	us, err := codebox.ReadUserSettings(codebox.DefaultFS, settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !equalStringSlices(us.LastSkills, want) {
+		t.Fatalf("lastSkills = %v, want %v", us.LastSkills, want)
+	}
+	if us.GitName != "Keep Me" {
+		t.Fatalf("other settings must survive the write, gitName = %q", us.GitName)
+	}
+
+	// --yes with a terminal and a different selection: lastSkills unchanged.
+	yesOpts := initOptions{
+		Root: root, Replace: true, Yes: true, MCPConnectors: []string{},
+		Skills: []string{"official/anssi-guides"},
+		Set:    map[string]bool{"root": true, "skills": true, "skills-storage": true, "mcps": true, "github": true},
+	}
+	captureStdout(t, func() {
+		code, err := initRun(yesOpts, bufio.NewReader(strings.NewReader("")), true)
+		if code != 0 || err != nil {
+			t.Fatalf("--yes init: code=%d err=%v", code, err)
+		}
+	})
+	pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
+	if err != nil || !equalStringSlices(pm.Skills, []string{"official/anssi-guides"}) {
+		t.Fatalf("--yes run must have applied its own selection: %v, %v", pm.Skills, err)
+	}
+	us, err = codebox.ReadUserSettings(codebox.DefaultFS, settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !equalStringSlices(us.LastSkills, want) {
+		t.Fatalf("--yes run changed lastSkills to %v, want %v", us.LastSkills, want)
 	}
 }
 
