@@ -25,7 +25,7 @@ cd mon-projet
 irm https://raw.githubusercontent.com/etalab-ia/codebox/main/scripts/install.ps1 | iex
 ```
 
-L'installateur vérifie le fichier téléchargé, propose d'ajouter `codebox` au `PATH`, puis lance le premier démarrage si ce poste n'est pas encore configuré. Il vous faut une clé d'API (Albert API, Mistral AI ou une plateforme compatible OpenAI) ou un serveur de modèles local. La sandbox est téléchargée et vérifiée automatiquement : rien d'autre à installer. Détails : [docs/installation.md](docs/installation.md).
+L'installateur vérifie le fichier téléchargé, propose d'ajouter `codebox` au `PATH`, puis lance le premier démarrage si ce poste n'est pas encore configuré. Il vous faut une clé d'API (Albert API, Mistral AI ou une plateforme compatible OpenAI) ou un serveur de modèles local. La sandbox est téléchargée et vérifiée automatiquement : rien d'autre à installer ; en isolation partielle (`--isolation backend`), le poste doit fournir l'OpenCode CLI (`npm install -g @opencode/cli@2.4.1`). Détails : [docs/installation.md](docs/installation.md).
 
 ## Premier démarrage
 
