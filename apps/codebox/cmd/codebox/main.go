@@ -1700,7 +1700,7 @@ Commandes :
   trust      Approuver les entrées de projet liées à l'exécution (status,
              approve)
   init       Configurer ce projet : mode de partage, modèle, ressources de la
-             sandbox, MCP distants et référence d'identifiant.
+             sandbox, MCP géré (navigateur de test) et référence d'identifiant.
              Interactif par défaut ; voir 'codebox init --help' pour les options.
   workspace  Gérer le workspace de la sandbox : ce qui
              franchit la frontière, les ré-inclusions par fichier, le

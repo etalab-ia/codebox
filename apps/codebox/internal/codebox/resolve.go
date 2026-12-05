@@ -204,8 +204,8 @@ type ProjectManifest struct {
 	// SkillsLocalOnly keeps selections in host state instead of project files.
 	// A checkout with this flag never receives generated skill instructions.
 	SkillsLocalOnly bool `json:"skillsLocalOnly,omitempty"`
-	// MCPConnectors are selected entries from the curated remote connector
-	// catalogue. They contain identifiers only, never credentials.
+	// MCPConnectors are selected entries from the managed MCP catalogue
+	// (the chrome-devtools browser). They contain identifiers only, never credentials.
 	MCPConnectors []string `json:"mcpConnectors,omitempty"`
 	// DependencySetID binds this manifest to the lockfile generation written
 	// by an explicit project update. Empty is accepted for pre-P18 projects.

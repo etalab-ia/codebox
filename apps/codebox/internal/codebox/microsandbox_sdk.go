@@ -407,9 +407,9 @@ func msbNetworkConfig(localModelPort int, dnsNameservers []string) *msb.NetworkC
 
 // msbNetworkConfigFor returns the Microsandbox network policy (#552):
 //   - NetworkModeStrict (default): deny-by-default egress permitting only
-//     gateway DNS, the explicitly allowed destinations (LLM provider, approved
-//     bindings, enabled curated remote MCPs), and an optional narrow TCP rule
-//     for host.microsandbox.internal:<localModelPort> (#447).
+//     gateway DNS, the explicitly allowed destinations (LLM provider and
+//     approved bindings; the managed browser MCP adds none), and an optional
+//     narrow TCP rule for host.microsandbox.internal:<localModelPort> (#447).
 //   - NetworkModeRegistries: strict allowlist plus curated package registries
 //     over TCP/443 for temporary dependency installation.
 //   - NetworkModeOpen: public Internet profile (still blocking RFC1918,

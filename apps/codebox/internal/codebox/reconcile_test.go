@@ -131,7 +131,7 @@ func TestConfigRevisionExcludesSecrets(t *testing.T) {
 }
 
 // TestConfigRevisionIncludesMCPSelection pins the P15 revision contract for
-// the curated remote connector selection: a change must flip the revision so
+// the managed MCP selection: a change must flip the revision so
 // reconciliation applies it to a running healthy guest (deselection is an
 // authorization surface), while an empty selection must not move the revision
 // so pre-P15 state stays compatible.

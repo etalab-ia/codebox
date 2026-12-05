@@ -16,8 +16,8 @@ import (
 //
 // What the setup collects is exactly what the launch path applies, and nothing
 // else: where the project is, how the agent is isolated, which model and
-// curated remote MCPs it uses, how much machine it gets, and which credential
-// it may use. A question whose answer nothing reads is worse than no question:
+// managed MCP (the test browser) it uses, how much machine it gets, and which
+// credential it may use. A question whose answer nothing reads is worse than no question:
 // instance naming derives from the root, and the versioned location is the
 // only supported storage mode.
 
@@ -67,7 +67,7 @@ type InitAnswers struct {
 	// boolean has a separate presence bit so a rerun preserves current mode.
 	SkillsLocalOnly    bool
 	SkillsLocalOnlySet bool
-	// MCPConnectors is the selected curated remote connector set. MCPsSet
+	// MCPConnectors is the selected managed MCP set (chrome-devtools only). MCPsSet
 	// distinguishes an unchanged empty answer from explicit deselection.
 	MCPConnectors []string
 	MCPsSet       bool

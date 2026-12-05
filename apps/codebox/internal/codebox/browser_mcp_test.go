@@ -44,7 +44,7 @@ func TestBrowserMCPOverlayUsesPinnedGuestLocalCommands(t *testing.T) {
 		t.Fatal("browser MCP config contains a floating package reference")
 	}
 	if _, ok := config.MCP["data-gouv"]; ok {
-		t.Fatal("browser selection enabled an unrelated remote MCP")
+		t.Fatal("withdrawn data-gouv must stay inactive: no managed entry")
 	}
 }
 

@@ -419,8 +419,17 @@ pinné, donc un avis de nouvelle version ne pourrait qu'inviter à une version
 non pinnée.
 
 Ces réglages concernent la télémétrie de l'outil lui-même. Ils ne restreignent
-pas le réseau de la sandbox : la navigation demandée par l'agent sort de la sandbox comme
-avant, et le profil réseau reste public.
+pas le réseau de la sandbox : le navigateur tourne dans la même sandbox que
+l'agent et suit la même politique réseau, choisie par `--network` (voir
+[Filtrage réseau sortant](workspace-security.md#filtrage-réseau-sortant-microsandbox)).
+En mode `strict`, le mode par défaut, la sortie est refusée par défaut : le
+navigateur ne peut pas ouvrir un site externe. Il n'atteint que le DNS de la
+passerelle, les endpoints des plateformes d'inférence configurées (et le port
+du serveur de modèle local) et les hôtes des liaisons explicitement
+approuvées. Le mode `--network registries` ajoute seulement les registres de
+paquets en HTTPS. Le mode `--network open` ouvre l'Internet public, en
+maintenant le blocage des réseaux privés, du loopback, du link-local et des
+métadonnées cloud.
 
 Le profil navigateur est séparé de la sandbox légère : Debian bookworm-slim est
 pinné par digest, avec Chromium `154.0.8037.92` (amd64) / `154.0.8037.57`

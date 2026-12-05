@@ -253,7 +253,7 @@ type DesiredState struct {
 	Username string
 	// GitHubOrigin participates only when the optional binding is resolved.
 	GitHubOrigin string
-	// MCPConnectors is the desired managed remote/local connector selection.
+	// MCPConnectors is the desired managed MCP selection.
 	// It participates in the revision because deselection is an authorization
 	// surface: a removed connector must not stay enabled in a healthy running
 	// guest until the next manual boot. The managed Model is deliberately
@@ -709,8 +709,8 @@ func piGuestPrepRevision(iso Isolation, mcpIDs []string) string {
 // credential-dependent operations in that case (see Reconcile), so carrying
 // the revision cannot leave a stale refresh unperformed.
 func (m *MicrosandboxRuntime) desiredState(resolved bool, bindings []resolvedBinding, applied *InstanceState) DesiredState {
-	// The connectors the guest will actually apply: a Pi guest applies curated
-	// remote servers but not the OpenCode-only browser profile, so the image and
+	// The connectors the guest will actually apply: a Pi guest applies no
+	// managed MCP (the browser profile is OpenCode-only), so the image and
 	// guest profile must be derived from that same selection.
 	applicableMCPs := m.msbApplicableMCPs()
 	image := msbImageForConfig(m.cfg, applicableMCPs)

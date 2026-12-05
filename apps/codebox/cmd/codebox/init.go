@@ -2125,9 +2125,9 @@ func initUsage() {
 	fmt.Print(`Usage : codebox init [options]
 
 Configurez ce projet : où l'agent s'exécute, quel modèle il utilise, de quelle
-sandbox il dispose, quels MCP distants il peut employer, et quel identifiant il
-peut utiliser. Le résultat est .codebox/project.json (plus lock.json), lu par le
-chemin de lancement.
+sandbox il dispose, s'il emploie le MCP géré (navigateur de test), et quel
+identifiant il peut utiliser. Le résultat est .codebox/project.json (plus
+lock.json), lu par le chemin de lancement.
 
 Options :
   --root <dir>            dossier du projet (par défaut : le dossier courant ;

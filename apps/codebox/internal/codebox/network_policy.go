@@ -15,8 +15,9 @@ type NetworkMode string
 const (
 	// NetworkModeStrict is the default: deny-by-default egress permitting only
 	// gateway DNS, configured LLM provider endpoints, explicitly approved
-	// secret/GitHub binding hosts, enabled curated remote MCP endpoints, and
-	// an optional local model server port. OpenCode webfetch/websearch are off.
+	// secret/GitHub binding hosts, and an optional local model server port;
+	// the managed browser MCP adds no destination. OpenCode webfetch/websearch
+	// are off.
 	NetworkModeStrict NetworkMode = "strict"
 	// NetworkModeRegistries is a temporary session-scoped DX mode that adds a
 	// curated allowlist of software package registries on top of strict mode so
