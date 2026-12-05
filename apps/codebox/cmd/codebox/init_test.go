@@ -1818,7 +1818,7 @@ func TestInitOnExistingProjectConfirmsBeforeRunningWizard(t *testing.T) {
 			return false, nil
 		}
 		combinedFirstRunFn = func(initOptions, *bufio.Reader) (int, error) {
-			t.Fatal("declining replace must not launch the 6-step wizard")
+			t.Fatal("declining replace must not launch the three-step first run")
 			return 1, nil
 		}
 		var code int
@@ -1840,7 +1840,7 @@ func TestInitOnExistingProjectConfirmsBeforeRunningWizard(t *testing.T) {
 	t.Run("aborting propagates error before screens", func(t *testing.T) {
 		confirmInitReplaceFn = func(string) (bool, error) { return false, huh.ErrUserAborted }
 		combinedFirstRunFn = func(initOptions, *bufio.Reader) (int, error) {
-			t.Fatal("aborted replace confirm must not launch the 6-step wizard")
+			t.Fatal("aborted replace confirm must not launch the three-step first run")
 			return 1, nil
 		}
 		code, err := initCmd([]string{"--root", root})

@@ -124,12 +124,13 @@ func TestE2EPipedInstallAlreadyConfiguredPreservesSetup(t *testing.T) {
 	}
 }
 
-// TestE2EPipedInstallSixStepWizardAndPostSetupFailure exercises the full
-// `curl | sh` -> real compiled `codebox` -> 6-step Huh wizard -> manifest write
+// TestE2EPipedInstallFirstRunAndPostSetupFailure exercises the full
+// `curl | sh` -> real compiled `codebox` -> three-step Huh first run ([1/3]
+// provider and key, [2/3] models, [3/3] skills) -> manifest write
 // -> `CompleteSetup` -> launch failure -> `setup --check-complete` -> post-setup
 // recovery message journey (#506, #560) inside a real PTY with zero mocks inside
 // codebox.
-func TestE2EPipedInstallSixStepWizardAndPostSetupFailure(t *testing.T) {
+func TestE2EPipedInstallFirstRunAndPostSetupFailure(t *testing.T) {
 	env := newJourneyEnv(t)
 	seedResumableSetupJournal(t, env)
 	project := initGitProject(t, filepath.Join(env.root, "mon-projet"))
@@ -148,7 +149,7 @@ func TestE2EPipedInstallSixStepWizardAndPostSetupFailure(t *testing.T) {
 
 	manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(project))
 	if err != nil {
-		t.Fatalf("real 6-step wizard did not write a readable project manifest: %v\noutput:\n%s", err, fullOut)
+		t.Fatalf("real three-step first run did not write a readable project manifest: %v\noutput:\n%s", err, fullOut)
 	}
 	if manifest.Runtime != "microsandbox" {
 		t.Errorf("manifest.Runtime = %q, want microsandbox", manifest.Runtime)
@@ -481,7 +482,7 @@ func seedCompletedMachine(t *testing.T, env journeyEnv) {
 // seedResumableSetupJournal stores a synthetic Albert key in the consented file
 // store and writes an in-progress setup journal past preflight, matching an
 // interrupted first-run setup. Before launch, `codebox setup --check-complete`
-// exits 1 so `install.sh` launches bare `codebox`; completing the 6-step wizard
+// exits 1 so `install.sh` launches bare `codebox`; completing the three-step first run
 // removes the journal so `setup --check-complete` exits 0 afterward.
 func seedResumableSetupJournal(t *testing.T, env journeyEnv) {
 	t.Helper()

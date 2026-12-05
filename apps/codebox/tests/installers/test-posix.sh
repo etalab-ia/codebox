@@ -155,7 +155,7 @@ guidance_line=$(grep -n 'Ouvrez un terminal dans le dossier' "$success_out" | cu
 
 # Interactive terminal (including curl | sh where stdin is a pipe while stdout
 # and /dev/tty are the controlling terminal): the installer must invoke bare
-# `codebox` (the 6-step first-run flow), never legacy `codebox setup`, and must
+# `codebox` (the three-step first-run flow), never legacy `codebox setup`, and must
 # attach the real PTY slave device rather than /dev/tty (on macOS, kqueue
 # rejects /dev/tty with EINVAL / os error 22).
 pipe_tty_home="$temp_root/pipe tty home"
@@ -449,7 +449,7 @@ cmp -s "$target" "$fake_binary" || { printf 'setup failure rolled back the new b
 # HOME (this test's $home has a space), so ~/.local/bin/... is both safe and readable.
 grep -F 'Pour revenir à la version précédente : mv ~/.local/bin/codebox.previous ~/.local/bin/codebox' "$temp_root/setup-failure.out" >/dev/null || { printf 'setup failure omitted a usable rollback command\n' >&2; exit 1; }
 
-# Post-setup launch failure: if the 6-step wizard completed setup before the
+# Post-setup launch failure: if the three-step first run completed setup before the
 # agent launch exited non-zero, the installer must NOT claim that setup is
 # unfinished.
 post_setup_home="$temp_root/post setup home"

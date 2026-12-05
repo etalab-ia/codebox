@@ -222,7 +222,7 @@ type initOptions struct {
 	SkillsLocalOnly bool
 	Replace         bool
 	Yes             bool
-	// Combined selects the approved six-screen first-run defaults. It changes
+	// Combined selects the approved three-step first-run defaults. It changes
 	// presentation only; planning, application and trust checks stay shared.
 	Combined bool
 	// DefaultModel is resolved from the selected provider for the combined flow.
