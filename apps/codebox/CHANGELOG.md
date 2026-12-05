@@ -1,5 +1,49 @@
 # Changelog
 
+## [1.0.0](https://github.com/etalab-ia/codebox/compare/codebox-v0.27.0...codebox-v1.0.0) (2026-12-05)
+
+
+### Features
+
+* **cli:** `--harness` and `--runtime` launch flags ([89e1b00](https://github.com/etalab-ia/codebox/commit/89e1b00f5046b2644bdf668800ec429d6be73ab4))
+* **cli:** `--harness` and `--runtime` launch flags ([2be592d](https://github.com/etalab-ia/codebox/commit/2be592dde681a268e7a6389c54ae91824ec0569d))
+* **cli:** warn about sensitive files changed when the agent exits ([7f29f18](https://github.com/etalab-ia/codebox/commit/7f29f180becbd0894ea37485d3d15ba4d69dd13f))
+* **cli:** warn about sensitive files changed when the agent exits ([5c05f5e](https://github.com/etalab-ia/codebox/commit/5c05f5ea849b59115e2d629a5110a1ca8311e38d))
+* **guest:** commit as `codebox (AI agent)` ([1a3711a](https://github.com/etalab-ia/codebox/commit/1a3711a460ac4ee34e0368274efacfa8857f17e9))
+* **guest:** commit as `codebox (AI agent)` ([796352b](https://github.com/etalab-ia/codebox/commit/796352b0c90b0e3acd1f5bbb7b7a83d1d66252d4))
+* **guest:** pre-push hook refuses forge tokens ([905647c](https://github.com/etalab-ia/codebox/commit/905647ca0e9278b728dc263ea6729fca2d579fc8))
+* **guest:** pre-push hook refuses forge tokens ([ce4299c](https://github.com/etalab-ia/codebox/commit/ce4299c502d40d5ff22a69af9f69233821e39b90))
+* **guest:** prepare-commit-msg hook adds AI trailers ([b4696e7](https://github.com/etalab-ia/codebox/commit/b4696e70c84774f228123681b7f5cacfbbace7d1))
+* **guest:** prepare-commit-msg hook adds AI trailers ([d073107](https://github.com/etalab-ia/codebox/commit/d073107bf4a9121a8dd01c694f78526beecd38fc))
+* **init:** offer to reuse the previous setup for a new project ([0ed41cf](https://github.com/etalab-ia/codebox/commit/0ed41cfd96bb142c3fa8c210cb934b3c25137b3a))
+* **init:** offer to reuse the previous setup for a new project ([9afc1d0](https://github.com/etalab-ia/codebox/commit/9afc1d0a751fc99bfa90d1806e534375d7b8d96d))
+* **init:** remember the last skill selection on this machine ([3420147](https://github.com/etalab-ia/codebox/commit/3420147dbfe07252f6cb2e2ac328355c0c1c0412))
+* **init:** remember the last skill selection on this machine ([f25e119](https://github.com/etalab-ia/codebox/commit/f25e119418f53cc0bb996f22fea454813f98b75c))
+* **wizard:** drop the GitHub screen from the first run ([d27c47c](https://github.com/etalab-ia/codebox/commit/d27c47cf1d2208a776a2e65d5f87b505a1dfe51d))
+* **wizard:** drop the GitHub screen from the first run ([38b20a7](https://github.com/etalab-ia/codebox/commit/38b20a7f15aa2e99387994867a0b37148c99d47b))
+* **wizard:** drop the welcome screen from the first run ([581899f](https://github.com/etalab-ia/codebox/commit/581899f4c764e6663aea27859bf88091539a8325))
+* **wizard:** drop the welcome screen from the first run ([51e558f](https://github.com/etalab-ia/codebox/commit/51e558fd275114e9a7d97343a50c8ea36d606a5b))
+* **wizard:** number the first run 1/3 to 3/3 ([cb517fb](https://github.com/etalab-ia/codebox/commit/cb517fbe4242ff7a3a411b9bfba0f44c3a87439d))
+* **wizard:** number the first run 1/3 to 3/3 ([5379161](https://github.com/etalab-ia/codebox/commit/5379161255482cbe10dea880d7ff1bf1fb1dbf6a))
+* **wizard:** stop asking for a git identity in the first run ([81214c0](https://github.com/etalab-ia/codebox/commit/81214c00da518e3f2eb7c4ad91a7930252a8a9e5))
+* **wizard:** stop asking for a git identity in the first run ([76ad25a](https://github.com/etalab-ia/codebox/commit/76ad25a0198906524953af1da61e5e68b8c1ee89))
+* **wizard:** stop asking for the project root in the first run ([425e19b](https://github.com/etalab-ia/codebox/commit/425e19b8e4b759e00b8be40aad7dfe0b9d732a57))
+* **wizard:** stop asking for the project root in the first run ([0492296](https://github.com/etalab-ia/codebox/commit/049229609d15b9909bdf939a30a916ef6bf4a8f5))
+* **wizard:** use Microsandbox by default in the first run, no sandbox screen ([a476aaf](https://github.com/etalab-ia/codebox/commit/a476aaf364c53ebdd3d5262607db5345917730e2))
+* **wizard:** use Microsandbox by default in the first run, no sandbox screen ([c182384](https://github.com/etalab-ia/codebox/commit/c18238433b6b0fab5e13c1469760cab9da3b5c1d))
+* **wizard:** use OpenCode by default in the first run, no agent screen ([586b4a9](https://github.com/etalab-ia/codebox/commit/586b4a9413e983bc5553c1d140d9f8ce0a28a863))
+* **wizard:** use OpenCode by default in the first run, no agent screen ([4a9fe6d](https://github.com/etalab-ia/codebox/commit/4a9fe6da34463528d9d77e0e6712978dd1399839))
+
+
+### Bug Fixes
+
+* review round 1 ([1d8b61d](https://github.com/etalab-ia/codebox/commit/1d8b61d0dcfc8e1f59968726e3da3784d04237fb))
+* review round 1 ([9ff52dd](https://github.com/etalab-ia/codebox/commit/9ff52dd705373c70fe89e297f601471825dbcf2e))
+* **security:** random backend password on first launch ([7151238](https://github.com/etalab-ia/codebox/commit/7151238bdd15026e72e879dc5ebf987f9968cac4))
+* **security:** random backend password on first launch ([4cc4827](https://github.com/etalab-ia/codebox/commit/4cc4827e49cd36db3195bdd4f1335a2cca8fea2f))
+* **workspace:** use unique temp paths in the recovery refresh script ([1e835c7](https://github.com/etalab-ia/codebox/commit/1e835c73789124faa46926faeb896e240143dd2f))
+* **workspace:** use unique temp paths in the recovery refresh script ([3b55edd](https://github.com/etalab-ia/codebox/commit/3b55eddde93b633535fa405abe5197514236e2ff))
+
 ## [0.27.0](https://github.com/etalab-ia/codebox/compare/codebox-v0.26.0...codebox-v0.27.0) (2026-12-03)
 
 
