@@ -1179,6 +1179,12 @@ func reconcileUserModelsWithoutLocal(models []string, defaultModel string, remai
 // developer's real settings file.
 var saveLastSkillsFn = saveLastSkills
 
+// reusePreviousSetupFn asks whether a new project takes this machine's previous
+// configuration (#664). A seam so tests never open a real huh prompt.
+var reusePreviousSetupFn = func(description string) (bool, error) {
+	return huhConfirm("Reprendre votre configuration précédente ?", description, true)
+}
+
 func saveLastSkills(skills []string) error {
 	path, err := codebox.UserSettingsPath()
 	if err != nil {
@@ -2221,6 +2227,42 @@ func offerProjectInitWithReader(projectRoot string, parsed parsedArgs, given *bu
 	in := given
 	if in == nil {
 		in = bufio.NewReader(os.Stdin)
+	}
+	// #664: a machine that already went through setup is offered its previous
+	// choices in one question. A probe error falls through: combinedFirstRun
+	// calls the same probe and reports it.
+	if completed, cerr := setupCompletedFn(); cerr == nil && completed {
+		if us, ok := currentUserSettings(); ok && len(us.Providers) > 0 && us.DefaultModel != "" {
+			names := make([]string, 0, len(us.Providers))
+			for _, p := range us.Providers {
+				name := strings.TrimSpace(p.Name)
+				if name == "" {
+					name = setupPlatformDisplayName(string(p.Kind))
+				}
+				names = append(names, name)
+			}
+			skills := "aucune"
+			if len(us.LastSkills) > 0 {
+				skills = strings.Join(us.LastSkills, ", ")
+			}
+			description := fmt.Sprintf("Plateformes : %s\nModèle par défaut : %s\nSkills : %s",
+				strings.Join(names, ", "), setupModelLabel(us.DefaultModel), skills)
+			reuse, err := reusePreviousSetupFn(description)
+			if err != nil {
+				return false, 1, err
+			}
+			if reuse {
+				code, err = initRun(initOptions{
+					Root: projectRoot, FromLaunch: true, Yes: true,
+					Skills: append([]string(nil), us.LastSkills...),
+					Set:    map[string]bool{"root": true, "skills": true},
+				}, in, true)
+				if err != nil || code != 0 {
+					return false, code, err
+				}
+				return true, 0, nil
+			}
+		}
 	}
 	code, err = combinedFirstRunFn(initOptions{Root: projectRoot, FromLaunch: true, Set: map[string]bool{"root": true}}, in)
 	if err != nil || code != 0 {
