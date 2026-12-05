@@ -1,6 +1,6 @@
 # Configuration
 
-Ce document décrit la configuration de codebox : assistant `setup`, sources
+Ce document décrit la configuration de codebox : premier lancement, sources
 et précédence, variables d'environnement, fichiers gérés, skills et MCP,
 modèle OpenCode, et transition depuis la configuration legacy `.env`. La
 [sécurité du workspace](workspace-security.md) et la
@@ -51,53 +51,51 @@ autre provider ou hôte est refusée avant toute lecture du trousseau.
 | `.codebox/project.json` | Manifeste projet (sans secrets, sans chemins absolus du poste) | 8 |
 | `.codebox/lock.json` | Verrou : révisions et digests des éléments pinnés | 3 |
 
-`settings.json` conserve aussi `statsEnabled` et `statsConsentAsked` : l'état
-du consentement aux statistiques d'usage, jamais une donnée d'usage elle-même.
-La file d'événements vit dans l'état local du poste, pas dans les réglages.
-
 ## Ports publiés Microsandbox
 
-`codebox ports list` affiche les redirections TCP configurées. Les commandes
-`codebox ports add 8080` et `codebox ports add 8080:80` ajoutent une
-redirection de `127.0.0.1:8080` vers le port de la sandbox 8080 ou 80 ;
-`codebox ports remove 8080` la supprime. Les ports sont inscrits dans
-`.codebox/project.json`, sans chemin du poste ni secret. Le port 4096 est réservé
-au backend OpenCode.
+Le champ `ports` de `.codebox/project.json` liste les redirections TCP du poste
+vers la sandbox. Il se modifie à la main dans le manifeste : aucune commande ne
+l'écrit. Chaque entrée associe un port du poste (`host`) à un port de la
+sandbox (`guest`). Par exemple, pour rediriger `127.0.0.1:8080` vers le port 80
+de la sandbox :
 
-Aucun port de preview n'est publié par défaut pour les nouvelles sandboxes afin que plusieurs projets puissent tourner en parallèle sans collision. Ajoutez les ports voulus à la demande avec `codebox ports add <port>` (les sandboxes déjà créées par une version antérieure conservent leurs redirections jusqu'à recréation). Les redirections sont TCP et liées à `127.0.0.1`, jamais à toutes les interfaces.
+```json
+"ports": [{ "host": 8080, "guest": 80 }]
+```
 
-Microsandbox fixe ses ports publiés à la création du sandbox. Une modification
-du manifeste n'est donc pas appliquée par `restart`; `codebox ports add` et
-`remove` affichent la commande explicite `codebox recreate --microsandbox`.
-Cette recréation détruit les sessions, outils installés et fichiers propres à
-la sandbox ; confirmer la perte avant de l'exécuter.
+Un port vaut de 1 à 65535, un port du poste n'apparaît qu'une fois et le port
+4096, réservé au backend OpenCode, est refusé des deux côtés. Une liste
+invalide fait échouer le lancement. Le manifeste ne contient ni chemin du poste
+ni secret, et `codebox init --replace` conserve ce champ.
 
-## Configurer le poste (`setup`)
+Aucun port de preview n'est publié par défaut pour les nouvelles sandboxes afin que plusieurs projets puissent tourner en parallèle sans collision. Ajoutez les ports voulus dans le champ `ports` (les sandboxes déjà créées par une version antérieure conservent leurs redirections jusqu'à recréation). Les redirections sont TCP et liées à `127.0.0.1`, jamais à toutes les interfaces.
 
-Le premier `codebox` dans un projet, comme `codebox init` en interactif, utilise
-un parcours combiné de six écrans : accueil, provider/clé et modèles, agent,
-sandbox, skills, puis MCP. Le choix du provider et des modèles est
-fait pour chaque projet (les cinq modèles Albert recommandés sont cochés par
-défaut, avec DeepSeek V4 Flash comme modèle principal) ; les clés déjà
-enregistrées sur le poste sont réutilisables sans être resaisies. Aucune skill
-ni aucun MCP n'est présélectionné et une sélection vide est validée directement.
-GitHub n'est demandé que si le projet a une origine distante. Le modèle
-principal, le stockage des skills, l'isolation et les
-ressources restent modifiables avec `codebox init --advanced` (qui ouvre
-directement les réglages techniques sur un projet déjà configuré). Le runtime
-Microsandbox est téléchargé automatiquement au premier lancement, pas pendant la
-configuration.
+Microsandbox fixe ses ports publiés à la création de la sandbox. Une
+modification du champ `ports` n'est donc pas appliquée par `restart` : le
+lancement suivant la signale comme nécessitant une recréation
+(`codebox recreate --microsandbox`). Cette recréation détruit les sessions,
+outils installés et fichiers propres à la sandbox ; confirmer la perte avant de
+l'exécuter.
 
-`codebox setup` gère séparément les connexions et les défauts du poste :
-diagnostic (plateforme, virtualisation, disque — lecture seule) → plateformes et
-clés (masquées et validées) → modèles → GitHub optionnel → identité git → revue
-→ application des réglages globaux. Il ne télécharge pas le runtime. Les
-statistiques restent désactivées tant que `codebox stats on` n'a pas été choisi
-explicitement. Les données concernées sont décrites dans
-[Statistiques d'usage](stats.md).
+## Premier lancement
 
-L'ordre suit celui annoncé par l'écran d'introduction : plateformes et clés,
-modèles, puis GitHub. Pour Albert API, l'écran présente les cinq modèles
+Le premier `codebox` dans un projet, comme `codebox init` en interactif, affiche
+un écran d'accueil puis trois étapes : `[1/3]` provider et clé, `[2/3]` modèles,
+`[3/3]` skills. Le choix du provider et des modèles est fait pour chaque projet
+(les cinq modèles Albert recommandés sont cochés par défaut, avec DeepSeek V4
+Flash comme modèle principal) ; les clés déjà enregistrées sur le poste sont
+réutilisables sans être resaisies. Aucune skill ni aucun MCP n'est
+présélectionné et une sélection vide est validée directement. L'agent
+(OpenCode) et la sandbox (Microsandbox) ne sont pas demandés ; GitHub s'active
+avec `codebox init --github` et le navigateur de test avec
+`--mcp chrome-devtools` ou `codebox --browser`. Le modèle principal, le
+stockage des skills, l'isolation et les ressources se changent ensuite en ligne
+de commande, par exemple
+`codebox init --replace --model <plateforme/modèle> --cpus 4 --memory-mb 8G --yes`.
+Le runtime Microsandbox est téléchargé automatiquement au premier lancement,
+pas pendant la configuration.
+
+Pour Albert API, l'écran des modèles présente les cinq modèles
 retenus ; lorsqu'aucune liste explicite n'est enregistrée dans le projet ni dans
 les réglages globaux, les cinq modèles Albert retenus sont tous exposés dans
 `/models` d'OpenCode avec DeepSeek V4 Flash par défaut. Pour Mistral AI et une
@@ -105,12 +103,12 @@ plateforme compatible OpenAI, il lit le catalogue brut de la plateforme à
 l'exécution. La disponibilité Albert vient du catalogue Albert API ; un modèle
 absent est marqué indisponible et ne peut pas être choisi. Si un catalogue est
 injoignable, la sélection actuelle est conservée. Les modèles cochés sont
-enregistrés dans le manifeste du projet (`models` dans `.codebox/project.json`,
-ou dans `settings.json` pour `codebox setup`) et sont proposés par `/models`
+enregistrés dans le manifeste du projet (`models` dans `.codebox/project.json`)
+et sont proposés par `/models`
 dans OpenCode. Un seul modèle est par défaut, toutes plateformes confondues. Si
 `CODEBOX_MODEL` ou le manifeste du projet impose un autre modèle, ce modèle est
 aussi exposé pour que le lancement reste possible. Le choix par défaut peut
-ensuite être modifié avec `codebox init --advanced` ou `codebox setup`.
+ensuite être modifié avec `codebox init --replace --model <plateforme/modèle> --yes`.
 
 OpenCode exige que chaque objet `limit` définisse à la fois `context` et
 `output`. codebox n'écrit cet objet que lorsque les deux valeurs sont
@@ -129,14 +127,6 @@ OpenAI, l'URL doit être en `https`, sans identifiants, requête, fragment ni po
 non standard ; son hôte devient la seule destination autorisée pour la clé. Les
 hôtes des plateformes configurées doivent être disjoints.
 
-```bash
-codebox setup            # assistant interactif
-codebox setup doctor     # rapport lecture seule, aucune écriture
-codebox setup doctor --json # même rapport, JSON pour automatisation
-codebox setup --fallback # utiliser le fichier local consenti
-codebox setup --no-color # sortie terminal simple
-```
-
 Pour un script ou la CI, le parcours interactif n'a pas de second rendu par
 questions sur stdin : il faut fournir les options et `--yes`. `--provider`
 (répétable : `albert`, `mistral`, `openai-compatible`, `local`) choisit une connexion
@@ -146,13 +136,6 @@ enregistrée sur le poste pour ce projet. Par exemple :
 codebox init --root . --provider albert --harness opencode \
   --runtime microsandbox --clear-skills --clear-mcps --yes
 ```
-
-`codebox setup doctor` rend un rapport séparé par sections : capacité du
-poste, runtime et état de l'instance du projet, toolchain du poste, vérification
-Albert, skills et MCP du projet, et stockage des identifiants. Sur un terminal
-compatible, il utilise le rendu TUI ; avec `--no-color` ou une sortie non TTY,
-la même information apparaît en texte stable. Les valeurs d'identifiants ne
-sont jamais affichées.
 
 Règles du flux :
 
@@ -172,9 +155,9 @@ Règles du flux :
 - **Rejet ≠ réseau.** Une clé refusée (401/403) est signalée et **redemandée
   sur place**, avec le lien de création de clé : un refus ne fait jamais
   quitter l'assistant. Un endpoint injoignable laisse le choix entre réessayer
-  (`R`) et continuer sans vérifier (`C`) ; en continuant, la clé est stockée
-  avec un avertissement et la validation se rattrapera avec
-  `codebox models`. Aucun appel d'inférence n'est effectué pour valider.
+(`R`) et continuer sans vérifier (`C`) ; en continuant, la clé est stockée
+  avec un avertissement, sans être vérifiée. Aucun appel d'inférence n'est
+  effectué pour valider.
 - **GitHub sans pénalité.** Ignorer l'identifiant GitHub ne bloque rien ;
   un identifiant stocké reste inactif jusqu'à l'activation explicite du
   workflow GitHub pour un projet Microsandbox.
@@ -189,14 +172,11 @@ export ALBERT_API_KEY=ta-clé          # ou : codebox auth add albert
 codebox                             # Microsandbox, isolation full, racine du projet
 ```
 
-C'est volontaire : un `.env` non versionné dans le répertoire courant rendait le lancement dépendant d'un fichier invisible (et de son contenu en secrets), et deux invocations du même binaire pouvaient se comporter différemment. Si tu as un `.env` d'une installation précédente et souhaites voir ce qu'il contient et où chaque valeur va :
+C'est volontaire : un `.env` non versionné dans le répertoire courant rendait le lancement dépendant d'un fichier invisible (et de son contenu en secrets), et deux invocations du même binaire pouvaient se comporter différemment. Si tu as un `.env` d'une installation précédente, exporte ses réglages dans ton shell et range la clé dans le trousseau :
 
 ```bash
-codebox config import-env .env      # preview seule : rien n'est écrit
 codebox auth add albert             # la clé va dans le trousseau
 ```
-
-L'application automatique d'un import n'existe pas encore : la preview liste les valeurs reconnues et le fichier d'origine n'est jamais modifié.
 
 Un `.env.example` reste dans le repo comme **gabarit documentaire** : il liste les variables et leurs défauts, il n'est jamais lu.
 
@@ -227,7 +207,7 @@ Un `.env.example` reste dans le repo comme **gabarit documentaire** : il liste l
 
 ## Priorité et prise d'effet
 
-- **Le `.env` n'est plus lu.** Le lancement dépendait d'un fichier non versionné du répertoire courant — exactement le genre de fichier qui porte des secrets et que le workspace isolé existe pour tenir hors de la sandbox — et deux invocations du même binaire pouvaient se comporter différemment. Les variables **exportées** sont lues ; pour inspecter un ancien `.env` et voir où chaque valeur va, lancez `codebox config import-env <chemin>`.
+- **Le `.env` n'est plus lu.** Le lancement dépendait d'un fichier non versionné du répertoire courant — exactement le genre de fichier qui porte des secrets et que le workspace isolé existe pour tenir hors de la sandbox — et deux invocations du même binaire pouvaient se comporter différemment. Les variables **exportées** sont lues.
 - `--microsandbox` ou `--agent-vm` prime sur `RUNTIME`.
 - `--isolation backend|full` prime sur `ISOLATION` ; un flag explicite reste utilisable même si `ISOLATION` contient une valeur invalide.
 - Sans `WORKSPACE_DIR`, le **répertoire de travail est la racine du projet**. Pour agent-vm, cela change ce qui est monté : le montage devient le projet lui-même au lieu de `./workspace`, et donc la porte de sécurité de ce runtime (qui refuse un workspace contenant un `.env`, puisqu'il le monte) porte désormais sur le projet. En Microsandbox il n'y a pas de montage : changer la source prend effet au `workspace sync` suivant, sans recréation.
@@ -298,113 +278,6 @@ La valeur référencée par `credentialRef` vit dans le trousseau natif de l'OS
 `0600` existe mais n'est jamais créé sans consentement explicite
 (`codebox auth add --fallback`).
 
-## Mises à jour projet
-
-`codebox update` compare les skills versionnés du projet avec la révision
-HEAD du catalogue officiel. Les mises à jour sont explicites et révisables ;
-elles ne s'appliquent jamais au lancement :
-
-```bash
-codebox update
-codebox update --skill official/rgaa
-codebox update --yes  # approbation explicite non interactive
-```
-
-La commande affiche les révisions et digests
-proposés, puis demande confirmation ; `--skill <id>` répété limite la sélection.
-Sans TTY, elle reste en preview sauf si `--yes` approuve explicitement toutes
-les mises à jour affichées. Une panne réseau ou une archive invalide ne modifie
-ni le manifeste, ni le lock, ni les instructions gérées. La résolution peut
-alimenter le cache utilisateur avant confirmation ; aucun fichier projet n'est
-écrit avant l'approbation.
-
-Les archives sont adressées par révision et SHA-256 dans le cache utilisateur.
-Le cache ne les purge pas automatiquement : d'anciens locks doivent rester
-utilisables hors ligne. Les entrées devenues inutiles ne peuvent être supprimées
-qu'après vérification qu'aucun projet ne référence encore leur révision.
-
-Après confirmation, le manifeste et le lock reçoivent le même identifiant de
-génération. Un journal temporaire `.codebox/update-journal.json` permet de
-restaurer l'ancienne paire si l'écriture s'interrompt ; le prochain `start`,
-`init` ou `update` récupère le journal avant de lire la configuration. Il ne
-contient que les snapshots validés du manifeste et du lock, jamais les octets
-d'`AGENTS.md`. La zone de skills gérée est recalculée en préservant le texte
-utilisateur hors marqueurs. Un lancement refuse toute paire dont les
-identifiants de génération divergent.
-
-Si le manifeste ou le lock contient des octets qui ne correspondent ni à
-l'ancienne ni à la nouvelle version du journal, la récupération automatique
-refuse d'écraser ces modifications et nomme le journal concerné. Après examen,
-`codebox update --recover --rollback` restaure la paire précédente et recalcule
-uniquement la zone gérée dans `AGENTS.md`. Les copies des fichiers gérés présents
-sont conservées dans `.codebox/recovery-backups/`. En mode non interactif,
-ajouter `--yes` pour approuver explicitement le rollback.
-
-Cette commande met à jour les dépendances projet, pas le binaire codebox.
-L'image de base Microsandbox est pinnée au digest OCI
-`sha256:b34342987ca889fc2cc19cbc046eefc2418e5980a3d696e209fbb401a288f631` ;
-les MCP distants sont des services HTTP sans révision immuable exposée. Les
-images et outils livrés avec une version du CLI se mettent à jour via une
-version ultérieure du CLI, pas silencieusement au lancement. Lors d'une mise à
-niveau depuis codebox 0.7.0, une sandbox existante créée avec l'ancienne référence
-flottante peut demander une recréation explicite. Celle-ci détruit ses sessions,
-outils installés et fichiers de la sandbox : synchroniser ou exporter le travail
-avant de confirmer.
-
-## Importer un projet Albert Code
-
-`codebox import albert-code` détecte les artefacts de setup Albert Code et
-affiche une preview en lecture seule :
-
-```bash
-codebox import albert-code
-codebox import albert-code --root ../mon-projet
-```
-
-`--root <chemin>` choisit le projet ;
-`--apply` approuve l'écriture du manifeste et du lock codebox. L'import
-refuse de remplacer un manifeste codebox différent et une répétition sur un
-projet déjà importé est un no-op. La racine doit être un worktree Git.
-
-L'import ne retient que les skills officiels présents dans le catalogue pinné,
-un modèle associé au provider Albert standard et les MCP intégrés dont la
-définition correspond exactement aux endpoints/commandes attendus. Les
-réglages personnalisés et inconnus sont nommés sans afficher leurs valeurs,
-puis restent dans les fichiers source. Les markers Albert Code d'`AGENTS.md`
-sont reconnus ; une paire invalide est signalée. Si des skills sont importés,
-Init ajoute uniquement sa propre zone gérée, sans remplacer le texte existant
-ni la zone Albert Code.
-
-Les fichiers OpenCode, `.albert-code/skills.txt`, `.env`, le script
-`.agent-vm.runtime.sh` et les profils shell ne sont pas exécutés ou réécrits.
-Le script runtime et les profils ne sont même pas lus. Aucun changement n'est
-apporté à `.git/info/exclude`. La VM, les sessions, fichiers de la sandbox non
-suivis et outils installés restent sur l'ancien poste. La nouvelle sandbox reçoit
-un clone filtré par le transfert default-deny ; `.env` est exclu.
-
-Les fichiers source symlinkés ou non réguliers sont ignorés avec un avertissement ;
-les dossiers `.opencode` et `.albert-code` symlinkés sont refusés. Le parseur
-JSONC partagé avec la détection des conflits OpenCode rejette les commentaires
-incomplets et les documents qui ne sont pas des objets JSON, au lieu d'en
-accepter silencieusement un préfixe.
-
-L'import de clé est une approbation distincte :
-`codebox import albert-code --apply --import-albert-key` accepte uniquement
-une affectation littérale simple `ALBERT_API_KEY` de `.env`, sans expansion
-shell. La valeur n'entre jamais dans la preview ni le manifeste ; elle va dans
-le trousseau natif, et une entrée Albert existante différente n'est pas
-remplacée. Une clé calculée ou stockée dans un profil/script doit être ajoutée
-manuellement avec `codebox auth add albert`. Le fichier `.env` source reste
-intact : vérifier la clé native avant toute suppression ou rotation séparée
-d'une copie locale.
-Le choix d'utiliser `--import-albert-key` doit être fait au premier `--apply` ;
-une réimportation ne modifie pas la valeur `credentialRef` du manifeste.
-La preview liste les noms des variables de `.env` sans leurs valeurs, mais
-n'importe aucune autre variable. Le connecteur Context7 intégré est anonyme ;
-`CONTEXT7_API_KEY` reste sur le poste et n'est pas utilisé par ce connecteur.
-Si des skills sont présents, le catalogue officiel doit être accessible pour
-résoudre les révisions, y compris lors d'une réimportation.
-
 ## Modèle et configuration OpenCode
 
 La configuration OpenCode effective est composée au lancement : l'asset
@@ -430,27 +303,25 @@ valeur gérée gagne) : si la config projet définit `model` différemment, les
 deux valeurs sont affichées (l'inverse serait un écrasement invisible).
 
 Dans `codebox init`, le récapitulatif interactif présente en français les
-skills, les MCP, GitHub, la sandbox et le modèle. Il indique pour chaque
-MCP distant si son initialisation MCP répond : un service injoignable affiche
-un avertissement mais n'empêche pas **Appliquer**. La liste des fichiers créés
+skills, les MCP, GitHub, la sandbox et le modèle. La liste des fichiers créés
 ou modifiés distingue ceux du projet de ceux conservés sur ce poste. La touche
 **d** affiche le diff de la seule section codebox d'`AGENTS.md` (en mode
 accessible, choisissez l'option numérotée « Afficher ou masquer le détail ») ;
 le texte utilisateur hors de cette section reste intact. Les hashes sha256
 sont masqués, mais les révisions pinnées des skills restent visibles. Un
 remplacement affiche aussi les valeurs de la configuration existante avant
-**Appliquer**. **Modifier** rouvre les questions avec les réponses conservées,
-**Réglages avancés** les réglages techniques, et **Quitter** n'écrit rien.
+**Appliquer**. **Modifier** rouvre les questions avec les réponses conservées
+et **Quitter** n'écrit rien.
 Le mode `init --yes` conserve la revue détaillée, notamment les révisions et
 hashes sha256 des skills.
 
-Les réglages avancés couvrent le type de sandbox, l'isolation, les
-processeurs, la mémoire, le modèle principal et le serveur local. Ces réglages ne sont pas
-demandés dans le parcours par défaut. Chaque
-modification validée est conservée lorsque vous revenez au récapitulatif avec
-Échap. Le modèle principal peut reprendre le défaut de `setup` ou être choisi
-pour ce projet ; `CODEBOX_MODEL` conserve sa priorité au lancement. La référence
-d'identifiant Albert n'est plus demandée dans l'assistant ; `--credential-ref`
+Les réglages techniques (type de sandbox, isolation, processeurs, mémoire,
+modèle principal, serveur local) ne sont pas demandés pendant le parcours. Ils
+se passent en options de `codebox init` : `--runtime`, `--isolation`, `--cpus`,
+`--memory-mb`, `--model` et `--local-server`. Sur un projet déjà configuré,
+ajouter `--replace` ; les réglages non précisés reprennent les valeurs du
+manifeste. `CODEBOX_MODEL` conserve sa priorité au lancement. La référence
+d'identifiant Albert n'est pas demandée dans l'assistant ; `--credential-ref`
 reste disponible.
 
 ### Agent (OpenCode et Pi)
@@ -467,10 +338,9 @@ Pi n'a pas de mode serveur : il exige l'isolation complète, où l'agent, sa
 configuration et ses sessions restent dans la sandbox. L'assistant refuse
 la combinaison Pi et isolation partielle, et le lancement la refuse aussi. Sa
 configuration (`models.json`, `settings.json`, `mcp.json`) est écrite dans
-`~/.pi/agent` de la sandbox à partir des mêmes plateformes d'inférence et des
-serveurs MCP distants sélectionnés (actuellement `data-gouv`). Le profil
-navigateur `chrome-devtools` reste propre à OpenCode. Les skills de projet sont
-installés dans `~/.pi/agent/skills`.
+`~/.pi/agent` de la sandbox à partir des mêmes plateformes d'inférence ;
+`mcp.json` ne déclare aucun serveur, le navigateur `chrome-devtools` restant
+propre à OpenCode. Les skills de projet sont installés dans `~/.pi/agent/skills`.
 
 Le script de préparation d'une sandbox est figé à sa création, comme son image :
 changer d'agent recrée donc la sandbox, ce qui détruit les sessions et
@@ -488,11 +358,11 @@ connecteurs MCP, eux, ne s'appliquent qu'avec OpenCode, sans pont prévu pour Pi
 (#346). Mesures, dates et limites :
 [`docs/decisions/2026-11-09-pi-harness.md`](decisions/2026-11-09-pi-harness.md).
 
-`codebox models` valide la sélection contre le catalogue Albert. Les modèles
-`text-generation` et les modèles de chat multimodaux connus sont listés, sans
-les modèles spécialisés en OCR ; le catalogue en échec réseau retombe sur le
-dernier-known-good persisté dans l'état du poste. Une sélection absente du
-catalogue est signalée, jamais effacée.
+La sélection des modèles du premier lancement (`[2/3]`) lit le catalogue
+Albert. Les modèles `text-generation` et les modèles de chat multimodaux connus
+sont listés, sans les modèles spécialisés en OCR ; le catalogue en échec réseau
+retombe sur le dernier-known-good persisté dans l'état du poste. Une sélection
+absente du catalogue est signalée, jamais effacée.
 
 **Confiance locale :** les entrées de projet qui exécutent du code au chargement d'OpenCode — plugins déclarés, plugins auto-découverts (`.opencode/plugin/*.js|ts` — ils s'exécutent **sans déclaration**), commandes MCP locales, destinations MCP distantes — exigent une approbation locale avant le premier `start` du projet :
 
@@ -503,44 +373,31 @@ codebox trust approve  # approuve le contenu actuel de chaque entrée
 
 L'approbation est liée au **contenu** (hash par fichier) : un fichier modifié est de nouveau non approuvé, un nouveau plugin apparaissant nécessite sa propre approbation. L'enregistrement vit dans l'état du poste (`~/.local/state/codebox/projects/<projet>/opencode-trust.json`), jamais dans le repo — un clone n'apporte pas sa confiance avec lui. Les liens symboliques sont refusés à l'approbation (un chemin repointable n'est pas un contenu pinné).
 
-## MCP distants
-
-`codebox init --mcp data-gouv` sélectionne les connecteurs distants gérés ;
-`--clear-mcps` les désélectionne tous. L'assistant `init` n'a plus d'écran MCP :
-la sélection passe par `--mcp`, et un nouveau projet n'en a aucun. Le manifeste ne contient
-que leurs identifiants et la configuration générée est injectée dans OpenCode
-sans modifier les fichiers du projet. Les entrées personnalisées portant un
-nom différent restent intactes.
-
-La destination gérée est `https://mcp.data.gouv.fr/mcp` (service public, appels
-anonymes ; `init` n'exige ni ne transmet de clé).
-
-Les connecteurs retirés du catalogue (`context7`) restent tolérés dans un
-manifeste existant mais y restent inactifs : l'assistant `init` les affiche
-comme non repris au récapitulatif, `mcp status` les liste sans les sonder, et
-l'import depuis Albert Code les signale comme non repris au lieu de les
-importer. Une nouvelle sélection (`--mcp`) les refuse.
-
-`codebox mcp status` envoie un MCP `initialize` depuis le poste et distingue la
-configuration, la vérification du protocole, l'authentification requise, un
-accès refusé, une indisponibilité réseau et une dérive de contrat. Le contrôle
-est anonyme et ne qualifie donc jamais une réponse 403 d'identifiants invalides.
-Il ne prouve pas la connectivité de la sandbox ni l'exécution d'un appel d'outil
-depuis OpenCode.
-
 ## MCP navigateur
 
-`chrome-devtools` est un processus local à la sandbox, distinct des destinations
-distantes :
+Le seul MCP géré est le navigateur de test `chrome-devtools`, un processus
+local à la sandbox. Il ne fonctionne qu'avec OpenCode sur Microsandbox. Il
+s'active pour le projet ou pour un seul lancement :
 
 ```bash
-codebox init --root . --mcp chrome-devtools --yes
+codebox init --root . --mcp chrome-devtools --yes   # enregistré dans le manifeste
+codebox --browser                                   # ce lancement seulement
 ```
+
+`--clear-mcps` retire les MCP gérés du projet. L'assistant `init` n'a pas
+d'écran MCP : un nouveau projet n'en a aucun. Le manifeste ne contient que
+l'identifiant, et la configuration générée est injectée dans OpenCode sans
+modifier les fichiers du projet ; les entrées personnalisées portant un nom
+différent restent intactes. `codebox --browser` n'écrit rien dans le manifeste
+et il est refusé avec Pi ou avec agent-vm.
+
+Un manifeste qui liste encore un connecteur retiré du catalogue continue de se
+charger : l'entrée reste inactive, et une nouvelle sélection (`--mcp`) la
+refuse.
 
 La sélection compose cet outil dans OpenCode sans démarrer de navigateur sur
 le poste. Chrome DevTools se connecte au serveur de débogage lié à
-`127.0.0.1:9222` dans cette même sandbox. Le statut MCP sur le poste ne sonde pas ce
-processus.
+`127.0.0.1:9222` dans cette même sandbox.
 
 ### Ce que l'outil envoie hors de la sandbox
 
@@ -575,9 +432,6 @@ profil ; l'initialisation n'installe ni ne redémarre rien dans une sandbox en
 cours. Un changement de profil d'image demande une recréation explicite, qui
 efface l'état de la sandbox : exporter d'abord les éventuels changements non exportés.
 
-`playwright` a été retiré du catalogue : présent dans un manifeste existant, il
-reste inactif (non repris) et n'est plus proposé ni installé.
-
 L'accès au serveur local de développement est possible seulement si ce serveur
 est joignable depuis la sandbox. Aucun tunnel automatique vers `localhost` du
 poste n'est fourni. La qualification réelle du profil doit être exécutée sur
@@ -588,19 +442,12 @@ macOS arm64 et x86_64 ; le passage sur le runtime hôte Linux/KVM reste égaleme
 
 - `codebox config explain` : affiche chaque champ géré avec sa valeur
   effective et sa source. Lecture seule ; n'affiche jamais de valeur secrète.
-- `codebox config import-env <chemin>` : affiche la preview de l'import borné d'un
-  `.env` legacy. Les clés reconnues sont mappées, les clés inconnues listées,
-  les clés d'identifiants (dont `ALBERT_API_KEY`) ne sont jamais copiées :
-  l'outil signale qu'elles doivent rejoindre le trousseau. Le
-  fichier original n'est jamais modifié.
 
 ## Transition legacy
 
 Le fichier `.env` n'est plus lu du tout : `LoadConfigEnvQuiet`
 résout la configuration depuis l'environnement du processus sans charger `.env`
-automatiquement. Pour inspecter un ancien `.env`, la commande
-`codebox config import-env <chemin>` affiche la preview d'où va chaque valeur et ne
-modifie jamais l'original. Les variables non préfixées restent lues depuis l'environnement
+automatiquement. Les variables non préfixées restent lues depuis l'environnement
 pour l'instant ; leur retrait est prévu dans la première version mineure qui
 suit l'achèvement du réglage par défaut entièrement typé.
 
@@ -616,7 +463,7 @@ honoré tel quel (`Config.WorkspaceDirSet` enregistre cette provenance).
 ## Serveur de modèles local (Microsandbox uniquement)
 
 Un serveur compatible OpenAI tournant sur le poste (`http://localhost:<port>/v1`,
-sans clé API) est proposé directement à l'étape `[2/6]` avec le type de
+sans clé API) est proposé directement à l'étape `[1/3]` avec le type de
 provider `local`, seul ou aux côtés d'Albert API, Mistral AI ou d'une
 plateforme compatible OpenAI. Ses modèles apparaissent dans la sélection de
 modèles ainsi que dans `/models` (OpenCode) et `/model` (Pi).
@@ -629,11 +476,10 @@ réseau n'ouvre que cet hôte et ce port TCP précis (jamais l'ensemble du group
 
 Configuration et retrait :
 
-- **En interactif** : à l'étape `[2/6]` de `codebox` / `codebox init` (ou dans
-  `codebox setup`), cochez **Serveur local** ; un serveur actif unique est
-  détecté et sélectionné automatiquement, et ses modèles sont listés juste
-  après. `codebox init --advanced` permet aussi de changer le port/URL ou de le
-  désactiver. Le récapitulatif affiche le serveur configuré et le port du poste ouvert.
+- **En interactif** : à l'étape `[1/3]` de `codebox` / `codebox init`, cochez
+  **Serveur local** ; un serveur actif unique est détecté et sélectionné
+  automatiquement, et ses modèles sont listés juste après. Le récapitulatif
+  affiche le serveur configuré et le port du poste ouvert.
 - **En ligne de commande** : `codebox init --replace --local-server auto --model local/<modèle> --yes`
   (ou un port/URL) pour l'activer ; `codebox init --replace --local-server none --yes`
   pour le retirer à la fois de `.codebox/project.json` et de l'approbation locale
