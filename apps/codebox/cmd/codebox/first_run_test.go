@@ -1028,14 +1028,13 @@ func TestCombinedHuhDefaultsAreEmptyAndNumbered(t *testing.T) {
 	if len(got.Skills) != 0 || len(got.MCPConnectors) != 0 || got.GitHubWorkflow {
 		t.Fatalf("combined defaults must be empty with GitHub skipped: %+v", got)
 	}
-	if len(views) != 3 {
-		t.Fatalf("combined project forms = %d, want harness, runtime and skills", len(views))
+	if len(views) != 2 {
+		t.Fatalf("combined project forms = %d, want runtime and skills", len(views))
 	}
 	for _, tc := range []struct {
 		got  string
 		want string
 	}{
-		{got: initHarnessStepTitle(opts), want: "[3/6] Agent"},
 		{got: initVMStepTitle(opts), want: "[4/6] Sandbox"},
 		{got: initSkillsStepTitle(opts), want: "[5/6] "},
 	} {
@@ -1047,6 +1046,46 @@ func TestCombinedHuhDefaultsAreEmptyAndNumbered(t *testing.T) {
 		if strings.Contains(view, "Où enregistrer les skills ?") || strings.Contains(view, "Aucune skill sélectionnée") || strings.Contains(view, "Aucun MCP sélectionné") || strings.Contains(view, "GitHub") {
 			t.Fatalf("combined flow contains advanced or confirmation screen:\n%s", view)
 		}
+	}
+}
+
+func TestCombinedFirstRunShowsNoAgentScreen(t *testing.T) {
+	root := initTestProject(t) // no .codebox/project.json
+	catalogue := projectSkillCatalogueFn
+	projectSkillCatalogueFn = func(context.Context) ([]codebox.ProjectSkill, error) {
+		return initSkillFixtureCatalogue(), nil
+	}
+	run := huhRun
+	probe := githubInitProbeFn
+	githubInitProbeFn = func(string) codebox.GitHubProjectStatus { return codebox.GitHubProjectStatus{HasOrigin: false} }
+	var views []string
+	huhRun = func(form *huh.Form) error {
+		form.Init()
+		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		views = append(views, ansi.Strip(form.View()))
+		return nil
+	}
+	t.Cleanup(func() {
+		projectSkillCatalogueFn = catalogue
+		githubInitProbeFn = probe
+		huhRun = run
+	})
+	opts := initOptions{Combined: true, Set: map[string]bool{"root": true}, hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 8192}
+	got, err := askInitQuestionsHuh(opts, codebox.InitAnswers{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentTitle := initHarnessStepTitle(opts)
+	for _, view := range views {
+		if strings.Contains(view, agentTitle) || strings.Contains(view, "OpenCode (recommandé)") {
+			t.Fatalf("combined first run must not show the Agent screen:\n%s", view)
+		}
+	}
+	if got.Harness != "" {
+		t.Fatalf("combined harness = %q, want empty (resolved to OpenCode at write time)", got.Harness)
+	}
+	if h, err := codebox.ResolveHarness(got.Harness); err != nil || h != codebox.HarnessOpenCode {
+		t.Fatalf("ResolveHarness(%q) = %q, %v; want opencode", got.Harness, h, err)
 	}
 }
 
@@ -1295,10 +1334,13 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		if err != nil || code != 0 {
 			t.Fatalf("initRun combined = %d, %v", code, err)
 		}
-		for _, want := range []string{"[3/6] Agent : OpenCode ✅", "[4/6] Sandbox : Microsandbox ✅", "[5/6] Skills : aucune ✅", "Projet configuré."} {
+		for _, want := range []string{"[4/6] Sandbox : Microsandbox ✅", "[5/6] Skills : aucune ✅", "Projet configuré."} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("combined FromLaunch stdout missing %q, got:\n%s", want, stdout)
 			}
+		}
+		if strings.Contains(stdout, "Agent :") {
+			t.Errorf("combined stdout must not print an Agent step line, got:\n%s", stdout)
 		}
 		for _, unwanted := range []string{"Écrit ", "Récapitulatif du projet", "Fichiers modifiés", "L'initialisation ne démarre", "Poursuite du lancement"} {
 			if strings.Contains(stdout, unwanted) || strings.Contains(stderr, unwanted) {
@@ -1330,10 +1372,13 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		if err != nil || code != 0 {
 			t.Fatalf("initRun standalone combined = %d, %v", code, err)
 		}
-		for _, want := range []string{"[3/6] Agent : OpenCode ✅", "[4/6] Sandbox : Microsandbox ✅", "[5/6] Skills : aucune ✅", "Projet configuré.\nLancez l'agent : codebox"} {
+		for _, want := range []string{"[4/6] Sandbox : Microsandbox ✅", "[5/6] Skills : aucune ✅", "Projet configuré.\nLancez l'agent : codebox"} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("standalone combined stdout missing %q, got:\n%s", want, stdout)
 			}
+		}
+		if strings.Contains(stdout, "Agent :") {
+			t.Errorf("combined stdout must not print an Agent step line, got:\n%s", stdout)
 		}
 	})
 

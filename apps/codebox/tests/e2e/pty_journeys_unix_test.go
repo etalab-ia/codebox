@@ -136,7 +136,7 @@ func TestE2EPipedInstallSixStepWizardAndPostSetupFailure(t *testing.T) {
 	fakeBin := makeFakeCurlBin(t, env.root, builtCodeboxBin)
 
 	session := startPipedInstallerPTY(t, env, project, fakeBin)
-	driveCombinedSixScreens(session, true, false)
+	driveCombinedSixScreens(session, true)
 
 	// Launch proceeds after writing `.codebox/project.json` and completing
 	// machine setup, then exits non-zero because outbound network (runtime
@@ -223,12 +223,12 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 		t.Fatalf("declining upfront replacement mutated project.json")
 	}
 
-	// Accepting the upfront confirmation proceeds through the 6 screens and
-	// saves the updated manifest without losing choices at the end (#563).
-	acceptReplace := startCommandPTY(t, env, project, builtCodeboxBin, "init")
+	// Accepting the upfront confirmation with `--harness pi` proceeds through the
+	// screens and saves the updated manifest with harness: pi (#563, #651).
+	acceptReplace := startCommandPTY(t, env, project, builtCodeboxBin, "init", "--harness", "pi")
 	_ = acceptReplace.waitForAll(20*time.Second, "Remplacer la configuration ?", "Ce projet est déjà configuré", "entrée continuer")
 	acceptReplace.write("\r")
-	driveCombinedSixScreens(acceptReplace, false, true)
+	driveCombinedSixScreens(acceptReplace, false)
 	code, out = acceptReplace.waitExit(20 * time.Second)
 	if code != 0 {
 		t.Fatalf("codebox init after accepting upfront replacement failed (exit %d):\n%s", code, out)
@@ -244,7 +244,7 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 	// Running `codebox init --replace` skips the upfront confirmation and opens
 	// the provider screen [2/6] directly.
 	withReplace := startCommandPTY(t, env, project, builtCodeboxBin, "init", "--replace")
-	driveCombinedSixScreens(withReplace, false, false)
+	driveCombinedSixScreens(withReplace, false)
 	code, out = withReplace.waitExit(20 * time.Second)
 	if code != 0 {
 		t.Fatalf("codebox init --replace failed (exit %d):\n%s", code, out)
@@ -346,7 +346,7 @@ func TestE2ENonTTYRefusesInteractiveWizardWithoutWrites(t *testing.T) {
 	}
 }
 
-func driveCombinedSixScreens(session *ptySession, expectDefaultModelScreen, selectPi bool) {
+func driveCombinedSixScreens(session *ptySession, expectDefaultModelScreen bool) {
 	session.t.Helper()
 	_ = session.waitForAll(15*time.Second, "[2/6] Provider et clé", "entrée continuer")
 	session.write("\r")
@@ -359,13 +359,8 @@ func driveCombinedSixScreens(session *ptySession, expectDefaultModelScreen, sele
 		session.write("\r")
 	}
 
-	_ = session.waitForAll(15*time.Second, "[3/6] Agent", "Pi", "entrée continuer")
-	if selectPi {
-		session.write("\x1b[B") // move cursor from OpenCode to Pi
-	}
-	session.write("\r")
-
-	_ = session.waitForAll(15*time.Second, "[4/6] Sandbox", "entrée continuer")
+	// Bare "Sandbox": `--harness` (expert flags) drops the [N/6] counter.
+	_ = session.waitForAll(15*time.Second, "Sandbox", "entrée continuer")
 	session.write("\r")
 
 	// Offline test blocks GitHub skills catalogue fetches, so step [5/6] is

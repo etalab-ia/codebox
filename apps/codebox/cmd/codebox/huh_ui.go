@@ -1012,26 +1012,26 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 	// answers are reseeded from the target project's manifest (matching
 	// the line wizard) and the form reopens with the reseeded defaults.
 	showStepLines := opts.Combined && !opts.Advanced
-	step3Printed, step4Printed, step5Printed := false, false, false
+	step4Printed, step5Printed := false, false
 	for {
-		// The harness and VM steps open the wizard (#333): they run before
-		// the project form so the on-screen order matches [1/5]..[5/5]. A
-		// root change reseeds the answers and reopens these steps with the
-		// new project's manifest defaults.
+		// The harness (non-combined only) and VM steps open the wizard (#333):
+		// they run before the project form so the on-screen order matches
+		// [1/5]..[5/5]. A root change reseeds the answers and reopens these
+		// steps with the new project's manifest defaults.
 		var stepErr error
 		if opts.Set["harness"] {
 			// --harness answered the question: skip it so the counter and the
 			// on-screen order match what the user still has to decide.
 			answers.Harness = opts.Harness
-		} else {
+		} else if !opts.Combined {
+			// The combined first run uses OpenCode by default with no Agent
+			// screen (#614): answers.Harness keeps its seeded value (manifest or
+			// empty), and an empty value resolves to OpenCode via
+			// codebox.ResolveHarness("") when the manifest is written.
 			answers, stepErr = askHarnessStepHuh(opts, answers)
 		}
 		if stepErr != nil {
 			return answers, stepErr
-		}
-		if showStepLines && !step3Printed {
-			fmt.Printf("[3/6] Agent : %s ✅\n", initHarnessDisplayName(answers.Harness))
-			step3Printed = true
 		}
 		answers, stepErr = askVMStepHuh(opts, answers)
 		if stepErr != nil {
@@ -1171,15 +1171,6 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 			}
 		}
 		return answers, nil
-	}
-}
-
-func initHarnessDisplayName(harness string) string {
-	switch codebox.Harness(strings.TrimSpace(harness)) {
-	case codebox.HarnessPi:
-		return "Pi"
-	default:
-		return "OpenCode"
 	}
 }
 
