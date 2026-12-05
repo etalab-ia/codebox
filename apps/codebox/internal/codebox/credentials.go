@@ -39,32 +39,17 @@ const (
 	CredentialGithub CredentialKind = "github"
 	// CredentialContext7 is a Context7 API key, bound like github.
 	CredentialContext7 CredentialKind = "context7"
-	// CredentialCodeboxServer stores the gateway session token for the #385
-	// development-secrets server. It is a host credential, never a project file,
-	// and never bound into the guest.
-	CredentialCodeboxServer CredentialKind = "codebox-server"
-	// CredentialCodeboxServerIDToken stores the verified ProConnect ID token
-	// separately so `secrets logout` can use it as the end-session hint.
-	CredentialCodeboxServerIDToken CredentialKind = "codebox-server-id-token"
 )
 
 // KnownCredentialKinds lists the kinds the CLI manages, in display order.
 // The store itself accepts arbitrary service names so a credentialRef can
 // name a non-standard entry (e.g. a second Albert key).
-//
-// The two codebox-server credentials are deliberately omitted from the `auth`
-// command's managed list: they are written and removed only by `secrets login`
-// and `secrets logout`, not by a human typing a value into generic auth.
 func KnownCredentialKinds() []CredentialKind {
 	return []CredentialKind{CredentialAlbert, CredentialMistral, CredentialOpenAICompatible, CredentialGithub, CredentialContext7}
 }
 
-// IsKnownCredentialKind reports whether a kind is accepted by `codebox auth`;
-// codebox-server credentials are valid store entries but not generic auth kinds.
+// IsKnownCredentialKind reports whether a kind is accepted by `codebox auth`.
 func IsKnownCredentialKind(kind string) bool {
-	if kind == string(CredentialCodeboxServer) || kind == string(CredentialCodeboxServerIDToken) {
-		return false
-	}
 	for _, known := range KnownCredentialKinds() {
 		if string(known) == kind {
 			return true

@@ -42,8 +42,10 @@ func TestParseAuthArgsDefaultsAndRejects(t *testing.T) {
 	if err != nil || kind != codebox.CredentialAlbert || stdin || fallback {
 		t.Fatalf("defaults = %q, %v, %v, %v", kind, stdin, fallback, err)
 	}
-	if _, _, _, err := parseAuthArgs([]string{"gitlab"}); err == nil {
-		t.Fatal("unknown kind accepted")
+	for _, unknown := range []string{"gitlab", "codebox-server", "codebox-server-id-token"} {
+		if _, _, _, err := parseAuthArgs([]string{unknown}); err == nil {
+			t.Fatalf("unknown kind %q accepted", unknown)
+		}
 	}
 	for _, known := range []string{"albert", "github", "context7"} {
 		kind, _, _, err := parseAuthArgs([]string{known})
