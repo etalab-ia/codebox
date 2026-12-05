@@ -1758,8 +1758,9 @@ Commandes :
              Interactif par défaut ; voir 'codebox init --help' pour les options.
   workspace  Gérer le workspace de la sandbox : ce qui
              franchit la frontière, les ré-inclusions par fichier, le
-             rafraîchissement et l'export relu (status, sync, allow, deny,
-             export). Le dossier du projet sur le poste n'est jamais monté.
+             rafraîchissement et le retour relu des changements (status,
+             sync, allow, deny, export, apply, recover). Le dossier du
+             projet sur le poste n'est jamais monté.
   version    Afficher l'identité de compilation
   help       Afficher cette aide
 
