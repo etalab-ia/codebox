@@ -6,6 +6,9 @@
 codebox                            # démarre (RUNTIME) et attache le TUI
 codebox --microsandbox             # démarre Microsandbox et attache le TUI
 codebox --agent-vm                 # démarre agent-vm et attache le TUI
+codebox --runtime agent-vm         # équivaut à --agent-vm (microsandbox ou agent-vm)
+codebox --harness pi               # lance l'agent Pi (opencode par défaut)
+codebox --browser                  # ajoute un navigateur de test (OpenCode, Microsandbox)
 codebox start --microsandbox       # démarre un backend sans attacher le TUI
 codebox stop                       # arrête l'instance du projet courant
 codebox stop --all                 # arrête toutes les instances codebox
@@ -17,14 +20,11 @@ codebox restart --microsandbox     # arrête puis relance l'instance existante
 codebox recreate --microsandbox    # recrée le sandbox (destructif, demande confirmation)
 codebox clean --microsandbox       # supprime le sandbox et son état local
 codebox doctor --microsandbox      # vérifie l'installation du runtime
-codebox stats show                 # état des statistiques d'usage optionnelles (on, off, show)
 codebox version                    # identifie le binaire (version, commit, plateforme)
 codebox help                       # liste les commandes
 ```
 
-Les commandes avancées ou de compatibilité (`codebox secrets`, `codebox models`, `codebox import`, `codebox config import-env`) ne figurent plus dans l'aide par défaut afin de garder le parcours principal lisible, mais restent pleinement fonctionnelles en invocation directe (voir [Configuration](config.md) et [Identifiants et secrets](credentials.md)).
-
-Lancer `codebox` sans commande utilise Microsandbox/full par défaut et lance le TUI OpenCode dans la sandbox. S'il existe déjà une session dans le projet, le TUI la reprend automatiquement (`opencode --continue`) ; au premier lancement, il s'ouvre normalement. `/new` démarre une nouvelle conversation. Si codebox ne peut pas vérifier l'existence de la session ou si le CLI OpenCode installé n'annonce pas `--continue`, il avertit et ouvre le TUI sans reprise plutôt que d'échouer. En mode backend explicite, le serveur de la sandbox écoute sur 4096 et le TUI du poste s'y attache ; ce port n'est pas transféré en mode full. Les previews Microsandbox sont publiées à la demande sur `127.0.0.1` avec `codebox ports add <port>` (aucun port n'est publié par défaut afin de laisser plusieurs projets tourner en parallèle ; voir [Configuration](config.md)). Les commandes et les flags de runtime peuvent être donnés dans n'importe quel ordre (`codebox --microsandbox start` et `codebox start --microsandbox` sont équivalents). La commande `code` n'existe pas : la taper renvoie une erreur explicite.
+Lancer `codebox` sans commande utilise Microsandbox/full par défaut et lance le TUI OpenCode dans la sandbox. S'il existe déjà une session dans le projet, le TUI la reprend automatiquement (`opencode --continue`) ; au premier lancement, il s'ouvre normalement. `/new` démarre une nouvelle conversation. Si codebox ne peut pas vérifier l'existence de la session ou si le CLI OpenCode installé n'annonce pas `--continue`, il avertit et ouvre le TUI sans reprise plutôt que d'échouer. En mode backend explicite, le serveur de la sandbox écoute sur 4096 et le TUI du poste s'y attache ; ce port n'est pas transféré en mode full. Les previews Microsandbox sont publiées sur `127.0.0.1` pour les ports déclarés dans le champ `ports` de `.codebox/project.json` (aucun port n'est publié par défaut afin de laisser plusieurs projets tourner en parallèle ; un changement s'applique à la recréation de la sandbox ; voir [Configuration](config.md)). Les commandes et les flags de runtime peuvent être donnés dans n'importe quel ordre (`codebox --microsandbox start` et `codebox start --microsandbox` sont équivalents). La commande `code` n'existe pas : la taper renvoie une erreur explicite.
 
 Les environnements sont identifiés par projet (répertoire racine du worktree Git) : chaque projet a sa propre instance `cb-<nom>-<suffixe>`, et les commandes `stop`, `logs`, `shell`, `clean` et `check` ciblent le projet courant. `codebox stop` n'arrête que l'instance du projet courant ; `codebox stop --all` arrête toutes les instances codebox, tous runtimes confondus. Les instances legacy (singleton d'avant l'identification par projet) restent découvrables pour les opérations explicites et ne sont jamais renommées ni supprimées automatiquement.
 

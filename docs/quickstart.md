@@ -1,6 +1,6 @@
 # Guide de démarrage
 
-Pour un premier lancement, exporte la clé Albert API dans ton terminal. Si tu comptes tester la preview HTTP du prompt 3 sur Microsandbox, configure d'abord le port avant de créer le sandbox avec `codebox ports add 3000` (aucun port de preview n'est publié par défaut et les correspondances de ports ne s'appliquent qu'à la création).
+Pour un premier lancement, exporte la clé Albert API dans ton terminal. Si tu comptes tester la preview HTTP du prompt 3 sur Microsandbox, lance d'abord `codebox init` pour créer `.codebox/project.json`, déclare le port dans le champ `ports` (par exemple `"ports": [{"host": 3000, "guest": 3000}]`), puis lance `codebox` (aucun port de preview n'est publié par défaut et les correspondances de ports ne s'appliquent qu'à la création du sandbox ; voir [Configuration](config.md)).
 
 macOS / Linux :
 
@@ -30,7 +30,7 @@ Une fois attaché, ces prompts exercent les dimensions clés de l'expérience :
 
 1. **« Qu'y a-t-il dans ce workspace ? Décris la structure du projet. »** — inférence et outils fichiers de base.
 2. **« Sur quel OS, noyau et architecture tournes-tu ? »** — confirme que l'agent s'exécute dans le sandbox Linux, pas directement sur ton Mac.
-3. **« Code un petit jeu snake servi par un serveur Node sur le port 3000, puis lance-le. »** — écriture de fichiers + serveur de dev ; si `codebox ports add 3000` a été exécuté avant la création du sandbox, ouvre `http://localhost:3000` pour vérifier la preview. Si le sandbox existait déjà, exporte d'abord le travail généré (`codebox workspace export` puis `git apply`), exécute `codebox ports add 3000` puis `codebox recreate --microsandbox` (la recréation supprime les fichiers et sessions propres à la sandbox), et relance le serveur.
+3. **« Code un petit jeu snake servi par un serveur Node sur le port 3000, puis lance-le. »** — écriture de fichiers + serveur de dev ; si le port 3000 figurait dans le champ `ports` de `.codebox/project.json` à la création du sandbox, ouvre `http://localhost:3000` pour vérifier la preview. Si le sandbox existait déjà, exporte d'abord le travail généré (`codebox workspace export` puis `git apply`), ajoute le port 3000 au champ `ports` de `.codebox/project.json` puis exécute `codebox recreate --microsandbox` (la recréation supprime les fichiers et sessions propres à la sandbox), et relance le serveur.
 4. **« Écris un script python qui affiche la suite de Fibonacci et exécute-le. »** — toolchain polyglotte dans le sandbox.
 5. **« Modifie un fichier, puis annule ta modification. »** — outils d'édition et revue de diff.
 6. **Détache-toi (Ctrl+C / quitte), conserve le runtime, puis relance `codebox --microsandbox` ou `codebox --agent-vm`** — continuité de session et reconnexion.
@@ -40,5 +40,5 @@ Une fois attaché, ces prompts exercent les dimensions clés de l'expérience :
 
 - [Parcours du développeur](parcours-developpeur.md) : de l'installation à la pull request, étape par étape.
 - [Utilisation](usage.md) : commandes, instances par projet, niveaux d'isolation.
-- [Configuration](config.md) : assistant `setup`, variables d'environnement, skills, MCP.
+- [Configuration](config.md) : assistant `init`, variables d'environnement, skills, MCP.
 - [Identifiants et secrets](credentials.md) : trousseau et protection par runtime.
