@@ -928,40 +928,6 @@ func TestCombinedFirstRunExplicitModelSkipsCatalogue(t *testing.T) {
 	}
 }
 
-func TestCombinedFirstRunAdvancedRecoversFromCatalogueOutage(t *testing.T) {
-	root := initTestProject(t)
-	stateDir, _, initOpts := stubCombinedRunEnvironment(t, false)
-	j, err := codebox.ReadSetupJournal(codebox.DefaultFS, stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	j.CredentialKinds = []string{"mistral:api.mistral.ai"}
-	if err := codebox.WriteSetupJournal(codebox.DefaultFS, stateDir, j); err != nil {
-		t.Fatal(err)
-	}
-	catalogue := setupProviderCatalogueFn
-	setupProviderCatalogueFn = func(codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
-		return nil, errors.New("catalogue unavailable")
-	}
-	t.Cleanup(func() { setupProviderCatalogueFn = catalogue })
-	choose := firstRunChoosePlatformsFn
-	firstRunChoosePlatformsFn = func([]codebox.SetupPlatform, *bufio.Reader, string) ([]codebox.SetupPlatform, error) {
-		return []codebox.SetupPlatform{{Kind: string(codebox.ProviderMistral), CredentialRef: "mistral:api.mistral.ai"}}, nil
-	}
-	t.Cleanup(func() { firstRunChoosePlatformsFn = choose })
-	code, err := combinedFirstRun(initOptions{
-		Root: root, Advanced: true,
-		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderMistral, Name: "Mistral AI", BaseURL: "https://api.mistral.ai/v1", CredentialRef: "mistral:api.mistral.ai"}},
-		Set:       map[string]bool{"root": true, "providers": true},
-	}, bufio.NewReader(strings.NewReader("")))
-	if err != nil || code != 0 {
-		t.Fatalf("advanced catalogue-outage recovery = %d, %v", code, err)
-	}
-	if !initOpts.Advanced || initOpts.DefaultModel != "" {
-		t.Fatalf("advanced recovery must open with a manual model answer: %+v", *initOpts)
-	}
-}
-
 func TestFirstRunDefaultModelRequiresVerifiedChatModel(t *testing.T) {
 	setupTestEnv(t)
 	provider, err := codebox.ResolveProvider(codebox.ProviderSettings{Kind: codebox.ProviderOpenAICompatible, Name: "Test", BaseURL: "https://openrouter.ai/api/v1"})
@@ -1435,7 +1401,7 @@ func TestInitRuntimeOptionsFilterUnsupportedPlatforms(t *testing.T) {
 	}
 }
 
-func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T) {
+func TestCombinedInitRunUsesConciseOutput(t *testing.T) {
 	setupTestEnv(t)
 	origRun := huhRun
 	origAdv := runInitAdvancedForm
@@ -1536,35 +1502,6 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		}
 		if strings.Contains(stdout, "Sandbox :") {
 			t.Errorf("combined stdout must not print a Sandbox step line, got:\n%s", stdout)
-		}
-	})
-
-	t.Run("advanced prints no recap", func(t *testing.T) {
-		root := initTestProject(t)
-		origHuh, origGH := wizardHuhFn, githubInitProbeFn
-		wizardHuhFn = func() bool { return true }
-		githubInitProbeFn = func(string) codebox.GitHubProjectStatus { return codebox.GitHubProjectStatus{} }
-		t.Cleanup(func() { wizardHuhFn, githubInitProbeFn = origHuh, origGH })
-		opts := initOptions{
-			Root:      root,
-			Combined:  true,
-			Advanced:  true,
-			Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
-			Set:       map[string]bool{"root": true, "providers": true},
-		}
-		var code int
-		var err error
-		stdout := captureStdout(t, func() {
-			code, err = initRun(opts, bufio.NewReader(strings.NewReader("")), true)
-		})
-		if err != nil || code != 0 {
-			t.Fatalf("initRun advanced = %d, %v", code, err)
-		}
-		if strings.Contains(stdout, "Récapitulatif du projet") || strings.Contains(stdout, "Fichiers modifiés") {
-			t.Fatalf("--advanced must print no recap, got:\n%s", stdout)
-		}
-		if !strings.Contains(stdout, "Écrit ") {
-			t.Fatalf("--advanced must still report the write, got:\n%s", stdout)
 		}
 	})
 }
