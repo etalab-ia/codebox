@@ -111,7 +111,7 @@ func TestCombinedFirstRunAsksThreeSteps(t *testing.T) {
 		}
 	}
 	if counter := regexp.MustCompile(`\[[0-9]+/6\b`); counter.MatchString(all) || counter.MatchString(stdout) {
-		t.Fatalf("a six-step counter is still shown:\nforms=%v\nstdout=%s", *forms, stdout)
+		t.Fatalf("a legacy [n/6] step counter is still shown:\nforms=%v\nstdout=%s", *forms, stdout)
 	}
 	for _, form := range *forms {
 		if strings.Contains(form, "Bienvenue") {
