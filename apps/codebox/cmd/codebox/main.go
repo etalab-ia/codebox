@@ -160,7 +160,7 @@ func run(args []string) (int, error) {
 	// The agent harness (#176). Like the runtime and isolation, it is resolved
 	// after discovery and before any backend is constructed: the backends read
 	// cfg.Harness when they are built.
-	harness, harnessErr := resolveHarnessSelection(projectRoot)
+	harness, harnessErr := resolveHarnessSelection(parsed.harness, projectRoot)
 	if harnessErr != nil {
 		if isLaunchAction(parsed.action) {
 			return 2, harnessErr
@@ -576,8 +576,11 @@ func projectRuntimeIsolation(projectRoot string) (codebox.Runtime, codebox.Isola
 type parsedArgs struct {
 	// action is "attach" (the default) or one of the named commands.
 	action string
-	// runtime is the raw --microsandbox/--agent-vm flag, or "".
+	// runtime is the raw --microsandbox/--agent-vm flag, or "--"+X for
+	// --runtime X, or "".
 	runtime string
+	// harness is the raw --harness value (opencode or pi), or "".
+	harness string
 	// isolation is the raw --isolation value (backend or full), or "".
 	isolation string
 	// networkMode is the raw --network value (strict, registries, open), or "".
@@ -631,7 +634,8 @@ func runtimeFlag(a string) bool {
 // action and runtime flags in any order, and rejects anything unrecognised
 // rather than silently ignoring it. The isolation flag takes a value, either
 // as the next token (--isolation full) or inline (--isolation=full), so the
-// pass is index-based to consume the value.
+// pass is index-based to consume the value. --runtime and --harness take a
+// value the same way --isolation does.
 func parseArgs(args []string) (parsedArgs, error) {
 	var p parsedArgs
 	actionSet := false
@@ -679,6 +683,51 @@ func parseArgs(args []string) (parsedArgs, error) {
 				return p, fmt.Errorf("Sélectionnez exactement un mode réseau.")
 			}
 			p.networkMode = value
+		case a == "--runtime" || strings.HasPrefix(a, "--runtime="):
+			value := ""
+			if a == "--runtime" {
+				if i+1 >= len(args) {
+					return p, fmt.Errorf("--runtime exige une valeur : microsandbox ou agent-vm")
+				}
+				i++
+				value = args[i]
+			} else {
+				value = strings.TrimPrefix(a, "--runtime=")
+			}
+			if value == "" {
+				return p, fmt.Errorf("--runtime exige une valeur : microsandbox ou agent-vm")
+			}
+			flag := "--" + value
+			// Validate first: an unknown value is a more precise error than a conflict.
+			if _, err := codebox.ResolveRuntime(flag, ""); err != nil {
+				return p, err
+			}
+			if p.runtime != "" && p.runtime != flag {
+				return p, fmt.Errorf("Sélectionnez exactement un runtime.")
+			}
+			p.runtime = flag
+		case a == "--harness" || strings.HasPrefix(a, "--harness="):
+			value := ""
+			if a == "--harness" {
+				if i+1 >= len(args) {
+					return p, fmt.Errorf("--harness exige une valeur : opencode ou pi")
+				}
+				i++
+				value = args[i]
+			} else {
+				value = strings.TrimPrefix(a, "--harness=")
+			}
+			// Required: ResolveHarness("") returns the default without an error.
+			if value == "" {
+				return p, fmt.Errorf("--harness exige une valeur : opencode ou pi")
+			}
+			if _, err := codebox.ResolveHarness(value); err != nil {
+				return p, err
+			}
+			if p.harness != "" && p.harness != value {
+				return p, fmt.Errorf("Sélectionnez exactement un agent.")
+			}
+			p.harness = value
 		case a == "-h" || a == "--help":
 			p.action = "help"
 			actionSet = true
@@ -806,11 +855,14 @@ func resolveModelSelection(projectRoot string) string {
 	return ""
 }
 
-// resolveHarnessSelection applies the harness precedence (#176):
-// CODEBOX_HARNESS > project manifest > default (OpenCode). An unrecognised
+// resolveHarnessSelection applies the harness precedence (#176, #661):
+// --harness > CODEBOX_HARNESS > project manifest > default (OpenCode). An unrecognised
 // value is an error rather than a silent fallback: running a different agent
 // than the project asked for is exactly what this setting exists to prevent.
-func resolveHarnessSelection(projectRoot string) (codebox.Harness, error) {
+func resolveHarnessSelection(flag, projectRoot string) (codebox.Harness, error) {
+	if flag != "" {
+		return codebox.ResolveHarness(flag)
+	}
 	if v := strings.TrimSpace(os.Getenv("CODEBOX_HARNESS")); v != "" {
 		return codebox.ResolveHarness(v)
 	}
@@ -1680,6 +1732,10 @@ Commandes :
              export). Le dossier du projet sur le poste n'est jamais monté.
   version    Afficher l'identité de compilation
   help       Afficher cette aide
+
+Options de lancement :
+  --runtime <microsandbox|agent-vm>  équivaut à --microsandbox ou --agent-vm
+  --harness <opencode|pi>            agent lancé : opencode (défaut) ou pi
 
 Sélection du runtime :
   Microsandbox en isolation full est la valeur par défaut : l'agent tourne dans

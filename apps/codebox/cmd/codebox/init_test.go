@@ -2860,3 +2860,18 @@ func TestInteractiveInitPrintsNoRecap(t *testing.T) {
 		t.Errorf("interactive init missing trailer, got:\n%s", stdout)
 	}
 }
+
+func TestParseInitArgsEqualsForm(t *testing.T) {
+	opts, err := parseInitArgs([]string{"--harness=pi", "--runtime=agent-vm", "--yes"})
+	if err != nil {
+		t.Fatalf("parseInitArgs: %v", err)
+	}
+	if opts.Harness != "pi" || opts.Runtime != "agent-vm" || !opts.Set["harness"] || !opts.Set["runtime"] || !opts.Yes {
+		t.Fatalf("options = %+v", opts)
+	}
+	for _, args := range [][]string{{"--harness=claude"}, {"--harness="}, {"--runtime="}, {"--yes=foo"}, {"--root=x"}} {
+		if _, err := parseInitArgs(args); err == nil {
+			t.Fatalf("%v must be rejected", args)
+		}
+	}
+}

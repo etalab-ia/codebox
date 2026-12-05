@@ -245,7 +245,17 @@ func parseInitArgs(args []string) (initOptions, error) {
 	opts := initOptions{Set: map[string]bool{}}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		inline, hasInline := "", false
+		if name, v, ok := strings.Cut(a, "="); ok && (name == "--harness" || name == "--runtime") {
+			a, inline, hasInline = name, v, true
+		}
 		value := func() (string, error) {
+			if hasInline {
+				if inline == "" {
+					return "", fmt.Errorf("%s exige une valeur", a)
+				}
+				return inline, nil
+			}
 			if i+1 >= len(args) {
 				return "", fmt.Errorf("%s exige une valeur", a)
 			}
