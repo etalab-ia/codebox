@@ -1,127 +1,79 @@
-```
-               _      _
-  ___ ___   __| | ___| |__   _____  __
- / __/ _ \ / _` |/ _ \ '_ \ / _ \ \/ /
-| (_| (_) | (_| |  __/ |_) | (_) >  <
- \___\___/ \__,_|\___|_.__/ \___/_/\_\
-```
+# codebox
 
 [![CI](https://github.com/etalab-ia/codebox/actions/workflows/ci.yml/badge.svg)](https://github.com/etalab-ia/codebox/actions/workflows/ci.yml)
 [![version](https://img.shields.io/github/v/release/etalab-ia/codebox?label=version&sort=semver)](https://github.com/etalab-ia/codebox/releases/latest)
-[![go](https://img.shields.io/github/go-mod/go-version/etalab-ia/codebox?filename=apps%2Fcodebox%2Fgo.mod&label=go)](https://go.dev/dl/)
 [![licence](https://img.shields.io/github/license/etalab-ia/codebox?label=licence)](LICENSE)
-![statut](https://img.shields.io/badge/statut-exp%C3%A9rimental-orange)
-![plateformes](https://img.shields.io/badge/plateformes-darwin%20%7C%20linux%20%7C%20windows-blue)
+![statut](https://img.shields.io/badge/statut-b%C3%AAta-yellow)
 
-⚠️ **PROJET EXPÉRIMENTAL : bac à sable de R&D pour évaluer l'exécution distante d'agents de code avec Albert API. Rien de stable, tout peut changer.** ⚠️
+> **Version bêta** : codebox s'utilise au quotidien, mais ses commandes et ses réglages peuvent encore changer.
 
-# codebox
+codebox fait travailler un agent de code IA dans une machine virtuelle isolée, sur votre poste. L'agent ne voit qu'une copie filtrée de votre projet, sans vos secrets, et rien ne change dans votre dossier sans votre accord. codebox s'adresse aux agents publics qui découvrent le code avec l'IA comme à ceux qui utilisent déjà Claude Code et veulent un cadre plus sûr. Il fonctionne avec les modèles souverains d'[Albert API](https://albert.api.etalab.gouv.fr) et deux agents au choix : OpenCode et Pi.
 
-**Un environnement OpenCode isolé dans une microVM Microsandbox, piloté par le TUI dans la sandbox par défaut ou par le TUI du poste en mode backend explicite.**
+## Installer
 
-Par défaut, l'agent et son TUI tournent dans la microVM Microsandbox avec les modèles souverains d'[Albert API](https://albert.api.etalab.gouv.fr). Le mode backend et agent-vm restent des choix explicites.
-
-```text
-full (défaut) : terminal du poste ──> TUI OpenCode dans la sandbox
-                                      /workspace = volume de la sandbox, fichiers transférés par filtre
-                                      aucun port serveur OpenCode du poste (4096)
-
-backend (explicite) : TUI du poste ──> 127.0.0.1:4096 ──> opencode serve dans la sandbox
-                                       previews de la sandbox : à la demande (`codebox ports add`)
-```
-
-Ce n'est **pas un produit** : c'est un terrain de jeu pour mesurer l'UX (latence, reconnexion, persistance de session, previews web) et comparer les frontières d'isolation.
-
-## Installation
-
-Place-toi d'abord dans le dossier de ton projet (`cd mon-projet`) : l'installateur lance directement l'assistant de premier démarrage dans le répertoire courant.
-
-Sur macOS ou Linux :
+Sur macOS ou Linux, dans le dossier de votre projet :
 
 ```sh
 cd mon-projet
 curl -fsSL https://raw.githubusercontent.com/etalab-ia/codebox/main/scripts/install.sh | sh
 ```
 
-Dans PowerShell sous Windows :
+Sous Windows, dans PowerShell :
 
 ```powershell
 cd mon-projet
 irm https://raw.githubusercontent.com/etalab-ia/codebox/main/scripts/install.ps1 | iex
 ```
 
-L'installateur choisit une seule release stable, télécharge le binaire et `SHA256SUMS` depuis cette même release, puis compare le hash avant de remplacer l'installation. Il annonce le résultat, traite `PATH` (en demandant l'autorisation avant de modifier un fichier de shell) puis lance l'assistant `codebox` dans le dossier courant.
+L'installateur vérifie le fichier téléchargé, propose d'ajouter `codebox` au `PATH`, puis lance le premier démarrage si ce poste n'est pas encore configuré. Il vous faut une clé d'API (Albert API, Mistral AI ou une plateforme compatible OpenAI) ou un serveur de modèles local. La sandbox est téléchargée et vérifiée automatiquement : rien d'autre à installer ; en isolation partielle (`--isolation backend`), le poste doit fournir l'OpenCode CLI (`npm install -g @opencode/cli@2.4.1`). Détails : [docs/installation.md](docs/installation.md).
 
-Prérequis : au moins une **plateforme d'inférence** — Albert API par défaut, Mistral AI, une plateforme compatible OpenAI ou un serveur local (Ollama, LM Studio, llama.cpp, sans clé API, avec Microsandbox). Le runtime Microsandbox est téléchargé et vérifié automatiquement au premier démarrage. En isolation complète (le défaut), OpenCode est installé dans la sandbox : aucune installation sur le poste n'est nécessaire. En isolation partielle, le poste doit fournir l'OpenCode CLI (`npm uninstall -g opencode-ai && npm install -g @opencode/cli@2.4.1`).
+## Premier démarrage
 
-Binaires par plateforme, installation manuelle, vérification, compilation depuis les sources : [docs/installation.md](docs/installation.md).
+codebox vous pose trois questions, une seule fois :
 
-## Démarrage rapide
+1. **[1/3] Provider et clé** : Albert API (recommandé), Mistral AI, une plateforme compatible OpenAI ou un serveur local (Ollama, LM Studio, llama.cpp, sans clé). La clé reste dans le trousseau du poste, jamais dans le projet.
+2. **[2/3] Modèles** : les modèles que l'agent pourra utiliser, et celui qu'il utilise par défaut.
+3. **[3/3] Skills** : des référentiels de l'État à donner à l'agent (sécurité ANSSI, RGAA, DSFR…). Aucun n'est coché par défaut.
 
-Dans le dossier d'un projet, lance simplement :
+## Au quotidien
 
-```bash
+```sh
+cd mon-projet
 codebox
 ```
 
-Au premier lancement, un assistant court (accueil, provider et clé, agent, sandbox, skills, MCP) configure le poste et le projet en une seule passe, puis démarre la microVM **Microsandbox en isolation `full`** : l'agent, sa TUI et ses identifiants tournent dans la microVM, dont le workspace est isolé (aucun fichier du poste n'y est monté). Le runtime Microsandbox est téléchargé et vérifié automatiquement au démarrage.
+codebox démarre la sandbox et ouvre l'agent dans votre terminal. L'agent travaille sur une copie du projet : les fichiers `.env`, les fichiers ignorés par Git et les secrets restent sur votre poste.
 
-| Commande | Rôle |
+Quand vous quittez l'agent, codebox indique les fichiers qu'il a modifiés et propose de les récupérer dans votre dossier avec `codebox workspace apply`. Vous relisez les changements avant de les appliquer. Si vous répondez « Plus tard », lancez `codebox workspace apply` quand vous le souhaitez.
+
+## Options de lancement
+
+| Option | Effet |
 |---|---|
-| `codebox` | Premier lancement combiné puis démarrage du projet |
-| `codebox setup` | Connexions du poste, clés enregistrées et valeurs par défaut globales |
-| `codebox init` | Configuration ou reconfiguration d'un projet |
-| `codebox init --advanced` | Modèle, serveur local, ressources (CPU/mémoire), isolation et stockage des skills |
+| `--harness opencode` ou `--harness pi` | Choisit l'agent : OpenCode (par défaut) ou Pi, plus léger. |
+| `--runtime microsandbox` ou `--runtime agent-vm` | Choisit la sandbox : Microsandbox (par défaut) ou agent-vm (macOS et Linux). agent-vm partage directement le dossier du projet et la clé avec la sandbox ; il faut alors ajouter `--acknowledge-guest-credentials`. |
+| `--browser` | Donne à l'agent un navigateur de test (OpenCode sur Microsandbox uniquement). |
 
-### Plateforme et clé
+Exemple : `codebox --harness pi`. Toutes les commandes : `codebox help`.
 
-Choisis Albert API (recommandé), Mistral AI, une plateforme compatible OpenAI ou un **serveur local** (Ollama, LM Studio, llama.cpp — détecté automatiquement sur `localhost`, sans clé API, avec Microsandbox). Les modèles de chaque plateforme choisie sont proposés dès l'étape 2 puis accessibles via `/models` dans OpenCode et `/model` dans Pi. La plateforme est choisie par projet, tandis que les clés API sont stockées dans le trousseau du poste et liées à leur plateforme et leur hôte — jamais écrites dans le repo. Pour gérer les clés globales : `codebox setup` ou [docs/credentials.md](docs/credentials.md).
+## Configuration de chaque agent
 
-### Agent
+Après le premier démarrage, chaque agent garde sa propre configuration :
 
-**OpenCode** (recommandé) est l'agent principal, avec ses greffons et MCP. **Pi** est un agent terminal plus léger compatible avec les MCP distants.
+- **OpenCode** : `opencode.json` (ou `opencode.jsonc`) à la racine du projet, et `~/.config/opencode/` dans la sandbox. Changez de modèle avec `/models`.
+- **Pi** : `.pi/settings.json` dans le projet, et `~/.pi/agent/` dans la sandbox. Changez de modèle avec `/model`.
 
-### Sandbox
+Les clés d'API se gèrent avec `codebox auth`, les réglages du projet avec `codebox init`. Détails : [docs/config.md](docs/config.md).
 
-**Microsandbox** (recommandé) travaille sur une copie filtrée du projet (`.env`, fichiers ignorés et secrets exclus par défaut). **agent-vm** (macOS/Linux, expérimental) partage directement le dossier du projet avec la VM. Détails : [docs/plateformes.md](docs/plateformes.md).
+## Plateformes
 
-### Skills
-
-Les skills apportent à l'agent des référentiels de l'État (sécurité ANSSI, RGAA, DSFR…). Aucune n'est cochée par défaut ; le mode de stockage se règle via `codebox init --advanced`.
-
-### MCP
-
-Les serveurs MCP connectent l'agent à des services ou outils (`data.gouv.fr`, `chrome-devtools`…). Aucun n'est coché par défaut.
-
-Pour aller plus loin (prompts d'exemple, variables d'environnement, configuration complète) : [docs/quickstart.md](docs/quickstart.md) et [docs/config.md](docs/config.md).
+macOS (Apple Silicon) et Linux (avec KVM) sont pris en charge. Windows est en « best effort » : il peut fonctionner, mais sans garantie. Détails : [docs/plateformes.md](docs/plateformes.md).
 
 ## Documentation
 
-| Page | Contenu |
-|---|---|
-| [Installation](docs/installation.md) | Binaires, installateurs, vérification, dépendances du poste, compilation depuis les sources |
-| [Démarrage rapide](docs/quickstart.md) | Premier lancement et prompts d'exemple complets |
-| [Configuration](docs/config.md) | Assistant `setup`, variables d'environnement, fichiers gérés, redirections de ports par projet, skills, MCP, modèle OpenCode |
-| [Identifiants et secrets](docs/credentials.md) | Trousseau, résolution de la clé Albert, protection par runtime, GitHub dans la sandbox |
-| [Statistiques d'usage](docs/stats.md) | Consentement, commandes `stats`, données partagées et jamais collectées, envoi non bloquant |
-| [Sécurité du workspace](docs/workspace-security.md) | Workspace isolé, filtre de transfert, export des changements |
-| [Utilisation](docs/usage.md) | Commandes, instances par projet, niveaux d'isolation, répertoire de travail |
-| [VS Code et ACP](docs/vscode.md) | Configuration du client VS Code, sécurité, export des changements et qualification native |
-| [Runtime Microsandbox](docs/runtime-microsandbox.md) | Téléchargement vérifié, mode manuel (`MSB_PATH`), prérequis plateforme |
-| [Plateformes](docs/plateformes.md) | Plateformes prises en charge, trousseaux natifs, et ce qui est réellement qualifié |
-| [Runtime agent-vm](docs/runtime-agent-vm.md) | VM Lima persistante, template de base |
-| [Dépannage](docs/troubleshooting.md) | Backend jamais healthy, conteneur Docker hérité |
-| [Choix de conception](docs/design.md) | Décisions structurantes et documents de décision |
-| [Développement](docs/development.md) | Architecture interne, hooks pre-commit, CI et publication |
-| [Playbook d'ingénierie](docs/engineering-playbook.md) | Qualité, tests, sécurité, revues et PR empilées |
-| [Qualification bêta](docs/qualification-beta.md) | Protocole de test manuel de la version bêta |
-
-## Contribuer
-
-Le [guide de contribution](CONTRIBUTING.md) décrit les tickets, branches, validations, commits, revues et pull requests. Le [playbook d'ingénierie](docs/engineering-playbook.md) détaille les pratiques de qualité, de test et de sécurité, y compris les PR empilées avec `gh stack`. Les instructions communes aux agents de codage sont dans [AGENTS.md](AGENTS.md).
-
-L'architecture du portage Go, les hooks pre-commit (gitleaks) et le pipeline d'intégration continue et de publication (release-please) sont documentés dans [docs/development.md](docs/development.md). La résolution typée de la configuration (sources, précédence, schémas des fichiers gérés, transition depuis `.env`) est documentée dans [docs/config.md](docs/config.md).
-
----
+- [Démarrage rapide](docs/quickstart.md) et [Utilisation](docs/usage.md) : commandes, instances par projet, niveaux d'isolation.
+- [Sécurité du workspace](docs/workspace-security.md) : copie filtrée, récupération des changements avec `codebox workspace apply`, ou `codebox workspace export` pour obtenir un patch à relire.
+- [Identifiants et secrets](docs/credentials.md), [VS Code et ACP](docs/vscode.md), [Runtime Microsandbox](docs/runtime-microsandbox.md), [Runtime agent-vm](docs/runtime-agent-vm.md), [Dépannage](docs/troubleshooting.md).
+- Contribuer : [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md), [docs/development.md](docs/development.md), [docs/design.md](docs/design.md).
 
 codebox · département IA dans l'État (IAE), DINUM · Licence MIT
