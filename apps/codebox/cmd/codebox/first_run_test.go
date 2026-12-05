@@ -1168,6 +1168,51 @@ func TestCombinedFirstRunShowsNoRootField(t *testing.T) {
 	}
 }
 
+func TestCombinedFirstRunShowsNoGitHubScreen(t *testing.T) {
+	root := initTestProject(t)
+	catalogue := projectSkillCatalogueFn
+	projectSkillCatalogueFn = func(context.Context) ([]codebox.ProjectSkill, error) {
+		return initSkillFixtureCatalogue(), nil
+	}
+	run := huhRun
+	probe := githubInitProbeFn
+	// A usable origin and token: the old flow would show the GitHub screen.
+	githubInitProbeFn = func(string) codebox.GitHubProjectStatus {
+		t.Fatalf("combined first run must not probe GitHub")
+		return codebox.GitHubProjectStatus{
+			Remote:    codebox.GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"},
+			HasOrigin: true,
+			HasToken:  true,
+			Rights:    codebox.GitHubRepoRightsOK,
+		}
+	}
+	var views []string
+	huhRun = func(form *huh.Form) error {
+		form.Init()
+		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		views = append(views, ansi.Strip(form.View()))
+		return nil
+	}
+	t.Cleanup(func() {
+		projectSkillCatalogueFn = catalogue
+		githubInitProbeFn = probe
+		huhRun = run
+	})
+	opts := initOptions{Combined: true, Set: map[string]bool{"root": true}, hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 8192}
+	got, err := askInitQuestionsHuh(opts, codebox.InitAnswers{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GitHubWorkflow || got.GitHubRemote.Repo != "" {
+		t.Fatalf("combined first run must leave GitHub off: %+v", got)
+	}
+	for _, view := range views {
+		if strings.Contains(view, initGitHubStepTitle(opts)) {
+			t.Fatalf("combined first run must not show the GitHub screen:\n%s", view)
+		}
+	}
+}
+
 func TestFirstRunProviderDefaultsValidatesManifestEndpointBeforeCredentialProbe(t *testing.T) {
 	setupTestEnv(t)
 	root := initTestProject(t)

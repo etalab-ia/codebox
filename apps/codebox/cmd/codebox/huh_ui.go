@@ -1163,8 +1163,9 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 		// screen (#169). It runs after the main form so the [1/5]..[5/5]
 		// order on screen matches the flow, and its own screens never throw
 		// away the answers already collected (#155).
+		// The combined first run never shows it (#654): GitHub stays opt-in through --github.
 		if !opts.Set["github"] {
-			if opts.Combined && !githubInitProbeFn(answers.Root).HasOrigin {
+			if opts.Combined {
 				answers.GitHubWorkflow = false
 				answers.GitHubRemote = codebox.GitHubRemote{}
 			} else {
