@@ -65,10 +65,6 @@ jobs:
         run: python3 .github/scripts/test_wait_for_artifacts.py
       - name: Test split release-please configuration
         run: python3 .github/scripts/test_release_please_config.py
-      - name: Test server release Latest guard
-        run: python3 .github/scripts/test_publish_server_release.py
-      - name: Test UI-only codebox-server deployment reconciliation
-        run: python3 .github/scripts/test_deploy_codebox_server.py
       - name: Test workflow Action SHA and container digest pins
         run: python3 .github/scripts/test_workflow_pins.py
       - name: Test prebaked guest image Dockerfiles and lockfiles

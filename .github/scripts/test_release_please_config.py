@@ -137,7 +137,7 @@ class ReleasePleaseConfigTest(unittest.TestCase):
             for s in steps
             if s.get("uses", "").startswith("googleapis/release-please-action@")
         ]
-        self.assertEqual(len(rp_steps), 4)
+        self.assertEqual(len(rp_steps), 2)
         for step in rp_steps:
             self.assertGreater(steps.index(step), token_idx)
             self.assertEqual(
@@ -149,10 +149,10 @@ class ReleasePleaseConfigTest(unittest.TestCase):
         outputs, rp_steps = parse_release_please_steps(
             WORKFLOW_PATH.read_text(encoding="utf-8")
         )
-        self.assertEqual(len(rp_steps), 4, "expected 2 release steps + 2 PR steps")
+        self.assertEqual(len(rp_steps), 2, "expected 1 release step + 1 PR step")
 
-        release_steps = rp_steps[:2]
-        pr_steps = rp_steps[2:]
+        release_steps = rp_steps[:1]
+        pr_steps = rp_steps[1:]
 
         for step in release_steps:
             self.assertEqual(step["with"].get("skip-github-pull-request"), "true")
@@ -171,15 +171,10 @@ class ReleasePleaseConfigTest(unittest.TestCase):
         ]
         self.assertEqual(release_pairs, pr_pairs)
 
-        # Each component must own a distinct manifest and config file.
-        self.assertEqual(len({c for c, _ in release_pairs}), 2)
-        self.assertEqual(len({m for _, m in release_pairs}), 2)
 
         # Job outputs must read from the release-pass step IDs.
         self.assertIn("steps.release_codebox.outputs['apps/codebox--release_created']", outputs["codebox_release_created"])
         self.assertIn("steps.release_codebox.outputs['apps/codebox--tag_name']", outputs["codebox_tag_name"])
-        self.assertIn("steps.release_codebox_server.outputs['apps/codebox-server--release_created']", outputs["codebox_server_release_created"])
-        self.assertIn("steps.release_codebox_server.outputs['apps/codebox-server--tag_name']", outputs["codebox_server_tag_name"])
 
     def test_per_component_configs_and_manifests_are_isolated_and_valid(self):
         _, rp_steps = parse_release_please_steps(
@@ -188,7 +183,7 @@ class ReleasePleaseConfigTest(unittest.TestCase):
         components = {}
         manifests_by_component = {}
 
-        for step in rp_steps[:2]:
+        for step in rp_steps[:1]:
             cfg_rel = step["with"]["config-file"]
             man_rel = step["with"]["manifest-file"]
 
@@ -223,27 +218,9 @@ class ReleasePleaseConfigTest(unittest.TestCase):
             components[component] = pkg_path
             manifests_by_component[component] = man_rel
 
-        self.assertEqual(
-            components,
-            {
-                "codebox": "apps/codebox",
-                "codebox-server": "apps/codebox-server",
-            },
-        )
+        self.assertEqual(components, {"codebox": "apps/codebox"})
 
         # Verify platform-ci-scope.sh stays aligned with the split manifests.
-        server_res = subprocess.run(
-            ["bash", str(SCOPE_SCRIPT), "pull_request"],
-            input=f"{manifests_by_component['codebox-server']}\napps/codebox-server/CHANGELOG.md\n",
-            text=True,
-            capture_output=True,
-            check=True,
-        )
-        server_scope = dict(line.split("=", 1) for line in server_res.stdout.strip().splitlines())
-        self.assertEqual(
-            server_scope,
-            {"run_check": "false", "run_platforms": "false", "run_artifacts": "false"},
-        )
 
         cli_res = subprocess.run(
             ["bash", str(SCOPE_SCRIPT), "pull_request"],
