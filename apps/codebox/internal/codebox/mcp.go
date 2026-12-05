@@ -7,20 +7,6 @@ import (
 	"strings"
 )
 
-// MCPConnector is a curated remote integration. Credentials are intentionally
-// not part of its configuration: Context7 permits anonymous access, and its
-// optional key remains an independently approved host binding.
-type MCPConnector struct {
-	ID           string
-	Name         string
-	Description  string
-	Endpoint     string
-	Destination  string
-	Transport    string
-	HealthAction string
-	Credential   string
-}
-
 // BrowserMCP is a version-pinned local MCP process installed in the selected
 // guest. It is kept separate from remote endpoints because it has no URL or
 // host-side health probe.
@@ -48,8 +34,10 @@ const removedMCPExplanation = "n'est plus proposé par codebox"
 
 // RemovedMCPIDs lists catalogue entries withdrawn from the offering, with the
 // reason shown to the user when a previous selection still references them.
+// data-gouv was withdrawn in #614.
 var RemovedMCPIDs = map[string]string{
-	"context7": removedMCPExplanation + " (service privé hors de l'État) ; la sélection existante est conservée mais inactive",
+	"data-gouv": removedMCPExplanation + " ; la sélection existante est conservée mais inactive",
+	"context7":  removedMCPExplanation + " (service privé hors de l'État) ; la sélection existante est conservée mais inactive",
 	"playwright": removedMCPExplanation +
 		" (doublon de chrome-devtools pour tester une application web) ; la sélection existante est conservée mais inactive",
 }
@@ -59,37 +47,6 @@ var RemovedMCPIDs = map[string]string{
 // measurement already cited by BrowserResourceGuidance and the memory figure is
 // the default guest allocation.
 const BrowserDownloadNote = "Le navigateur est téléchargé dans la sandbox au premier lancement (environ 2,6 Go). Prévoyez au moins 4 Go de mémoire."
-
-// DefaultFreshMCPIDs is the pre-checked selection for a fresh initialization
-// (no manifest, no flag): data-gouv is offered by default (#168).
-var DefaultFreshMCPIDs = []string{"data-gouv"}
-
-// MCPStepTitle is the wizard screen title from #168. The live screens compute
-// the counter with initStepPrefix (#312, renumbered to five steps by #333);
-// this value is the beginner-path spelling other packages and tests reuse.
-const MCPStepTitle = "[4/5] MCP (facultatif)"
-
-// MCPStepIntro is the one-line explanation printed under the MCP screen
-// title. The line wizard and the huh form both render it (#168 texts, QA
-// #301 bloquant 2), so the two renders cannot diverge again.
-const MCPStepIntro = "Un MCP donne à l'agent l'accès à un service ou à un outil."
-
-var mcpCatalogue = map[string]MCPConnector{
-	"data-gouv": {
-		ID: "data-gouv", Name: "data-gouv",
-		Description:  "rechercher et lire les données de data.gouv.fr",
-		Endpoint:     "https://mcp.data.gouv.fr/mcp",
-		Destination:  "data.gouv.fr",
-		Transport:    "Streamable HTTP",
-		HealthAction: "MCP initialize",
-		Credential:   "none",
-	},
-}
-
-// MCPConnectors lists the curated catalogue in stable display order.
-func MCPConnectors() []MCPConnector {
-	return []MCPConnector{mcpCatalogue["data-gouv"]}
-}
 
 var browserMPCCatalogue = map[string]BrowserMCP{
 	"chrome-devtools": {
@@ -159,10 +116,7 @@ func browserMCPBinaries(ids []string) []string {
 
 // MCPSelections returns the full user-facing choice list in stable order.
 func MCPSelections() []MCPSelection {
-	choices := make([]MCPSelection, 0, len(mcpCatalogue)+len(browserMPCCatalogue))
-	for _, connector := range MCPConnectors() {
-		choices = append(choices, MCPSelection{ID: connector.ID, Description: connector.Description})
-	}
+	choices := make([]MCPSelection, 0, len(browserMPCCatalogue))
 	for _, connector := range BrowserMCPs() {
 		choices = append(choices, MCPSelection{ID: connector.ID, Description: connector.Description, Local: true})
 	}
@@ -178,11 +132,9 @@ func ValidateMCPConnectorIDs(ids []string) ([]string, error) {
 	out := make([]string, 0, len(ids))
 	for _, raw := range ids {
 		id := strings.TrimSpace(raw)
-		if _, remote := mcpCatalogue[id]; !remote {
-			if _, local := browserMPCCatalogue[id]; !local {
-				if _, removed := RemovedMCPIDs[id]; !removed {
-					return nil, fmt.Errorf("MCP géré inconnu %q (catalogue géré : data-gouv, chrome-devtools)", id)
-				}
+		if _, local := browserMPCCatalogue[id]; !local {
+			if _, removed := RemovedMCPIDs[id]; !removed {
+				return nil, fmt.Errorf("MCP géré inconnu %q (catalogue géré : chrome-devtools)", id)
 			}
 		}
 		if !seen[id] {
@@ -216,29 +168,6 @@ func containsMCPConnector(ids []string, wanted string) bool {
 	return false
 }
 
-func mcpOverlay(ids []string) (map[string]any, error) {
-	valid, err := ValidateMCPConnectorIDs(ids)
-	if err != nil {
-		return nil, err
-	}
-	// The managed entries are anonymous by design: no headers, no env
-	// reference. The proxied CONTEXT7_API_KEY binding serves user-owned
-	// `mcp` entries in the guest's own config, not this curated overlay.
-	entries := make(map[string]any, len(valid))
-	for _, id := range valid {
-		connector, ok := mcpCatalogue[id]
-		if !ok {
-			continue
-		}
-		entries[connector.Name] = map[string]any{
-			"type":    "remote",
-			"url":     connector.Endpoint,
-			"enabled": true,
-		}
-	}
-	return entries, nil
-}
-
 func browserMCPOverlay(ids []string) (map[string]any, error) {
 	valid, err := ValidateMCPConnectorIDs(ids)
 	if err != nil {
@@ -261,15 +190,7 @@ func browserMCPOverlay(ids []string) (map[string]any, error) {
 }
 
 func managedMCPOverlay(ids []string) (map[string]any, error) {
-	remote, err := mcpOverlay(ids)
-	if err != nil {
-		return nil, err
-	}
-	local, err := browserMCPOverlay(ids)
-	if err != nil {
-		return nil, err
-	}
-	return deepMergeMaps(remote, local), nil
+	return browserMCPOverlay(ids)
 }
 
 func canonicalMCPEntry(v any) string {

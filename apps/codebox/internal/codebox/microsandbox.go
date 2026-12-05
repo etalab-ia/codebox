@@ -1257,19 +1257,13 @@ func msbGuestPrepareProbeFor(harness Harness) string {
 // spec carries binding metadata only — values transit exclusively through
 // withHostSecrets.
 // msbApplicableMCPs is the connector selection that actually applies to this
-// guest. Pi applies curated remote servers through its native mcp.json; its
-// existing OpenCode-only browser exclusion stays unchanged. Keeping the image,
+// guest. Pi applies no managed connector: its mcp.json is empty and the browser
+// profile is OpenCode-only. Keeping the image,
 // guest profile, prep script, environment and readiness probe on this one
 // decision prevents a Pi guest from waiting for a browser profile it never installs.
 func (m *MicrosandboxRuntime) msbApplicableMCPs() []string {
 	if m.cfg.EffectiveHarness() == HarnessPi {
-		var remote []string
-		for _, id := range m.OpenCodeOverlay.MCPConnectors {
-			if _, ok := mcpCatalogue[id]; ok {
-				remote = append(remote, id)
-			}
-		}
-		return remote
+		return nil
 	}
 	return m.OpenCodeOverlay.MCPConnectors
 }

@@ -59,9 +59,12 @@ func TestDefaultMicrosandboxImageIsDigestPinned(t *testing.T) {
 }
 
 func TestMCPSelectionCombinesRemoteAndBrowserWithoutInstallingUnselectedTools(t *testing.T) {
-	ids, err := ValidateMCPNewSelection([]string{"chrome-devtools", "data-gouv"})
-	if err != nil || strings.Join(ids, ",") != "chrome-devtools,data-gouv" {
-		t.Fatalf("mixed MCP selection = %v, %v", ids, err)
+	if _, err := ValidateMCPNewSelection([]string{"chrome-devtools", "data-gouv"}); err == nil || !strings.Contains(err.Error(), RemovedMCPIDs["data-gouv"]) {
+		t.Fatalf("a new data-gouv selection must be refused with its removal reason, got %v", err)
+	}
+	ids, err := ValidateMCPNewSelection([]string{"chrome-devtools"})
+	if err != nil || strings.Join(ids, ",") != "chrome-devtools" {
+		t.Fatalf("browser MCP selection = %v, %v", ids, err)
 	}
 	content, err := ComposeConfigContent(ManagedOverlay{MCPConnectors: ids})
 	if err != nil {
@@ -73,8 +76,8 @@ func TestMCPSelectionCombinesRemoteAndBrowserWithoutInstallingUnselectedTools(t 
 	if err := json.Unmarshal([]byte(content), &config); err != nil {
 		t.Fatal(err)
 	}
-	if len(config.MCP) != 2 || config.MCP["chrome-devtools"]["type"] != "local" || config.MCP["data-gouv"]["type"] != "remote" {
-		t.Fatalf("mixed MCP overlay = %#v", config.MCP)
+	if len(config.MCP) != 1 || config.MCP["chrome-devtools"]["type"] != "local" {
+		t.Fatalf("browser MCP overlay = %#v", config.MCP)
 	}
 }
 

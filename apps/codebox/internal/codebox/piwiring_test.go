@@ -3,7 +3,6 @@ package codebox
 import (
 	"context"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -311,21 +310,6 @@ func TestPiGuestAppliesNoBrowserMCPProfile(t *testing.T) {
 	}
 }
 
-func TestPiGuestAppliesRemoteMCPConfiguration(t *testing.T) {
-	pi := newTestMicrosandbox(t, &fakeMSBClient{})
-	pi.cfg.Harness = HarnessPi
-	pi.OpenCodeOverlay = albertOverlay()
-	pi.OpenCodeOverlay.MCPConnectors = []string{"data-gouv", "chrome-devtools"}
-
-	if got := pi.msbApplicableMCPs(); !slices.Equal(got, []string{"data-gouv"}) {
-		t.Fatalf("Pi applicable MCPs = %v, want the curated remote connector only", got)
-	}
-	env := pi.sandboxEnv()
-	if !strings.Contains(env["CODEBOX_PI_MCP_JSON"], "https://mcp.data.gouv.fr/mcp") {
-		t.Fatalf("Pi guest environment lacks the native MCP configuration: %v", env)
-	}
-}
-
 // The prep script and the image are creation-fixed, so a harness change has to
 // be classified as such — hashing it into the revision would only schedule a
 // restart. An instance whose state predates the setting reads as OpenCode, so
@@ -420,7 +404,7 @@ func TestAgentVMPiLaunchInstallsConfiguresAndSelectsTheModel(t *testing.T) {
 		if strings.Contains(call, "/.pi/agent/models.json") && strings.Contains(call, "deepseek-ai/DeepSeek-V4-Flash-0731") {
 			configured = true
 		}
-		if strings.Contains(call, "/.pi/agent/mcp.json") && strings.Contains(call, "https://mcp.data.gouv.fr/mcp") {
+		if strings.Contains(call, "/.pi/agent/mcp.json") && strings.Contains(call, `"mcpServers": {}`) {
 			mcpConfigured = true
 		}
 	}

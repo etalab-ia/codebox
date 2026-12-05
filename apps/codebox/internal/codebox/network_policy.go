@@ -117,8 +117,9 @@ func msbBootstrapDestinationsForImage(image string) []msbAllowedDestination {
 
 // msbStrictAllowedDestinations derives the deterministic, sorted set of exact
 // outbound HTTPS/TCP destinations required by configured LLM providers,
-// explicitly approved proxy bindings, enabled remote MCP servers, and
-// (when explicitly overridden to an unbaked base image) guest bootstrap hosts.
+// explicitly approved proxy bindings, and (when explicitly overridden to an
+// unbaked base image) guest bootstrap hosts. mcpIDs is kept for the callers:
+// codebox has managed no remote MCP server since #614.
 func msbStrictAllowedDestinations(image string, providers []InferenceProvider, bindings []msbSecretBinding, mcpIDs []string) []msbAllowedDestination {
 	seen := make(map[msbAllowedDestination]struct{})
 	add := func(host, port string) {
@@ -194,12 +195,6 @@ func msbStrictAllowedDestinations(image string, providers []InferenceProvider, b
 	if hasGitHubBinding && image == msbBaseImage {
 		add("objects.githubusercontent.com", "443")
 		add("release-assets.githubusercontent.com", "443")
-	}
-
-	for _, id := range mcpIDs {
-		if connector, ok := mcpCatalogue[id]; ok && connector.Endpoint != "" {
-			addURL(connector.Endpoint)
-		}
 	}
 
 	out := make([]msbAllowedDestination, 0, len(seen))

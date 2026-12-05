@@ -91,12 +91,16 @@ func TestMSBNetworkConfigStrictIsDefaultDenyAllowlist(t *testing.T) {
 		"api.github.com":               "443",
 		"uploads.github.com":           "443",
 		".internal.example.gouv.fr":    "443",
-		"mcp.data.gouv.fr":             "443",
 		string(msb.NetworkProfileHost): "11434",
 	}
 	for host, port := range want {
 		if gotRules[host] != port {
 			t.Fatalf("strict policy rule[%q] = %q, want %q (all rules: %+v)", host, gotRules[host], port, cfg.Rules)
+		}
+	}
+	for host := range gotRules {
+		if strings.HasSuffix(host, "data.gouv.fr") {
+			t.Fatalf("strict policy still allows the withdrawn data-gouv MCP: %q", host)
 		}
 	}
 	// On a prebaked image, package registries and bootstrap hosts must NOT be present in strict mode.
@@ -617,16 +621,16 @@ func TestNetworkPolicyDetectsAdditionToExplicitlyEmptyAllowlist(t *testing.T) {
 	// 1. Legacy unrecorded state (NetworkMode == "") stays conservative so
 	// upgrading older state files does not falsely trigger destination drift.
 	legacyApplied := &InstanceState{NetworkMode: "", NetworkAllowedDestinations: nil}
-	withMCPDesired := DesiredState{
+	withDestinationDesired := DesiredState{
 		NetworkMode:                NetworkModeStrict,
-		NetworkAllowedDestinations: []string{"mcp.data.gouv.fr:443"},
+		NetworkAllowedDestinations: []string{"llm.example.gouv.fr:443"},
 	}
-	if reasons := networkPolicyCreationFixedReasons(legacyApplied, withMCPDesired); len(reasons) != 0 {
+	if reasons := networkPolicyCreationFixedReasons(legacyApplied, withDestinationDesired); len(reasons) != 0 {
 		t.Fatalf("legacy state without recorded NetworkMode must not trigger destination-added recreate, got %v", reasons)
 	}
 
 	// 2. Recorded strict sandbox using a prebaked image + local model server
-	// has a valid empty NetworkAllowedDestinations list. Enabling a remote MCP
+	// has a valid empty NetworkAllowedDestinations list. Adding a remote provider
 	// afterwards must require recreation on both Reconcile and Restart.
 	prebaked := "ghcr.io/etalab-ia/codebox-guest@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	localOnly := []InferenceProvider{{
@@ -658,16 +662,19 @@ func TestNetworkPolicyDetectsAdditionToExplicitlyEmptyAllowlist(t *testing.T) {
 	}
 	defer func() { _ = os.RemoveAll(filepath.Dir(path)) }()
 
-	// User enables the remote data-gouv MCP connector.
-	m.OpenCodeOverlay.MCPConnectors = []string{"data-gouv"}
+	// User adds a keyless remote OpenAI-compatible provider.
+	m.cfg.Providers = append(localOnly, InferenceProvider{
+		Kind: ProviderOpenAICompatible, Name: "LLM interne", BaseURL: "https://llm.example.gouv.fr/v1",
+		Host: "llm.example.gouv.fr", NoKey: true,
+	})
 
 	var need *ErrRecreateNeeded
 	if err := m.Reconcile(context.Background()); !errors.As(err, &need) {
-		t.Fatalf("Reconcile must require recreate when adding MCP destination to empty strict allowlist, got: %v", err)
+		t.Fatalf("Reconcile must require recreate when adding a destination to empty strict allowlist, got: %v", err)
 	}
 	client.calls = nil
 	if err := m.Restart(context.Background()); !errors.As(err, &need) {
-		t.Fatalf("Restart must require recreate when adding MCP destination to empty strict allowlist, got: %v", err)
+		t.Fatalf("Restart must require recreate when adding a destination to empty strict allowlist, got: %v", err)
 	}
 	for _, call := range client.calls {
 		if strings.HasPrefix(call, "stop") || strings.HasPrefix(call, "start") {

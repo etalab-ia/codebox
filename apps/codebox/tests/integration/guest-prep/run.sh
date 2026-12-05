@@ -273,7 +273,7 @@ const settings = readJSON("pi-settings.json");
 assert.equal(settings.enableInstallTelemetry, false, "Pi install telemetry must remain disabled");
 
 const mcp = readJSON("pi-mcp.json");
-assert.ok(mcp.mcpServers && mcp.mcpServers["data-gouv"], "managed data-gouv MCP must be present in Pi mcp.json");
+assert.deepEqual(mcp.mcpServers, {}, "default Pi mcp.json must carry no managed remote MCP");
 
 const emptyMCP = readJSON("pi-mcp-empty.json");
 assert.deepEqual(emptyMCP.mcpServers, {}, "empty MCP selection must produce empty mcpServers object");
