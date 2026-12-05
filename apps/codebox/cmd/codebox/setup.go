@@ -236,7 +236,7 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 			fmt.Println("Ce poste ne peut pas exécuter la sandbox de codebox :")
 			printPreflight(res)
 			_ = codebox.WriteSetupJournal(fs, stateDir, j)
-			return 1, fmt.Errorf("installation interrompue : corrigez les points ci-dessus, puis relancez 'codebox setup'")
+			return 1, fmt.Errorf("installation interrompue : corrigez les points ci-dessus, puis relancez 'codebox'")
 		}
 		// A completed installation being reconfigured is not a fresh start and
 		// must not announce a one-time setup. It still runs the same preflight,
@@ -315,7 +315,7 @@ func setupWizardRun(fallback bool, in *bufio.Reader, validate func(context.Conte
 			chosen, answered := promptLine(in, "Modèles : ")
 			if !answered {
 				if len(models) == 0 {
-					return 1, fmt.Errorf("aucun modèle valide pour les plateformes configurées ; relancez 'codebox setup' pour en choisir un")
+					return 1, fmt.Errorf("aucun modèle valide pour les plateformes configurées ; relancez 'codebox' pour en choisir un")
 				}
 				break
 			}
@@ -2254,7 +2254,7 @@ func validateModelAgainstCatalogue(model string) string {
 var errSetupCancelled = errors.New("setup annulé")
 
 func cancelledSetupError(stateDir string) error {
-	return fmt.Errorf("%w ; relancez 'codebox setup' pour reprendre là où il s'était arrêté (journal : %s)", errSetupCancelled, codebox.SetupJournalPath(stateDir))
+	return fmt.Errorf("%w ; relancez 'codebox' pour reprendre là où il s'était arrêté (journal : %s)", errSetupCancelled, codebox.SetupJournalPath(stateDir))
 }
 
 // Albert API links shown on the key screen: where to create a key, and the

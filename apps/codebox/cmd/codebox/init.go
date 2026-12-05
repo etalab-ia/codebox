@@ -142,20 +142,20 @@ func ensureInitSetup(in *bufio.Reader) (bool, int, error) {
 		return true, 0, err
 	}
 	if wizardHuhFn() {
-		proceed, herr := huhConfirm("Lancer 'codebox setup' d'abord ?", "La configuration initiale du poste n'a pas encore été faite.", true)
+		proceed, herr := huhConfirm("Configurer ce poste d'abord ?", "La configuration initiale du poste n'a pas encore été faite.", true)
 		if herr != nil || !proceed {
-			fmt.Println("Vous pourrez lancer 'codebox setup' avant de configurer ce projet.")
+			fmt.Println("Vous pourrez relancer 'codebox' dans le dossier du projet.")
 			return false, 0, nil
 		}
 	} else {
-		answer, ok := promptLine(in, "La configuration initiale n'a pas été faite. Lancer 'codebox setup' d'abord ? [O/n] : ")
+		answer, ok := promptLine(in, "La configuration initiale n'a pas été faite. Configurer ce poste d'abord ? [O/n] : ")
 		switch strings.ToLower(strings.TrimSpace(answer)) {
 		case "n", "non", "no":
-			fmt.Println("Vous pourrez lancer 'codebox setup' avant de configurer ce projet.")
+			fmt.Println("Vous pourrez relancer 'codebox' dans le dossier du projet.")
 			return false, 0, nil
 		}
 		if !ok {
-			fmt.Println("Vous pourrez lancer 'codebox setup' avant de configurer ce projet.")
+			fmt.Println("Vous pourrez relancer 'codebox' dans le dossier du projet.")
 			return false, 0, nil
 		}
 	}
@@ -997,7 +997,7 @@ func resolveInitProviders(opts initOptions, answers codebox.InitAnswers) (codebo
 				}
 			}
 			if !found {
-				return answers, fmt.Errorf("la plateforme %s n'est pas configurée sur ce poste ; lancez 'codebox setup' ou choisissez une plateforme enregistrée", requested.Kind)
+				return answers, fmt.Errorf("la plateforme %s n'est pas configurée sur ce poste ; relancez 'codebox' dans le dossier du projet ou choisissez une plateforme enregistrée", requested.Kind)
 			}
 		}
 		answers.Providers = selected
