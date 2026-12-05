@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	tea "charm.land/bubbletea/v2"
-	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 )
 
@@ -427,110 +425,5 @@ func TestWarnIfLocalModelServerUnreachableNonBlocking(t *testing.T) {
 	reportLocalModelServerDoctor(&doctorOut, []codebox.InferenceProvider{localProv})
 	if !strings.Contains(doctorOut.String(), "Ollama") || !strings.Contains(doctorOut.String(), "--local-server aucun") {
 		t.Fatalf("doctor unreachable output = %q", doctorOut.String())
-	}
-}
-
-func TestInitAdvancedConfiguresAndRemovesLocalModelServer(t *testing.T) {
-	origRun, origInstall, origDetect, origProbe := runInitAdvancedForm, runtimeInstallHintFn, detectLocalModelServersFn, probeLocalModelServerFn
-	t.Cleanup(func() {
-		runInitAdvancedForm, runtimeInstallHintFn, detectLocalModelServersFn, probeLocalModelServerFn = origRun, origInstall, origDetect, origProbe
-	})
-	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
-	detectLocalModelServersFn = func(context.Context, *http.Client) []codebox.LocalServerCandidate {
-		return []codebox.LocalServerCandidate{{
-			Name:    "Ollama",
-			Port:    11434,
-			BaseURL: "http://localhost:11434/v1",
-			Models:  []string{"qwen2.5:3b"},
-		}}
-	}
-	probeLocalModelServerFn = func(context.Context, string) ([]string, error) {
-		return []string{"qwen2.5:3b"}, nil
-	}
-	stubCatalogueCheck(t, func(string, string) (string, error) { return "", nil })
-
-	// Step 1: Select detected Ollama in "Serveur de modèles local" (index 5), then pick local/qwen2.5:3b in "Modèle principal" (index 3).
-	calls := 0
-	runInitAdvancedForm = func(form *huh.Form) (bool, error) {
-		calls++
-		field := form.GetFocusedField()
-		field.Focus()
-		switch calls {
-		case 1:
-			// Option 5 is "Serveur de modèles local".
-			for i := 0; i < 5; i++ {
-				field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-			}
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		case 2:
-			// Option 0 is "Aucun", Option 1 is detected Ollama.
-			field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		case 3:
-			// Choice resets to "local-server" (index 5); move up 2 to "model" (index 3).
-			for i := 0; i < 2; i++ {
-				field.Update(tea.KeyPressMsg{Code: tea.KeyUp})
-			}
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		case 4:
-			// Option 0: default, Options 1..5: 5 curated Albert models, Option 6: qwen2.5:3b (Ollama).
-			for i := 0; i < 6; i++ {
-				field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-			}
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		case 5:
-			return true, nil
-		default:
-			t.Fatalf("unexpected form call %d", calls)
-		}
-		return false, nil
-	}
-	opts := initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384}
-	afterAdd, err := askInitAdvancedHuh(opts, codebox.InitAnswers{
-		Root:      "/tmp/example",
-		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
-	})
-	if err != nil {
-		t.Fatalf("askInitAdvancedHuh add local server: %v", err)
-	}
-	if !afterAdd.LocalServerApproved || afterAdd.Model != "local/qwen2.5:3b" {
-		t.Fatalf("expected approved local server + local/qwen2.5:3b, got %+v", afterAdd)
-	}
-	if _, ok := localProviderSetting(afterAdd.Providers); !ok {
-		t.Fatalf("ProviderLocal missing after advanced add: %+v", afterAdd.Providers)
-	}
-
-	// Step 2: Re-open and disable "Serveur de modèles local" -> clears ProviderLocal and local Model.
-	calls = 0
-	runInitAdvancedForm = func(form *huh.Form) (bool, error) {
-		calls++
-		field := form.GetFocusedField()
-		field.Focus()
-		switch calls {
-		case 1:
-			for i := 0; i < 5; i++ {
-				field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-			}
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		case 2:
-			// Current selection is Ollama (index 1); move up 1 to "Aucun" (index 0).
-			field.Update(tea.KeyPressMsg{Code: tea.KeyUp})
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		case 3:
-			return true, nil
-		default:
-			t.Fatalf("unexpected disable form call %d", calls)
-		}
-		return false, nil
-	}
-	afterRemove, err := askInitAdvancedHuh(opts, afterAdd)
-	if err != nil {
-		t.Fatalf("askInitAdvancedHuh remove local server: %v", err)
-	}
-	if !afterRemove.LocalServerCleared || afterRemove.Model != "" {
-		t.Fatalf("expected cleared local server and model, got %+v", afterRemove)
-	}
-	if _, ok := localProviderSetting(afterRemove.Providers); ok {
-		t.Fatalf("ProviderLocal remained after advanced disable: %+v", afterRemove.Providers)
 	}
 }

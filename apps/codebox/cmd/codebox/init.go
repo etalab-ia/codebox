@@ -558,33 +558,23 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 			answers.CPUs = 0
 		}
 		// Inherited settings may be invalid on this host or against today's
-		// catalogue. Let interactive replacement repair them before Plan can
-		// reject them, without weakening flag or non-interactive validation.
+		// catalogue. Only the runtime is repaired interactively; any other
+		// invalid setting fails and names the flag that fixes it.
 		if tty && !opts.Yes && opts.Replace {
 			if field, repairErr := invalidInheritedInitSetting(opts, answers); repairErr != nil {
+				if field != "runtime" {
+					return 1, fmt.Errorf("%w ; corrigez-le avec l'option --%s ou modifiez .codebox/project.json", repairErr, field)
+				}
 				fmt.Printf("\nUn réglage du projet doit être corrigé avant l'application : %v\n", repairErr)
 				askQuestions = false
-				if field == "runtime" {
-					// An invalid runtime goes back to the VM step (#333),
-					// not to the expert settings screen.
-					if useHuh {
-						answers, err = askVMStepHuh(opts, answers)
-					} else {
-						if _, readErr := in.Peek(1); readErr != nil {
-							return 1, fmt.Errorf("aucune réponse ; rien n'a été enregistré : %w", readErr)
-						}
-						answers, err = askVMStepLine(in, opts, answers)
-					}
+				// An invalid runtime goes back to the VM step (#333).
+				if useHuh {
+					answers, err = askVMStepHuh(opts, answers)
 				} else {
-					answers.Advanced = true
-					if useHuh {
-						answers, err = askInitAdvancedHuh(opts, answers)
-					} else {
-						if _, readErr := in.Peek(1); readErr != nil {
-							return 1, fmt.Errorf("aucune réponse ; rien n'a été enregistré : %w", readErr)
-						}
-						answers, err = askInitAdvancedLine(in, opts, answers)
+					if _, readErr := in.Peek(1); readErr != nil {
+						return 1, fmt.Errorf("aucune réponse ; rien n'a été enregistré : %w", readErr)
 					}
+					answers, err = askVMStepLine(in, opts, answers)
 				}
 				if err != nil {
 					return 1, err
@@ -765,8 +755,8 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 
 // invalidInheritedInitSetting reports the first inherited setting that this
 // host or today's catalogue rejects. The returned field name routes the
-// repair: "runtime" reopens the VM step, anything else opens the expert
-// settings screen (#333).
+// repair: "runtime" reopens the VM step, anything else fails with the flag
+// that fixes it (#658).
 func invalidInheritedInitSetting(opts initOptions, answers codebox.InitAnswers) (string, error) {
 	if !opts.Set["runtime"] {
 		if _, err := codebox.ResolveRuntime("", string(answers.Runtime)); err != nil {
@@ -1619,154 +1609,6 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 	return answers, nil
 }
 
-// askInitAdvancedLine is the line-wizard half of the expert settings screen
-// (#333): isolation and guest resources, opened to repair an inherited setting. A bad value
-// re-asks the question instead of aborting, so a typo never loses the answers
-// already given. Blank keeps the current value; `default` resets to the
-// built-in default.
-func askInitAdvancedLine(in *bufio.Reader, opts initOptions, answers codebox.InitAnswers) (codebox.InitAnswers, error) {
-	fmt.Println()
-	fmt.Println("Réglages avancés")
-	fmt.Println("Ces valeurs conviennent à la plupart des projets. Modifiez-les seulement si besoin.")
-
-	if !opts.Set["isolation"] {
-		fmt.Println()
-		fmt.Println("Mode d'isolation :")
-		fmt.Println("  complet : l'agent et son interface tournent dans la sandbox")
-		fmt.Println("  partiel : l'interface tourne sur votre poste, l'agent dans la sandbox")
-		current := answers.Isolation
-		if current == "" {
-			current = codebox.IsolationFull
-		}
-		for {
-			answer, ok := promptLine(in, "  isolation ["+isolationDisplayName(current)+"] (`default` revient à complet) : ")
-			if !ok {
-				return answers, errInitNoAnswer
-			}
-			if strings.TrimSpace(answer) == "" {
-				break
-			}
-			switch strings.ToLower(strings.TrimSpace(answer)) {
-			case "default", "défaut":
-				answers.Isolation = codebox.IsolationFull
-			case "complet", "full":
-				answers.Isolation = codebox.IsolationFull
-			case "partiel", "backend":
-				if codebox.HarnessRequiresFullIsolation(initHarnessValue(answers)) {
-					fmt.Println("  Pi exige l'isolation complète : il n'a pas de mode serveur auquel s'attacher depuis votre poste.")
-					fmt.Println("  Choisissez « complet », ou revenez à l'agent OpenCode.")
-					continue
-				}
-				answers.Isolation = codebox.IsolationBackend
-			default:
-				fmt.Println("  Choisissez complet ou partiel.")
-				continue
-			}
-			break
-		}
-	}
-
-	if !opts.Set["cpus"] {
-		for {
-			answer, ok := promptLine(in, fmt.Sprintf("  processeurs [%d] (maximum sur ce poste : %d ; `default` revient à la valeur par défaut) : ",
-				resolvedOrDefault(answers.CPUs, codebox.RecommendedDefaultGuestCPUs(opts.hostCPUs)), opts.maxCPUs))
-			trimmed := strings.TrimSpace(answer)
-			if !ok {
-				return answers, errInitNoAnswer
-			}
-			if trimmed == "" {
-				break
-			}
-			if strings.EqualFold(trimmed, "default") {
-				answers.CPUs = 0
-				break
-			}
-			n, convErr := strconv.Atoi(trimmed)
-			if convErr != nil {
-				fmt.Println("  Entrez un nombre entier.")
-				continue
-			}
-			if n < 1 {
-				fmt.Println("  Au moins 1 processeur.")
-				continue
-			}
-			if n > opts.maxCPUs {
-				fmt.Printf("  Maximum sur ce poste : %d processeurs.\n", opts.maxCPUs)
-				continue
-			}
-			answers.CPUs = n
-			break
-		}
-	}
-
-	if !opts.Set["memory-mb"] {
-		for {
-			answer, ok := promptLine(in, fmt.Sprintf("  mémoire [%s] (6 Go conseillés avec chrome-devtools ; `default` revient à la valeur par défaut) : ",
-				codebox.FormatMemorySize(resolvedOrDefault(answers.MemoryMB, codebox.RecommendedDefaultGuestMemoryMB(opts.hostMemoryMB)))))
-			trimmed := strings.TrimSpace(answer)
-			if !ok {
-				return answers, errInitNoAnswer
-			}
-			if trimmed == "" {
-				break
-			}
-			if strings.EqualFold(trimmed, "default") {
-				answers.MemoryMB = 0
-				break
-			}
-			n, convErr := codebox.ParseMemorySize(trimmed)
-			if convErr != nil {
-				fmt.Println("  Format attendu : 4096, 4G ou 2.5G.")
-				continue
-			}
-			if n < 1 {
-				fmt.Println("  Au moins 1 Mo.")
-				continue
-			}
-			if n > opts.maxMemoryMB {
-				fmt.Printf("  Maximum sur ce poste : %s.\n", codebox.FormatMemorySize(opts.maxMemoryMB))
-				continue
-			}
-			answers.MemoryMB = n
-			break
-		}
-	}
-
-	if notice := initRuntimeNotice(effectiveInitRuntime(answers)); notice != "" {
-		fmt.Println(notice)
-	}
-	if !opts.Set["model"] {
-		for {
-			answer, ok := promptLine(in, "  modèle principal ["+initModelDisplayName(answers.Model)+"] ('défaut' reprend le modèle de setup ; Entrée conserve le choix) : ")
-			if !ok {
-				return answers, errInitNoAnswer
-			}
-			if strings.TrimSpace(answer) == "" {
-				break
-			}
-			warning, err := validateInitModelInput(answers.Root, answer, initHarnessValue(answers))
-			if err != nil {
-				fmt.Printf("  %s\n", err)
-				continue
-			}
-			answers.Model = normalizeInitModelInput(answer)
-			if warning != "" {
-				fmt.Println("  " + warning)
-			}
-			break
-		}
-	}
-	return answers, nil
-}
-
-// isolationDisplayName renders the isolation mode in the wizard's wording.
-func isolationDisplayName(iso codebox.Isolation) string {
-	if iso == codebox.IsolationBackend {
-		return "partiel"
-	}
-	return "complet"
-}
-
 func printProjectSkills(skills []codebox.ProjectSkill) {
 	for _, skill := range skills {
 		label := skill.ID
@@ -2178,15 +2020,6 @@ func approveGitHubForProject(root string) error {
 var approveGitHubForProjectFn = approveGitHubForProject
 var revokeMCPBindingFn = codebox.RevokeInstanceBinding
 var mcpBindingStateDirFn = codebox.DefaultStateDir
-
-// resolvedOrDefault renders the value a reader can reason about: what will
-// actually be used, rather than a zero meaning "unset".
-func resolvedOrDefault(value, fallback int) int {
-	if value <= 0 {
-		return fallback
-	}
-	return value
-}
 
 // catalogueModelWarning validates a model against the P10 catalogue through the
 // same cache the other commands use. An unreachable catalogue is a warning, not

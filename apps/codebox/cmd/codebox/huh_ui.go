@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unsafe"
 
 	"charm.land/bubbles/v2/viewport"
@@ -436,26 +435,8 @@ func initModelDisplayName(model string) string {
 }
 
 const (
-	initLocalServerNoneSentinel   = "__codebox_local_server_none__"
 	initLocalServerCustomSentinel = "__codebox_local_server_custom__"
 )
-
-func initLocalServerDisplayName(providers []codebox.ProviderSettings) string {
-	for _, p := range providers {
-		if p.Kind != codebox.ProviderLocal {
-			continue
-		}
-		name := strings.TrimSpace(p.Name)
-		if name == "" {
-			name = "Serveur local"
-		}
-		if base := strings.TrimSpace(p.BaseURL); base != "" {
-			return fmt.Sprintf("%s (%s)", name, base)
-		}
-		return name
-	}
-	return "aucun"
-}
 
 func localProviderSetting(providers []codebox.ProviderSettings) (codebox.ProviderSettings, bool) {
 	for _, p := range providers {
@@ -466,325 +447,10 @@ func localProviderSetting(providers []codebox.ProviderSettings) (codebox.Provide
 	return codebox.ProviderSettings{}, false
 }
 
-// runtimeInstallHintFn is the seam the advanced settings screen uses to flag
+// runtimeInstallHintFn is the seam the VM step uses to flag
 // a chosen runtime that is not installed on this host. Tests stub it so the
 // check never depends on the machine running the test.
 var runtimeInstallHintFn = codebox.RuntimeInstallCheck
-
-// Each submitted editor commits one valid answer. Escape closes the editor
-// without discarding previously accepted edits.
-func askInitAdvancedHuh(opts initOptions, answers codebox.InitAnswers) (codebox.InitAnswers, error) {
-	choice := "isolation"
-	modelWarning := ""
-	for {
-		iso := answers.Isolation
-		if iso == "" {
-			iso = codebox.IsolationFull
-		}
-		cpus := resolvedOrDefault(answers.CPUs, codebox.RecommendedDefaultGuestCPUs(opts.hostCPUs))
-		memory := resolvedOrDefault(answers.MemoryMB, codebox.RecommendedDefaultGuestMemoryMB(opts.hostMemoryMB))
-		var options []huh.Option[string]
-		if !opts.Set["isolation"] {
-			options = append(options, huh.NewOption("Mode d'isolation : "+isolationDisplayName(iso), "isolation"))
-		}
-		if !opts.Set["cpus"] {
-			options = append(options, huh.NewOption(fmt.Sprintf("Processeurs de la sandbox : %d", cpus), "cpus"))
-		}
-		if !opts.Set["memory-mb"] {
-			options = append(options, huh.NewOption("Mémoire de la sandbox : "+codebox.FormatMemorySize(memory), "memory"))
-		}
-		if !opts.Set["model"] {
-			options = append(options, huh.NewOption("Modèle principal : "+initModelDisplayName(answers.Model), "model"))
-		}
-		if !opts.Set["skills-storage"] {
-			storage := "avec le projet"
-			if answers.SkillsLocalOnly {
-				storage = "sur ce poste uniquement"
-			}
-			options = append(options, huh.NewOption("Stockage des skills : "+storage, "skills-storage"))
-		}
-		if !opts.Set["local-server"] && effectiveInitRuntime(answers) == codebox.RuntimeMicrosandbox {
-			options = append(options, huh.NewOption("Serveur de modèles local : "+initLocalServerDisplayName(answers.Providers), "local-server"))
-		}
-		options = append(options, huh.NewOption("Terminer", "back"))
-		if len(options) == 1 {
-			choice = "back"
-		}
-		description := "Ces valeurs conviennent à la plupart des projets. Modifiez-les seulement si besoin.\n\n" +
-			"Serveur local : Ollama, LM Studio ou llama.cpp sur ce poste (Microsandbox ; exige une recréation si le port change).\n" +
-			"6 Go conseillés avec chrome-devtools.\n\n" +
-			modelWarning +
-			"\n\n↑ ↓ : choisir un réglage. Entrée : modifier. Échap : terminer."
-		back, err := runInitAdvancedForm(huh.NewForm(huh.NewGroup(
-			huh.NewSelect[string]().Title("Réglages avancés").Description(description).
-				Options(options...).Value(&choice),
-		)))
-		if err != nil {
-			return answers, err
-		}
-		if back || choice == "back" {
-			return answers, nil
-		}
-		var field huh.Field
-		var input string
-		var detectedLocal []codebox.LocalServerCandidate
-		skillStorageInput := answers.SkillsLocalOnly
-		switch choice {
-		case "isolation":
-			input = string(iso)
-			field = huh.NewSelect[string]().Title("Mode d'isolation").
-				Description("complet : l'agent et son interface tournent dans la sandbox. partiel : l'interface tourne sur votre poste, l'agent dans la sandbox.").
-				Options(huh.NewOption("complet (recommandé)", "full"), huh.NewOption("partiel", "backend")).
-				Validate(func(value string) error { return validateInitIsolationChoice(value, answers) }).
-				Value(&input)
-		case "cpus":
-			input = strconv.Itoa(cpus)
-			field = huh.NewInput().Title("Processeurs de la sandbox").
-				Description(fmt.Sprintf("De 1 à %d. Vide ou 'défaut' rétablit la valeur par défaut. Échap : annuler cette modification.", opts.maxCPUs)).
-				Validate(func(s string) error { _, _, err := parseGuestCPUsInput(s, opts.maxCPUs); return err }).Value(&input)
-		case "memory":
-			input = codebox.FormatMemorySize(memory)
-			field = huh.NewInput().Title("Mémoire de la sandbox").
-				Description(fmt.Sprintf("Maximum sur ce poste : %s. 6 Go conseillés avec chrome-devtools. Vide ou 'défaut' rétablit la valeur par défaut. Échap : annuler cette modification.", codebox.FormatMemorySize(opts.maxMemoryMB))).
-				Validate(func(s string) error { _, _, err := parseGuestMemoryInput(s, opts.maxMemoryMB); return err }).Value(&input)
-		case "model":
-			input = canonicalAlbertModelRef(answers.Model)
-			field = newInitModelSelect(answers, &input)
-		case "skills-storage":
-			field = huh.NewSelect[bool]().
-				Title("Où enregistrer les skills ?").
-				Description("Avec le projet : elles sont versionnées avec le projet. Sur ce poste uniquement : rien n'est ajouté au repo.").
-				Options(huh.NewOption("Avec le projet", false), huh.NewOption("Sur ce poste uniquement", true)).
-				Value(&skillStorageInput)
-		case "local-server":
-			detectCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			detectedLocal = detectLocalModelServersFn(detectCtx, nil)
-			cancel()
-			input = initLocalServerNoneSentinel
-			if cur, ok := localProviderSetting(answers.Providers); ok && strings.TrimSpace(cur.BaseURL) != "" {
-				input = strings.TrimSpace(cur.BaseURL)
-			}
-			field = newInitLocalServerSelect(answers.Providers, detectedLocal, &input)
-		default:
-			return answers, fmt.Errorf("réglage avancé inconnu : %q", choice)
-		}
-		back, err = runInitAdvancedForm(huh.NewForm(huh.NewGroup(field)))
-		if err != nil {
-			return answers, err
-		}
-		if back {
-			continue
-		}
-		if choice == "model" && input == initCustomModelSentinel {
-			customInput := answers.Model
-			customField := huh.NewInput().Title("Modèle principal (identifiant personnalisé)").
-				Description("Identifiant du modèle (l'écran des modèles du premier lancement liste les modèles disponibles). Vide ou 'défaut' reprend le modèle par défaut. Échap : annuler.").
-				Validate(func(s string) error {
-					_, err := validateInitModelInput(answers.Root, s, initHarnessValue(answers))
-					return err
-				}).Value(&customInput)
-			back, err = runInitAdvancedForm(huh.NewForm(huh.NewGroup(customField)))
-			if err != nil {
-				return answers, err
-			}
-			if back {
-				continue
-			}
-			input = customInput
-		}
-		if choice == "local-server" && input == initLocalServerCustomSentinel {
-			customServer := ""
-			if cur, ok := localProviderSetting(answers.Providers); ok {
-				customServer = cur.BaseURL
-			}
-			customField := huh.NewInput().Title("Serveur de modèles local").
-				Description("Port local (ex. 11434 pour Ollama, 1234 pour LM Studio) ou URL http://localhost:<port>/v1. Échap : annuler.").
-				Validate(func(s string) error {
-					_, err := resolveInitLocalServer(context.Background(), s)
-					return err
-				}).Value(&customServer)
-			back, err = runInitAdvancedForm(huh.NewForm(huh.NewGroup(customField)))
-			if err != nil {
-				return answers, err
-			}
-			if back {
-				continue
-			}
-			input = strings.TrimSpace(customServer)
-		}
-		switch choice {
-		case "isolation":
-			answers.Isolation = codebox.Isolation(input)
-		case "cpus":
-			n, reset, err := parseGuestCPUsInput(input, opts.maxCPUs)
-			if err != nil {
-				return answers, err
-			}
-			if reset || n != cpus {
-				answers.CPUs = n
-			}
-		case "memory":
-			n, reset, err := parseGuestMemoryInput(input, opts.maxMemoryMB)
-			if err != nil {
-				return answers, err
-			}
-			if reset || n != memory {
-				answers.MemoryMB = n
-			}
-		case "model":
-			warning, err := validateInitModelInput(answers.Root, input, initHarnessValue(answers))
-			if err != nil {
-				return answers, err
-			}
-			answers.Model = normalizeInitModelInput(input)
-			modelWarning = warning
-		case "skills-storage":
-			answers.SkillsLocalOnly = skillStorageInput
-			answers.SkillsLocalOnlySet = true
-		case "local-server":
-			if input == initLocalServerNoneSentinel {
-				filtered := make([]codebox.ProviderSettings, 0, len(answers.Providers))
-				for _, p := range answers.Providers {
-					if p.Kind == codebox.ProviderLocal {
-						continue
-					}
-					filtered = append(filtered, p)
-				}
-				answers.Providers = filtered
-				answers.Models, answers.Model, _ = reconcileUserModelsWithoutLocal(answers.Models, answers.Model, answers.Providers)
-				answers.LocalServerCleared = true
-				answers.LocalServerApproved = false
-			} else {
-				var localPS codebox.ProviderSettings
-				matched := false
-				for _, cand := range detectedLocal {
-					if cand.BaseURL == input {
-						localPS = codebox.ProviderSettings{
-							Kind:    codebox.ProviderLocal,
-							Name:    cand.Name,
-							BaseURL: cand.BaseURL,
-						}
-						matched = true
-						break
-					}
-				}
-				if !matched {
-					resolved, err := resolveInitLocalServer(context.Background(), input)
-					if err != nil {
-						return answers, err
-					}
-					localPS = resolved
-				}
-				base := answers.Providers
-				if len(base) == 0 {
-					base = codebox.DefaultProviderSettings()
-				}
-				filtered := make([]codebox.ProviderSettings, 0, len(base)+1)
-				for _, p := range base {
-					if p.Kind == codebox.ProviderLocal {
-						continue
-					}
-					filtered = append(filtered, p)
-				}
-				answers.Providers = append(filtered, localPS)
-				answers.LocalServerApproved = true
-				answers.LocalServerCleared = false
-			}
-		}
-	}
-}
-
-func newInitLocalServerSelect(providers []codebox.ProviderSettings, detected []codebox.LocalServerCandidate, value *string) *huh.Select[string] {
-	options := []huh.Option[string]{
-		huh.NewOption("Aucun (désactivé — retire le serveur du projet et de ce poste)", initLocalServerNoneSentinel),
-	}
-	seen := map[string]bool{}
-	for _, cand := range detected {
-		if seen[cand.BaseURL] {
-			continue
-		}
-		seen[cand.BaseURL] = true
-		label := fmt.Sprintf("%s — %s", cand.Name, cand.BaseURL)
-		if len(cand.Models) == 1 {
-			label = fmt.Sprintf("%s — %s (1 modèle)", cand.Name, cand.BaseURL)
-		} else if len(cand.Models) > 1 {
-			label = fmt.Sprintf("%s — %s (%d modèles)", cand.Name, cand.BaseURL, len(cand.Models))
-		}
-		options = append(options, huh.NewOption(label, cand.BaseURL))
-	}
-	if cur, ok := localProviderSetting(providers); ok && strings.TrimSpace(cur.BaseURL) != "" && !seen[cur.BaseURL] {
-		name := strings.TrimSpace(cur.Name)
-		if name == "" {
-			name = "Serveur local"
-		}
-		options = append(options, huh.NewOption(fmt.Sprintf("%s — %s (actuel)", name, cur.BaseURL), cur.BaseURL))
-	}
-	options = append(options, huh.NewOption("Saisir un port ou une URL locale…", initLocalServerCustomSentinel))
-	return huh.NewSelect[string]().
-		Title("Serveur de modèles local").
-		Description("Ouvre uniquement le port local choisi vers la sandbox (Microsandbox) pour les modèles locaux. Changer ce réglage sur une sandbox existante exige une recréation.").
-		Options(options...).
-		Value(value)
-}
-
-const initCustomModelSentinel = "__codebox_custom_model__"
-
-func newInitModelSelect(answers codebox.InitAnswers, value *string) *huh.Select[string] {
-	options := []huh.Option[string]{
-		huh.NewOption("Modèle par défaut", ""),
-	}
-	seen := map[string]bool{"": true}
-	addOption := func(label, ref string) {
-		if ref == "" || seen[ref] {
-			return
-		}
-		seen[ref] = true
-		options = append(options, huh.NewOption(label, ref))
-	}
-	albertSelected := len(answers.Providers) == 0 || initProviderKindSelected(answers.Providers, codebox.ProviderAlbert)
-	if albertSelected {
-		for _, choice := range codebox.CuratedAlbertModels() {
-			addOption(choice.Name+" — "+choice.Description, choice.Ref())
-		}
-	}
-	if localPS, hasLocal := localProviderSetting(answers.Providers); hasLocal && strings.TrimSpace(localPS.BaseURL) != "" {
-		probeCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-		models, err := probeLocalModelServerFn(probeCtx, localPS.BaseURL)
-		cancel()
-		if err == nil {
-			name := strings.TrimSpace(localPS.Name)
-			if name == "" {
-				name = "Serveur local"
-			}
-			for _, id := range models {
-				addOption(fmt.Sprintf("%s (%s)", id, name), "local/"+id)
-			}
-		}
-	}
-	for _, raw := range answers.Models {
-		ref := canonicalAlbertModelRef(raw)
-		if kind, id := codebox.ProviderModelID(ref); kind != "" && id != "" {
-			ref = codebox.ProviderModelRef(kind, id)
-		}
-		addOption(initModelDisplayName(ref), ref)
-	}
-	if cur := canonicalAlbertModelRef(answers.Model); cur != "" {
-		addOption(initModelDisplayName(cur)+" (actuel)", cur)
-	}
-	options = append(options, huh.NewOption("Saisir un identifiant personnalisé…", initCustomModelSentinel))
-	return huh.NewSelect[string]().
-		Title("Modèle principal").
-		Description("Choisissez le modèle principal du projet ou saisissez un identifiant personnalisé (voir l'écran des modèles du premier lancement). Échap : annuler.").
-		Options(options...).
-		Validate(func(s string) error {
-			if s == initCustomModelSentinel {
-				return nil
-			}
-			_, err := validateInitModelInput(answers.Root, s, initHarnessValue(answers))
-			return err
-		}).
-		Value(value)
-}
 
 func normalizeInitModelInput(value string) string {
 	value = strings.TrimSpace(value)
@@ -808,21 +474,6 @@ func validateInitModelInput(root, value string, harness codebox.Harness) (string
 		}
 	}
 	return catalogueModelWarningFn(root, model)
-}
-
-// The filter distinguishes Escape (back) from Ctrl+C (cancel init).
-var runInitAdvancedForm = func(form *huh.Form) (back bool, err error) {
-	err = form.WithTheme(codeboxTheme{}).WithKeyMap(frenchKeyMap()).WithShowHelp(false).WithProgramOptions(tea.WithOutput(os.Stdout), tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
-		if k, ok := msg.(tea.KeyPressMsg); ok && k.String() == "esc" {
-			back = true
-			return tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
-		}
-		return msg
-	})).Run()
-	if back && err == huh.ErrUserAborted {
-		err = nil
-	}
-	return back, err
 }
 
 func effectiveInitRuntime(answers codebox.InitAnswers) codebox.Runtime {
@@ -872,21 +523,6 @@ func askHarnessStepHuh(opts initOptions, answers codebox.InitAnswers) (codebox.I
 	return answers, nil
 }
 
-// validateInitIsolationChoice refuses an isolation mode the chosen harness
-// cannot run: Pi has no server mode, so partial isolation would leave the
-// interface on the host with nothing to attach to (#176). The message names
-// both values, because the user is choosing one of them right now.
-func validateInitIsolationChoice(value string, answers codebox.InitAnswers) error {
-	iso, err := codebox.ResolveIsolation(value, "")
-	if err != nil {
-		return err
-	}
-	if codebox.HarnessRequiresFullIsolation(initHarnessValue(answers)) && iso == codebox.IsolationBackend {
-		return fmt.Errorf("Pi exige l'isolation complète : il n'a pas de mode serveur auquel s'attacher depuis votre poste. Choisissez « complet » ou OpenCode")
-	}
-	return nil
-}
-
 // initHarnessValue resolves the wizard's harness answer to the typed value.
 // An unrecognised answer cannot reach here (the steps validate it), so the
 // default is the honest fallback rather than an error the caller must handle.
@@ -934,33 +570,6 @@ func askVMStepHuh(opts initOptions, answers codebox.InitAnswers) (codebox.InitAn
 	}
 	answers.Runtime = codebox.Runtime(runtime)
 	return answers, nil
-}
-
-func parseGuestCPUsInput(value string, maximum int) (guestCPUs int, useDefault bool, err error) {
-	value = strings.TrimSpace(value)
-	if value == "" || strings.EqualFold(value, "default") || strings.EqualFold(value, "défaut") {
-		return 0, true, nil
-	}
-	guestCPUs, err = strconv.Atoi(value)
-	if err != nil || guestCPUs < 1 || guestCPUs > maximum {
-		return 0, false, fmt.Errorf("entrez un nombre entier de processeurs (de 1 à %d). Maximum sur ce poste : %d processeurs", maximum, maximum)
-	}
-	return guestCPUs, false, nil
-}
-
-func parseGuestMemoryInput(value string, maximum int) (memoryMB int, useDefault bool, err error) {
-	value = strings.TrimSpace(value)
-	if value == "" || strings.EqualFold(value, "default") || strings.EqualFold(value, "défaut") {
-		return 0, true, nil
-	}
-	memoryMB, err = codebox.ParseMemorySize(value)
-	if err != nil {
-		return 0, false, fmt.Errorf("format attendu : 4096, 4G ou 2.5G")
-	}
-	if memoryMB < 1 || memoryMB > maximum {
-		return 0, false, fmt.Errorf("au moins 1 Mo. Maximum sur ce poste : %s", codebox.FormatMemorySize(maximum))
-	}
-	return memoryMB, false, nil
 }
 
 // askInitQuestionsHuh renders the init wizard as one huh form. Groups the

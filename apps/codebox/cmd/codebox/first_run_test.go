@@ -71,11 +71,11 @@ func TestCombinedFirstRunAsksThreeSteps(t *testing.T) {
 	root := initTestProject(t)
 	stateDir, forms, initOpts := stubCombinedRunEnvironment(t, false)
 	origInit, origDetect := combinedFirstRunInitFn, detectLocalModelServersFn
-	origAdv, origHost := runInitAdvancedForm, detectHostResourcesFn
+	origHost := detectHostResourcesFn
 	origGitHub, origWarn, origSkills := githubInitProbeFn, catalogueModelWarningFn, projectSkillCatalogueFn
 	t.Cleanup(func() {
 		combinedFirstRunInitFn, detectLocalModelServersFn = origInit, origDetect
-		runInitAdvancedForm, detectHostResourcesFn = origAdv, origHost
+		detectHostResourcesFn = origHost
 		githubInitProbeFn, catalogueModelWarningFn, projectSkillCatalogueFn = origGitHub, origWarn, origSkills
 	})
 	combinedFirstRunInitFn = func(opts initOptions, in *bufio.Reader, fromFirstRun bool) (int, error) {
@@ -83,7 +83,6 @@ func TestCombinedFirstRunAsksThreeSteps(t *testing.T) {
 		return initRun(opts, in, fromFirstRun)
 	}
 	detectLocalModelServersFn = func(context.Context, *http.Client) []codebox.LocalServerCandidate { return nil }
-	runInitAdvancedForm = func(*huh.Form) (bool, error) { return true, nil }
 	detectHostResourcesFn = func() (codebox.HostResources, error) { return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil }
 	githubInitProbeFn = func(string) codebox.GitHubProjectStatus { return codebox.GitHubProjectStatus{} }
 	catalogueModelWarningFn = func(string, string) (string, error) { return "", nil }
@@ -1336,39 +1335,6 @@ func TestInitCmdNonTTYRequiresExplicitApply(t *testing.T) {
 	}
 }
 
-func TestAdvancedSettingsOwnSkillStorage(t *testing.T) {
-	originalRun := runInitAdvancedForm
-	t.Cleanup(func() { runInitAdvancedForm = originalRun })
-	calls := 0
-	runInitAdvancedForm = func(form *huh.Form) (bool, error) {
-		calls++
-		field := form.GetFocusedField()
-		field.Focus()
-		switch calls {
-		case 1:
-			for i := 0; i < 4; i++ {
-				field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-			}
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		case 2:
-			field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		case 3:
-			return true, nil
-		default:
-			t.Fatal("advanced settings reopened after skill storage was selected")
-		}
-		return false, nil
-	}
-	answers, err := askInitAdvancedHuh(initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384}, codebox.InitAnswers{Root: "/tmp/example"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !answers.SkillsLocalOnly || !answers.SkillsLocalOnlySet {
-		t.Fatalf("skill storage was not applied from advanced settings: %+v", answers)
-	}
-}
-
 func TestInitRuntimeOptionsFilterUnsupportedPlatforms(t *testing.T) {
 	for _, tc := range []struct {
 		goos       string
@@ -1404,21 +1370,18 @@ func TestInitRuntimeOptionsFilterUnsupportedPlatforms(t *testing.T) {
 func TestCombinedInitRunUsesConciseOutput(t *testing.T) {
 	setupTestEnv(t)
 	origRun := huhRun
-	origAdv := runInitAdvancedForm
 	origHost := detectHostResourcesFn
 	origGitHub := githubInitProbeFn
 	origCatalogue := catalogueModelWarningFn
 	origSkills := projectSkillCatalogueFn
 	t.Cleanup(func() {
 		huhRun = origRun
-		runInitAdvancedForm = origAdv
 		detectHostResourcesFn = origHost
 		githubInitProbeFn = origGitHub
 		catalogueModelWarningFn = origCatalogue
 		projectSkillCatalogueFn = origSkills
 	})
 	huhRun = func(*huh.Form) error { return nil }
-	runInitAdvancedForm = func(*huh.Form) (bool, error) { return true, nil }
 	detectHostResourcesFn = func() (codebox.HostResources, error) {
 		return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
 	}

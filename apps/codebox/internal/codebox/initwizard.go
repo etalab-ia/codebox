@@ -81,8 +81,6 @@ type InitAnswers struct {
 	// Harness records the agent harness chosen in the wizard. Only
 	// "opencode" is supported today; Pi is tracked by #176.
 	Harness string
-	// Advanced records that the user opened the advanced settings.
-	Advanced bool
 	// LocalServerApproved / LocalServerCleared record explicit interactive
 	// changes to the host-local model server so initRun can update host
 	// approval in settings.json accordingly (never persisted in project.json).
