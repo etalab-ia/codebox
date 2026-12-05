@@ -228,8 +228,8 @@ type ProjectSecretsManifest struct {
 }
 
 // ProjectSecretBindingHint is the manifest-level delivery hint for one dotenv
-// variable. It mirrors packages/secrets.BindingHint without importing another
-// Go module from the CLI's config model.
+// variable. It is defined here so the CLI's config model depends on no other
+// Go module.
 type ProjectSecretBindingHint struct {
 	Component    string   `json:"component"`
 	Name         string   `json:"name"`
