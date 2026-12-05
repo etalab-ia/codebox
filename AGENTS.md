@@ -16,8 +16,6 @@ Explicit maintainer instructions and repository rules take precedence over an ag
 
 - `go.work`, `.prototools`, `.protolock`, and `.moon/`: Go workspace and pinned Moon/proto orchestration.
 - `apps/codebox/`: the main Go CLI, embedded assets, private implementation, installers, and integration tests.
-- `apps/codebox-server/`: the stateless secrets gateway service and its deployment surface.
-- `packages/secrets/`: the shared secrets contract module.
 - `deploy/`: deployment configuration.
 - `scripts/` and `.github/scripts/`: installation, CI, deployment, and maintenance automation.
 - `docs/`: user documentation, development documentation, qualification procedures, plans, and durable decisions.
@@ -55,7 +53,7 @@ pre-commit install --install-hooks
 
 Gitleaks scans staged changes at pre-commit. Its CI workflow separately scans full repository history. OSV-Scanner fails PRs on newly introduced vulnerabilities; its scheduled/default-branch scan reports the full inventory to Code Scanning. See `.pre-commit-config.yaml`, `.github/workflows/gitleaks.yml`, and `.github/workflows/osv-scanner.yml`.
 
-For Go changes, run the affected-module commands in [docs/development.md](docs/development.md). Run the installer, host integration, fixture-contract, server smoke, deployment-reconciliation, and native build checks when their surfaces change. The exact jobs live in `.github/workflows/ci.yml` and the relevant test README.
+For Go changes, run the affected-module commands in [docs/development.md](docs/development.md). Run the installer, host integration, fixture-contract, and native build checks when their surfaces change. The exact jobs live in `.github/workflows/ci.yml` and the relevant test README.
 
 For documentation or QA-note-only changes, follow the [minimum validation path](CONTRIBUTING.md#documentation-and-qa-only-changes). Required PR checks still apply.
 
