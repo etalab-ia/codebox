@@ -112,12 +112,36 @@ func TestCombinedFirstRunFreshMachineUsesSixScreenContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(us.Providers) != 1 || us.Providers[0].Kind != codebox.ProviderAlbert || us.GitName != "Test User" {
+	if len(us.Providers) != 1 || us.Providers[0].Kind != codebox.ProviderAlbert {
 		t.Fatalf("machine settings = %+v", us)
 	}
 	complete, err := codebox.HasCompletedSetup(codebox.DefaultFS, stateDir, settingsPath)
 	if err != nil || !complete {
 		t.Fatalf("combined run must leave a completed machine setup: complete=%v err=%v", complete, err)
+	}
+}
+
+func TestCombinedFirstRunAsksNoIdentity(t *testing.T) {
+	root := initTestProject(t)
+	_, forms, _ := stubCombinedRunEnvironment(t, false)
+	identity := hostGitIdentityFn
+	hostGitIdentityFn = func() (string, string) { return "", "" }
+	choose := firstRunChoosePlatformsFn
+	firstRunChoosePlatformsFn = func(current []codebox.SetupPlatform, _ *bufio.Reader, _ string) ([]codebox.SetupPlatform, error) {
+		return current, nil
+	}
+	t.Cleanup(func() {
+		hostGitIdentityFn = identity
+		firstRunChoosePlatformsFn = choose
+	})
+	code, err := combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	if err != nil || code != 0 {
+		t.Fatalf("combined first run = %d, %v", code, err)
+	}
+	for _, form := range *forms {
+		if strings.Contains(form, "Prénom et nom") || strings.Contains(form, "Adresse e-mail") {
+			t.Fatalf("first run must not ask for a git identity:\n%s", form)
+		}
 	}
 }
 
