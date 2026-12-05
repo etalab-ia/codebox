@@ -927,7 +927,7 @@ func TestInitNonTTYWithAllInputsWritesTheManifest(t *testing.T) {
 			Root: root, Isolation: "backend", CPUs: 4, MemoryMB: 2048,
 			Model:   "albert/ministral-3-8b-instruct-2512",
 			Replace: true, Yes: true,
-			MCPConnectors: []string{"chrome-devtools", "data-gouv"},
+			MCPConnectors: []string{"chrome-devtools"},
 			Set:           map[string]bool{"root": true, "isolation": true, "model": true, "cpus": true, "memory-mb": true, "mcps": true},
 		}, bufio.NewReader(strings.NewReader("")), false)
 		if code != 0 || err != nil {
@@ -944,7 +944,7 @@ func TestInitNonTTYWithAllInputsWritesTheManifest(t *testing.T) {
 	if pm.CPUs != 4 || pm.MemoryMB != 2048 || pm.Isolation != string(codebox.IsolationBackend) || pm.Model != "albert/ministral-3-8b-instruct-2512" {
 		t.Fatalf("manifest = %+v", pm)
 	}
-	if strings.Join(pm.MCPConnectors, ",") != "chrome-devtools,data-gouv" {
+	if strings.Join(pm.MCPConnectors, ",") != "chrome-devtools" {
 		t.Fatalf("MCP connectors = %v", pm.MCPConnectors)
 	}
 }
@@ -1690,7 +1690,7 @@ func TestInitSeedsUnspecifiedAnswersFromExistingManifest(t *testing.T) {
 	plan, err := wizard.Plan(codebox.InitAnswers{
 		Root: root, Runtime: codebox.RuntimeMicrosandbox, Isolation: codebox.IsolationBackend,
 		Model: "test-model", CPUs: 3, MemoryMB: 2048, CredentialRef: "work",
-		MCPConnectors: []string{"data-gouv"}, MCPsSet: true,
+		MCPConnectors: []string{"chrome-devtools"}, MCPsSet: true,
 	})
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
@@ -1699,7 +1699,7 @@ func TestInitSeedsUnspecifiedAnswersFromExistingManifest(t *testing.T) {
 		t.Fatalf("Apply: %v", err)
 	}
 	got := seedInitAnswersFromManifest(initOptions{Set: map[string]bool{}}, codebox.InitAnswers{Root: root})
-	if got.Runtime != codebox.RuntimeMicrosandbox || got.Isolation != codebox.IsolationBackend || got.Model != "test-model" || got.CPUs != 3 || got.MemoryMB != 2048 || got.CredentialRef != "work" || strings.Join(got.MCPConnectors, ",") != "data-gouv" {
+	if got.Runtime != codebox.RuntimeMicrosandbox || got.Isolation != codebox.IsolationBackend || got.Model != "test-model" || got.CPUs != 3 || got.MemoryMB != 2048 || got.CredentialRef != "work" || strings.Join(got.MCPConnectors, ",") != "chrome-devtools" {
 		t.Fatalf("seeded answers = %+v", got)
 	}
 }
@@ -2381,7 +2381,7 @@ func TestInitRendersGitHubStepAfterSkills(t *testing.T) {
 	if skillsAt >= githubAt {
 		t.Fatalf("step order must be skills then GitHub, got skills %d, GitHub %d", skillsAt, githubAt)
 	}
-	if strings.Contains(out, codebox.MCPStepTitle) {
+	if strings.Contains(out, "MCP (facultatif)") {
 		t.Fatalf("the MCP screen must not be rendered: %s", out)
 	}
 }

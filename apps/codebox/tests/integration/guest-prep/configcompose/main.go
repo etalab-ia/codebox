@@ -37,10 +37,7 @@ func main() {
 		write(filepath.Join(dir, name), string(raw), 0o644)
 	}
 
-	defaultOverlay := codebox.ManagedOverlay{
-		AlbertEnabled: true,
-		MCPConnectors: []string{"data-gouv"},
-	}
+	defaultOverlay := codebox.ManagedOverlay{AlbertEnabled: true}
 	piModels, err := codebox.ComposePiModelsConfig(defaultOverlay)
 	if err != nil {
 		fatalf("compose default Pi models config: %v", err)

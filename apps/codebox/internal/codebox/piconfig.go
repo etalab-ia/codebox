@@ -411,23 +411,14 @@ type piMCPServer struct {
 	Enabled bool   `json:"enabled"`
 }
 
-// ComposePiMCPConfig renders the curated remote MCP selection in Pi's native
-// format. Removed and browser-only ids follow the same inactive-selection rule
-// as the existing managed OpenCode overlay.
+// ComposePiMCPConfig renders Pi's native mcp.json. The ids are still validated,
+// but codebox has curated no remote server since #614, so mcpServers is always
+// an empty (non-nil) object.
 func ComposePiMCPConfig(ids []string) (string, error) {
-	valid, err := ValidateMCPConnectorIDs(ids)
-	if err != nil {
+	if _, err := ValidateMCPConnectorIDs(ids); err != nil {
 		return "", err
 	}
-	servers := make(map[string]piMCPServer)
-	for _, id := range valid {
-		connector, ok := mcpCatalogue[id]
-		if !ok {
-			continue
-		}
-		servers[connector.Name] = piMCPServer{URL: connector.Endpoint, Enabled: true}
-	}
-	data, err := json.MarshalIndent(piMCPFile{MCPServers: servers}, "", "  ")
+	data, err := json.MarshalIndent(piMCPFile{MCPServers: map[string]piMCPServer{}}, "", "  ")
 	if err != nil {
 		return "", err
 	}
