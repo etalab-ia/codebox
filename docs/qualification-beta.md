@@ -34,10 +34,11 @@ ou Windows WHP.
    `codebox doctor --microsandbox`. La commande doit échouer en indiquant
    que le runtime manque, sans créer de fichier. Répéter après installation
    et confirmer que le runtime est diagnostiqué. Lancer aussi
-   `codebox setup doctor` et `codebox setup doctor --json`; les deux
-   rapports doivent être cohérents et ne contenir aucune valeur secrète.
-   Conserver localement le JSON comme pièce d'évidence; le relire et le
-   redacter avant de le joindre à un ticket ou à un compte rendu.
+   `codebox doctor` sans option de runtime : il vérifie le runtime
+   sélectionné et, si le projet déclare un serveur de modèles local, sa
+   disponibilité ; le rapport ne doit contenir aucune valeur secrète.
+   Conserver localement sa sortie comme pièce d'évidence; la relire et la
+   redacter avant de la joindre à un ticket ou à un compte rendu.
 3. Les workflows GitHub Actions fournissent les preuves de build et des tests
    unitaires par architecture. Ne lancer `go -C apps/codebox test ./...` que depuis un
    checkout contributeur avec Go et les outils C requis; son absence sur un
@@ -59,14 +60,11 @@ ou Windows WHP.
    Confirmer que l'état annoncé comme persistant l'est, sans recréation
    implicite.
 8. Répéter dans un projet existant avec des fichiers de configuration et du
-   texte utilisateur préexistants. Pour le parcours importé, utiliser
-   `codebox import albert-code` d'abord en aperçu, puis appliquer seulement
-   après revue. Vérifier que l'import répété est stable et que les réglages
-   inconnus/non gérés restent intacts.
+   texte utilisateur préexistants.
 9. Cloner un dépôt d'équipe jetable qui contient une configuration
-   codebox versionnée. Vérifier `codebox check`, un `codebox update`
-   sans changement attendu, puis le démarrage et l'export de changements dans
-   une branche de test. Ne pas utiliser un dépôt contenant des secrets ou du
+   codebox versionnée. Vérifier `codebox check`, puis le démarrage et
+   l'export de changements dans une branche de test. Ne pas utiliser un
+   dépôt contenant des secrets ou du
    contenu de production.
 10. Sur macOS arm64 uniquement, exécuter les parcours réseau de
     `apps/codebox/tests/integration/credentials/README.md` dans le laboratoire dédié et avec
@@ -99,9 +97,11 @@ de clé, de jeton ou de chemin privé.
    l'application du projet, puis relancer. La clé enregistrée n'est pas
    redemandée et le journal permet de terminer ; après succès, il est supprimé.
 4. **Reconfiguration et réglages avancés.** Sur un projet existant, vérifier que
-   les choix et les approbations sont préservés. Ouvrir `codebox init --advanced`
-   pour modifier le stockage des skills, le modèle, l'isolation ou les ressources,
-   qui restent absents du parcours par défaut.
+   les choix et les approbations sont préservés. Relancer `codebox init` avec
+   `--versioned-skills` ou `--local-only-skills`, `--model`, `--isolation`,
+   `--cpus` et `--memory-mb` pour modifier le stockage des skills, le modèle,
+   l'isolation ou les ressources, qui restent absents du parcours par défaut ;
+   `--replace` autorise le remplacement du manifeste existant.
 5. **Script.** Sans terminal, `codebox init --root <projet>` sans `--yes` refuse
    d'écrire et ne lit pas de réponses sur stdin. La commande équivalente avec
    `--provider`, les autres options nécessaires et `--yes` applique la
@@ -182,15 +182,15 @@ Prérequis : Windows 10 ou 11 arm64, WHP, OpenCode, codebox.
 Compléter une ligne par combinaison réellement testée. « Non testé » et
 « bloqué par l'hôte » ne valent pas « réussi ».
 
-| OS / architecture | Hôte / contexte | Runtime / backend natif | Version CLI / runtime | `setup doctor` | Doctor runtime | Parcours | Résultat / lien vers preuve |
-|---|---|---|---|---|---|---|---|
-| macOS arm64 | | Microsandbox / Apple Virtualization | | | | | |
-| macOS arm64 | | agent-vm / Lima | | | | | |
-| Linux amd64 | | Microsandbox / KVM | | | | | |
-| Linux arm64 | | Microsandbox / KVM | | | | | |
-| Linux amd64 ou arm64 | | agent-vm / Lima | | | | | |
-| Windows amd64 | | Microsandbox / WHP | | | | | |
-| Windows arm64 | | Microsandbox / WHP | | | | | |
+| OS / architecture | Hôte / contexte | Runtime / backend natif | Version CLI / runtime | Doctor runtime | Parcours | Résultat / lien vers preuve |
+|---|---|---|---|---|---|---|
+| macOS arm64 | | Microsandbox / Apple Virtualization | | | | |
+| macOS arm64 | | agent-vm / Lima | | | | |
+| Linux amd64 | | Microsandbox / KVM | | | | |
+| Linux arm64 | | Microsandbox / KVM | | | | |
+| Linux amd64 ou arm64 | | agent-vm / Lima | | | | |
+| Windows amd64 | | Microsandbox / WHP | | | | |
+| Windows arm64 | | Microsandbox / WHP | | | | |
 
 Pour chaque résultat, conserver les commandes, le code de sortie et les
 assertions pertinentes. Masquer les clés, mots de passe, jetons, identifiants

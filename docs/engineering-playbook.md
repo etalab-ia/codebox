@@ -116,7 +116,7 @@ A conflicted or otherwise ineligible PR can have no GitHub Actions run for its h
 
 ### Release publication
 
-A CLI release remains draft until every required binary and `SHA256SUMS` is uploaded successfully. Publication is serialized, and only the CLI release claims GitHub's `latest` release marker. A `codebox-server` release must not make installers resolve to the wrong component. Preserve and test these invariants when changing release automation.
+A CLI release remains draft until every required binary and `SHA256SUMS` is uploaded successfully. Publication is serialized, and only the CLI release claims GitHub's `latest` release marker. Preserve and test these invariants when changing release automation.
 
 ## 5. Review the exact current head
 
