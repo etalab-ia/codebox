@@ -38,6 +38,7 @@ Une fois attaché, ces prompts exercent les dimensions clés de l'expérience :
 
 ## Aller plus loin
 
+- [Parcours du développeur](parcours-developpeur.md) : de l'installation à la pull request, étape par étape.
 - [Utilisation](usage.md) : commandes, instances par projet, niveaux d'isolation.
 - [Configuration](config.md) : assistant `setup`, variables d'environnement, skills, MCP.
 - [Identifiants et secrets](credentials.md) : trousseau et protection par runtime.

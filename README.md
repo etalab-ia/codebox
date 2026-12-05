@@ -72,6 +72,7 @@ macOS (Apple Silicon) et Linux (avec KVM) sont pris en charge. Windows est en «
 ## Documentation
 
 - [Démarrage rapide](docs/quickstart.md) et [Utilisation](docs/usage.md) : commandes, instances par projet, niveaux d'isolation.
+- [Parcours du développeur](docs/parcours-developpeur.md) : de l'installation à la pull request, étape par étape.
 - [Sécurité du workspace](docs/workspace-security.md) : copie filtrée, récupération des changements avec `codebox workspace apply`, ou `codebox workspace export` pour obtenir un patch à relire.
 - [Identifiants et secrets](docs/credentials.md), [VS Code et ACP](docs/vscode.md), [Runtime Microsandbox](docs/runtime-microsandbox.md), [Runtime agent-vm](docs/runtime-agent-vm.md), [Dépannage](docs/troubleshooting.md).
 - Contribuer : [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md), [docs/development.md](docs/development.md), [docs/design.md](docs/design.md).
