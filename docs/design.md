@@ -1,6 +1,6 @@
 # Choix de conception
 
-- **Microsandbox/full par défaut.** `codebox` sans commande lance le TUI dans la sandbox. Aucun serveur OpenCode ni port 4096 n'est publié en mode full ; le mode backend explicite utilise `opencode serve` sur 4096. Les ports de preview sont publiés à la demande sur `localhost` avec `codebox ports add` afin que plusieurs projets puissent tourner en parallèle sans conflit.
+- **Microsandbox/full par défaut.** `codebox` sans commande lance le TUI dans la sandbox. Aucun serveur OpenCode ni port 4096 n'est publié en mode full ; le mode backend explicite utilise `opencode serve` sur 4096. Les ports de preview sont publiés à la demande sur `localhost` via le champ `ports` de `.codebox/project.json` afin que plusieurs projets puissent tourner en parallèle sans conflit.
 - **Runtime alternatif explicite.** `agent-vm` reste disponible via `--agent-vm` ou `RUNTIME` et garde ses propres contraintes de workspace et de transport des identifiants.
 - **MicroVM nommée et persistante.** Avec Microsandbox, `codebox stop` conserve l'état inscriptible de la VM et les relances ultérieures évitent de repartir de zéro. `codebox restart` arrête puis relance la même VM ; `codebox recreate` la reconstruit explicitement.
 - **Pas de démon ni de runtime conteneur.** La microVM démarre à la demande depuis l'image OCI officielle `ghcr.io/anomalyco/opencode:latest`.

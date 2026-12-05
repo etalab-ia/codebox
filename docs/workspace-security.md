@@ -25,7 +25,17 @@ Il n'y a **pas** d'option « tout inclure » : une réintégration est une déci
 
 ## Retour des changements
 
-Les modifications faites dans la sandbox ne reviennent jamais en écriture directe dans ton checkout :
+Les modifications faites dans la sandbox ne reviennent dans ton checkout qu'après un écran de relecture :
+
+```
+codebox workspace apply [--all]
+```
+
+liste d'abord les fichiers modifiés par l'agent, avec leurs lignes ajoutées et retirées, puis, dans un terminal interactif, propose « Appliquer tout à votre dossier », « Voir le détail (fichier par fichier, avec choix) » ou « Ne rien appliquer ». Avec `--all`, ou sans terminal interactif, tous les fichiers applicables sont appliqués sans question. Un fichier refusé par le filtre de transfert n'est pas appliqué. Un fichier aussi modifié dans ton checkout n'est jamais écrasé : son patch est conservé dans l'état du poste pour une application manuelle.
+
+À la fin d'une session sur Microsandbox, si la sandbox tourne encore et que l'agent a laissé des fichiers non récupérés, `codebox` propose « Les récupérer maintenant (codebox workspace apply) » ou « Plus tard » ; sans terminal interactif, il affiche seulement la commande à lancer. Si l'agent a modifié des fichiers sensibles (CI, instructions d'agent, configuration de l'outillage, tests), un avertissement les liste d'abord. Il ne bloque pas la récupération : relis ces fichiers avant de les appliquer.
+
+Pour obtenir un patch plutôt qu'une application directe :
 
 ```
 codebox workspace export [--out <fichier>]
@@ -43,7 +53,7 @@ Le scan de démarrage n'est plus une frontière de sécurité : il reste un **co
 
 **agent-vm monte toujours le workspace** : l'isolation par transfert filtré ne s'y applique pas, et le scan y garde son rôle bloquant. Pour un projet qui doit exposer le checkout à la sandbox, ce runtime reste le choix explicite.
 
-Sur Microsandbox, aucun port de preview n'est publié par défaut : ajoutez les ports voulus à la demande avec `codebox ports add <port>` pour joindre les serveurs de dev depuis le navigateur du poste (`http://localhost:3000`, etc.).
+Sur Microsandbox, aucun port de preview n'est publié par défaut : déclare les ports voulus dans le champ `ports` de `.codebox/project.json` (par exemple `"ports": [{"host": 3000, "guest": 3000}]`) pour joindre les serveurs de dev depuis le navigateur du poste (`http://localhost:3000`, etc.). Chaque port est publié sur `127.0.0.1` uniquement, le port 4096 est réservé au backend OpenCode, et un changement de ports s'applique à la recréation de la sandbox (`codebox recreate`).
 
 ## Filtrage réseau sortant (Microsandbox)
 
