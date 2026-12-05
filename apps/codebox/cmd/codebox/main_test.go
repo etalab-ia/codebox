@@ -863,3 +863,57 @@ func TestRemovedCommandsAreUnknown(t *testing.T) {
 		})
 	}
 }
+
+func TestParseArgsHarnessRuntimeFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args             []string
+		harness, runtime string
+	}{
+		{[]string{"--harness", "pi"}, "pi", ""},
+		{[]string{"start", "--harness=opencode"}, "opencode", ""},
+		{[]string{"--runtime", "microsandbox"}, "", "--microsandbox"},
+		{[]string{"--runtime=microsandbox", "start"}, "", "--microsandbox"},
+		{[]string{"--runtime=microsandbox", "--microsandbox"}, "", "--microsandbox"},
+		{[]string{"--harness=pi", "--runtime", "microsandbox"}, "pi", "--microsandbox"},
+	} {
+		p, err := parseArgs(tc.args)
+		if err != nil {
+			t.Fatalf("parseArgs(%v): %v", tc.args, err)
+		}
+		if p.harness != tc.harness || p.runtime != tc.runtime {
+			t.Fatalf("parseArgs(%v) = harness %q runtime %q, want %q %q", tc.args, p.harness, p.runtime, tc.harness, tc.runtime)
+		}
+	}
+	for _, bad := range [][]string{
+		{"--harness"}, {"--harness="}, {"--harness", "claude"}, {"--harness=Pi"},
+		{"--harness=pi", "--harness=opencode"},
+		{"--runtime"}, {"--runtime="}, {"--runtime", "foo"}, {"--runtime=tart"},
+		{"--runtime", "agent-vm", "--microsandbox"},
+	} {
+		if _, err := parseArgs(bad); err == nil {
+			t.Fatalf("parseArgs(%v) should fail", bad)
+		}
+	}
+	// A pair valid on every OS reaches the existing conflict message, in both orders.
+	for _, args := range [][]string{{"--agent-vm", "--runtime=microsandbox"}, {"--runtime=microsandbox", "--agent-vm"}} {
+		if _, err := parseArgs(args); err == nil || !strings.Contains(err.Error(), "Sélectionnez exactement un runtime") {
+			t.Fatalf("parseArgs(%v) = %v, want the runtime conflict message", args, err)
+		}
+	}
+}
+
+func TestResolveHarnessFlagWins(t *testing.T) {
+	t.Setenv("CODEBOX_HARNESS", "opencode")
+	root := t.TempDir()
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{Harness: "opencode"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := resolveHarnessSelection("pi", root)
+	if err != nil || got != codebox.HarnessPi {
+		t.Fatalf("flag pi: got %q, %v; want pi", got, err)
+	}
+	got, err = resolveHarnessSelection("", root)
+	if err != nil || got != codebox.HarnessOpenCode {
+		t.Fatalf("no flag: got %q, %v; want opencode", got, err)
+	}
+}
