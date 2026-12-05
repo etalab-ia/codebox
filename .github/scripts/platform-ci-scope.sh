@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Classify pull_request diffs into three fail-closed CI scope booleans:
-#   - run_check:     Moon/Go fmt, vet, race tests, POSIX installer, server e2e smoke
+#   - run_check:     Moon/Go fmt, vet, race tests, POSIX installer
 #   - run_platforms: CLI host integration, fixture contracts, and 5 native CGO builds
 #   - run_artifacts: release artifact upload/download handoff verification
 #
@@ -48,20 +48,12 @@ while IFS= read -r file || [[ -n "$file" ]]; do
     .github/dependabot.yml | \
     docs/* | \
     README.md | CONTRIBUTING.md | AGENTS.md | CLAUDE.md | LICENSE | \
-    apps/codebox-server/README.md | deploy/codebox-server/README.md | \
-    .github/release-please/codebox-server.manifest.json | \
-    apps/codebox-server/CHANGELOG.md | \
     .github/scripts/agent_versions_watch.py | .github/scripts/test_agent_versions_watch.py | \
-    .github/scripts/deploy-codebox-server.sh | .github/scripts/test_deploy_codebox_server.py | .github/scripts/verify-codebox-server-image.sh | \
     .github/scripts/msb-hardware-watchdog.sh | .github/scripts/test-msb-hardware-watchdog.sh | \
     .github/scripts/msb_runtime_update.py | .github/scripts/test_msb_runtime_update.py | \
-    .github/scripts/msb_runtime_watch_issue.sh | .github/scripts/test-msb-runtime-watch-issue.sh | \
-    .github/scripts/publish-server-release.sh | .github/scripts/test_publish_server_release.py)
+    .github/scripts/msb_runtime_watch_issue.sh | .github/scripts/test-msb-runtime-watch-issue.sh)
       # Validated by platform-scope (actionlint + .github/scripts unit suites),
       # Gitleaks, and OSV-Scanner.
-      ;;
-    apps/codebox-server/* | deploy/codebox-server/* | e2e/*)
-      run_check=true
       ;;
     *)
       run_check=true
