@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -916,6 +917,41 @@ func TestParseArgsHarnessRuntimeFlags(t *testing.T) {
 		if _, err := parseArgs(args); err == nil || !strings.Contains(err.Error(), "Sélectionnez exactement un runtime") {
 			t.Fatalf("parseArgs(%v) = %v, want the runtime conflict message", args, err)
 		}
+	}
+}
+
+func TestBrowserFlag(t *testing.T) {
+	p, err := parseArgs([]string{"--browser"})
+	if err != nil || !p.browser {
+		t.Fatalf("parseArgs(--browser) = %+v, %v; want browser set", p, err)
+	}
+	if p, _ := parseArgs(nil); p.browser {
+		t.Fatal("browser set without --browser")
+	}
+
+	for _, in := range [][]string{nil, {"chrome-devtools"}, {"chrome-devtools", "other"}} {
+		got, err := applyBrowserFlag(slices.Clone(in), true, codebox.HarnessOpenCode, true)
+		if err != nil {
+			t.Fatalf("applyBrowserFlag(%v): %v", in, err)
+		}
+		n := 0
+		for _, id := range got {
+			if id == "chrome-devtools" {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatalf("applyBrowserFlag(%v) = %v; want chrome-devtools exactly once", in, got)
+		}
+	}
+	if got, err := applyBrowserFlag([]string{"x"}, false, codebox.HarnessPi, false); err != nil || len(got) != 1 {
+		t.Fatalf("without --browser: got %v, %v; want selection unchanged", got, err)
+	}
+	if _, err := applyBrowserFlag(nil, true, codebox.HarnessPi, true); err == nil || !strings.Contains(err.Error(), "pi") {
+		t.Fatalf("Pi: got %v; want a refusal naming pi", err)
+	}
+	if _, err := applyBrowserFlag(nil, true, codebox.HarnessOpenCode, false); err == nil || !strings.Contains(err.Error(), "agent-vm") {
+		t.Fatalf("agent-vm: got %v; want a refusal naming agent-vm", err)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -217,6 +218,10 @@ func run(args []string) (int, error) {
 			return 1, fmt.Errorf("impossible de résoudre la sélection MCP gérée du projet : %w", mcpErr)
 		}
 		fmt.Fprintf(os.Stderr, "Attention : la sélection MCP gérée du projet est illisible (%v) ; poursuite sans elle\n", mcpErr)
+	}
+	mcpSelection, err = applyBrowserFlag(mcpSelection, parsed.browser, harness, runtimeUsesMicrosandbox(parsed.runtime, manifestRuntime))
+	if err != nil {
+		return 2, err
 	}
 	modelSelection := resolveModelSelection(projectRoot)
 	providerSettings, providerErr := resolveProviderSettingsAt(projectRoot)
@@ -449,6 +454,26 @@ func resolveMCPSelection(projectRoot string) ([]string, error) {
 	return ids, nil
 }
 
+// applyBrowserFlag adds the chrome-devtools MCP to the managed selection when
+// --browser is set (#662). The browser profile exists only for OpenCode on
+// Microsandbox (msbApplicableMCPs), so any other pair is refused rather than
+// silently launched without a browser.
+func applyBrowserFlag(selection []string, browser bool, harness codebox.Harness, microsandbox bool) ([]string, error) {
+	if !browser {
+		return selection, nil
+	}
+	if harness == codebox.HarnessPi {
+		return nil, fmt.Errorf("--browser exige l'agent OpenCode : le navigateur chrome-devtools n'est pas disponible avec pi")
+	}
+	if !microsandbox {
+		return nil, fmt.Errorf("--browser exige le runtime Microsandbox : le navigateur chrome-devtools n'est pas disponible avec agent-vm")
+	}
+	if slices.Contains(selection, "chrome-devtools") {
+		return selection, nil
+	}
+	return append(selection, "chrome-devtools"), nil
+}
+
 // withProjectRootAsWorkspaceSource points the sealed transfer source at the
 // discovered project root when the user has not configured one.
 //
@@ -595,7 +620,10 @@ type parsedArgs struct {
 	// to start an agent-vm runtime, which transports the credential into
 	// the guest in plaintext.
 	ackGuestCreds bool
-	version       bool
+	// browser records --browser (#662): add the chrome-devtools MCP to the
+	// managed selection for this launch (OpenCode on Microsandbox only).
+	browser bool
+	version bool
 	// configArgs holds the words after the config command.
 	configArgs []string
 	// authArgs holds the words after the auth command.
@@ -745,6 +773,8 @@ func parseArgs(args []string) (parsedArgs, error) {
 			p.follow = true
 		case a == "--acknowledge-guest-credentials":
 			p.ackGuestCreds = true
+		case a == "--browser":
+			p.browser = true
 		case a == "config" && !actionSet:
 			p.action = "config"
 			actionSet = true
@@ -1736,6 +1766,7 @@ Commandes :
 Options de lancement :
   --runtime <microsandbox|agent-vm>  équivaut à --microsandbox ou --agent-vm
   --harness <opencode|pi>            agent lancé : opencode (défaut) ou pi
+  --browser                          navigateur de test (OpenCode, Microsandbox)
 
 Sélection du runtime :
   Microsandbox en isolation full est la valeur par défaut : l'agent tourne dans
