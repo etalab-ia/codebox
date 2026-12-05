@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -66,26 +67,52 @@ func stubCombinedRunEnvironment(t *testing.T, completed bool) (stateDir string, 
 	return stateDir, forms, initOpts
 }
 
-func TestCombinedFirstRunFreshMachineUsesSixScreenContract(t *testing.T) {
+func TestCombinedFirstRunAsksThreeSteps(t *testing.T) {
 	root := initTestProject(t)
 	stateDir, forms, initOpts := stubCombinedRunEnvironment(t, false)
-	choose := firstRunChoosePlatformsFn
-	providerTitle := ""
-	firstRunChoosePlatformsFn = func(current []codebox.SetupPlatform, _ *bufio.Reader, title string) ([]codebox.SetupPlatform, error) {
-		providerTitle = title
-		return current, nil
+	origInit, origDetect := combinedFirstRunInitFn, detectLocalModelServersFn
+	origAdv, origHost := runInitAdvancedForm, detectHostResourcesFn
+	origGitHub, origWarn, origSkills := githubInitProbeFn, catalogueModelWarningFn, projectSkillCatalogueFn
+	t.Cleanup(func() {
+		combinedFirstRunInitFn, detectLocalModelServersFn = origInit, origDetect
+		runInitAdvancedForm, detectHostResourcesFn = origAdv, origHost
+		githubInitProbeFn, catalogueModelWarningFn, projectSkillCatalogueFn = origGitHub, origWarn, origSkills
+	})
+	combinedFirstRunInitFn = func(opts initOptions, in *bufio.Reader, fromFirstRun bool) (int, error) {
+		*initOpts = opts
+		return initRun(opts, in, fromFirstRun)
 	}
-	t.Cleanup(func() { firstRunChoosePlatformsFn = choose })
-	code, err := combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	detectLocalModelServersFn = func(context.Context, *http.Client) []codebox.LocalServerCandidate { return nil }
+	runInitAdvancedForm = func(*huh.Form) (bool, error) { return true, nil }
+	detectHostResourcesFn = func() (codebox.HostResources, error) { return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil }
+	githubInitProbeFn = func(string) codebox.GitHubProjectStatus { return codebox.GitHubProjectStatus{} }
+	catalogueModelWarningFn = func(string, string) (string, error) { return "", nil }
+	projectSkillCatalogueFn = func(context.Context) ([]codebox.ProjectSkill, error) { return initSkillFixtureCatalogue(), nil }
+
+	var code int
+	var err error
+	stdout := captureStdout(t, func() {
+		code, err = combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	})
 	if err != nil || code != 0 {
 		t.Fatalf("combined first run = %d, %v", code, err)
 	}
-	if providerTitle != "[2/6] Provider et clé" {
-		t.Fatalf("provider title = %q", providerTitle)
+	all := strings.Join(*forms, "\n---\n")
+	// The skills field title is cropped out of the 30-row test frame, so the
+	// skills screen is identified by its description; its [3/3] counter is
+	// asserted on the printed summary and in TestInitStepPrefixCounters.
+	for _, want := range []string{"[1/3] Provider et clé", "[2/3] Sélection des modèles à utiliser", "Savoir-faire de l'État pour l'agent"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("form titles missing %q, forms=%v", want, *forms)
+		}
 	}
-	if len(*forms) != 2 || !strings.Contains((*forms)[0], "[2/6] Sélection des modèles à utiliser") ||
-		!strings.Contains((*forms)[1], "[2/6] Modèle par défaut") {
-		t.Fatalf("first-run forms = %v", *forms)
+	for _, want := range []string{"[2/3] Modèles :", "[3/3] Skills :"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("stdout missing %q:\n%s", want, stdout)
+		}
+	}
+	if counter := regexp.MustCompile(`\[[0-9]+/6\b`); counter.MatchString(all) || counter.MatchString(stdout) {
+		t.Fatalf("a six-step counter is still shown:\nforms=%v\nstdout=%s", *forms, stdout)
 	}
 	for _, form := range *forms {
 		if strings.Contains(form, "Bienvenue") {
@@ -342,7 +369,7 @@ func TestPromptSetupModelsPreservesSavedDefaultWhenCatalogueUnavailable(t *testi
 		[]codebox.InferenceProvider{provider},
 		nil,
 		"mistral/mistral-large-latest",
-		"[2/6]",
+		"[2/3]",
 		true,
 	)
 	if err != nil {
@@ -395,7 +422,7 @@ func TestPromptSetupModelsPreservesSavedCustomAlbertDefault(t *testing.T) {
 				albertProvidersForSetup(),
 				tc.current,
 				"albert/legacy-coder",
-				"[2/6]",
+				"[2/3]",
 				true,
 			)
 			if err != nil {
@@ -535,12 +562,12 @@ func TestCombinedFirstRunStep2SelectsLocalServerWithoutKeyAndExposesModels(t *te
 	probeLocalModelServerFn = func(context.Context, string) ([]string, error) {
 		return []string{"qwen2.5:3b", "llama3.2:3b"}, nil
 	}
-	// Fresh machine with no saved keys: once Serveur local is selected, step [2/6]
+	// Fresh machine with no saved keys: once Serveur local is selected, step [1/3]
 	// must never query the credential store or prompt for any API key.
 	platformChosen := false
 	setupCredentialPresentFn = func(_ context.Context, kind codebox.CredentialKind) bool {
 		if platformChosen {
-			t.Fatalf("local-only step [2/6] must not query credential store for %q after platform selection", kind)
+			t.Fatalf("local-only step [1/3] must not query credential store for %q after platform selection", kind)
 		}
 		return false
 	}
@@ -562,7 +589,7 @@ func TestCombinedFirstRunStep2SelectsLocalServerWithoutKeyAndExposesModels(t *te
 			t.Fatalf("chooseSetupPlatformsWithTitle: %v", err)
 		}
 		if !strings.Contains(platformView, "Serveur local") || !strings.Contains(platformView, "Ollama détecté (localhost:11434, 2 modèles)") {
-			t.Fatalf("step [2/6] platform screen missing detected Ollama:\n%s", platformView)
+			t.Fatalf("step [1/3] platform screen missing detected Ollama:\n%s", platformView)
 		}
 		platformChosen = true
 		return []codebox.SetupPlatform{{Kind: string(codebox.ProviderLocal)}}, nil
@@ -585,18 +612,18 @@ func TestCombinedFirstRunStep2SelectsLocalServerWithoutKeyAndExposesModels(t *te
 	if len(initOpts.Models) != 2 {
 		t.Fatalf("local models = %v, want 2 Ollama models", initOpts.Models)
 	}
-	// Verify step [2/6] showed Ollama models in the model picker and printed checked summary line.
+	// Verify step [2/3] showed Ollama models in the model picker and printed checked summary line.
 	sawLocalPicker := false
 	for _, view := range *forms {
-		if strings.Contains(view, "[2/6] Sélection des modèles à utiliser") && strings.Contains(view, "qwen2.5:3b") {
+		if strings.Contains(view, "[2/3] Sélection des modèles à utiliser") && strings.Contains(view, "qwen2.5:3b") {
 			sawLocalPicker = true
 		}
 	}
 	if !sawLocalPicker {
-		t.Fatalf("expected Ollama models in [2/6] model picker, forms=%v", *forms)
+		t.Fatalf("expected Ollama models in [2/3] model picker, forms=%v", *forms)
 	}
-	if !strings.Contains(stdout, "[2/6] Provider et clé : Ollama · local/qwen2.5:3b ✅") {
-		t.Fatalf("step [2/6] summary missing local server:\n%s", stdout)
+	if !strings.Contains(stdout, "[2/3] Modèles : Ollama · local/qwen2.5:3b ✅") {
+		t.Fatalf("step [2/3] summary missing local server:\n%s", stdout)
 	}
 	settingsPath, err := codebox.UserSettingsPath()
 	if err != nil {
@@ -1035,7 +1062,7 @@ func TestCombinedHuhDefaultsAreEmptyAndNumbered(t *testing.T) {
 		got  string
 		want string
 	}{
-		{got: initSkillsStepTitle(opts), want: "[5/6] "},
+		{got: initSkillsStepTitle(opts), want: "[3/3] "},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("combined title = %q, want %q", tc.got, tc.want)
@@ -1458,7 +1485,7 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		if err != nil || code != 0 {
 			t.Fatalf("initRun combined = %d, %v", code, err)
 		}
-		for _, want := range []string{"[5/6] Skills : aucune ✅", "Projet configuré."} {
+		for _, want := range []string{"[3/3] Skills : aucune ✅", "Projet configuré."} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("combined FromLaunch stdout missing %q, got:\n%s", want, stdout)
 			}
@@ -1499,7 +1526,7 @@ func TestCombinedInitRunUsesConciseOutputAndPreservesAdvancedReview(t *testing.T
 		if err != nil || code != 0 {
 			t.Fatalf("initRun standalone combined = %d, %v", code, err)
 		}
-		for _, want := range []string{"[5/6] Skills : aucune ✅", "Projet configuré.\nLancez l'agent : codebox"} {
+		for _, want := range []string{"[3/3] Skills : aucune ✅", "Projet configuré.\nLancez l'agent : codebox"} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("standalone combined stdout missing %q, got:\n%s", want, stdout)
 			}
@@ -1581,7 +1608,7 @@ func TestCombinedFirstRunPrintsCheckedLinesAndKeepsKeyScreenInsideHuh(t *testing
 		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 		view := ansi.Strip(form.View())
 		*forms = append(*forms, view)
-		if strings.Contains(view, "[2/6] Clé Albert API") {
+		if strings.Contains(view, "[1/3] Clé Albert API") {
 			field := form.GetFocusedField()
 			field.Focus()
 			for _, r := range "synthetic-test-key" {
@@ -1602,7 +1629,7 @@ func TestCombinedFirstRunPrintsCheckedLinesAndKeepsKeyScreenInsideHuh(t *testing
 	// Key screen header and links must be rendered inside Huh (so they clear on submit), never left on stdout.
 	sawKeyForm := false
 	for _, view := range *forms {
-		if strings.Contains(view, "[2/6] Clé Albert API") && strings.Contains(view, "albert.playground.etalab.gouv.fr") {
+		if strings.Contains(view, "[1/3] Clé Albert API") && strings.Contains(view, "albert.playground.etalab.gouv.fr") {
 			sawKeyForm = true
 		}
 	}
@@ -1611,10 +1638,10 @@ func TestCombinedFirstRunPrintsCheckedLinesAndKeepsKeyScreenInsideHuh(t *testing
 	}
 	for _, leaked := range []string{"albert.playground.etalab.gouv.fr", "✅ Clé valide.", "déjà enregistrée"} {
 		if strings.Contains(stdout, leaked) {
-			t.Fatalf("step [2/6] leaked %q to stdout instead of clearing:\n%s", leaked, stdout)
+			t.Fatalf("step [1/3] leaked %q to stdout instead of clearing:\n%s", leaked, stdout)
 		}
 	}
-	for _, want := range []string{"[2/6] Provider et clé :", "✅"} {
+	for _, want := range []string{"[2/3] Modèles :", "✅"} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("expected checked step line %q in stdout:\n%s", want, stdout)
 		}
@@ -1800,7 +1827,7 @@ func TestFirstRunWelcomeWarnsAndDefaultsToAbortInHomeDir(t *testing.T) {
 	if err == nil {
 		t.Fatalf("firstRunWelcome(HOME) must abort when the user keeps the default Non; rendered:\n%s", rendered)
 	}
-	if !strings.Contains(rendered, "codebox : dossier personnel (~)") || strings.Contains(rendered, "[1/6]") {
+	if !strings.Contains(rendered, "codebox : dossier personnel (~)") || strings.Contains(rendered, "/3]") {
 		t.Fatalf("firstRunWelcome(HOME) must show the home guard title without a counter:\n%s", rendered)
 	}
 	if !strings.Contains(rendered, "dossier personnel") || !strings.Contains(rendered, "cd ") {

@@ -733,7 +733,7 @@ func setupPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Re
 
 // setupSelectedPlatformStage collects endpoints and missing keys for an already
 // chosen provider set. The combined first run uses setupSelectedPlatformStageWithOptions
-// so step [2/6] prints one checked summary line instead of leaving raw status lines on screen.
+// so step [1/3] prints one checked summary line instead of leaving raw status lines on screen.
 func setupSelectedPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, fallback bool, j *codebox.SetupJournal, fs codebox.FS, stateDir string, platforms []codebox.SetupPlatform, header func(codebox.InferenceProvider, bool) string) ([]codebox.InferenceProvider, error) {
 	providers, _, err := setupSelectedPlatformStageWithOptions(ctx, w, in, fallback, j, fs, stateDir, platforms, header, false)
 	return providers, err

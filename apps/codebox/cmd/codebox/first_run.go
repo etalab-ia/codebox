@@ -21,17 +21,16 @@ var combinedFirstRunFn = combinedFirstRun
 var firstRunChoosePlatformsFn = chooseSetupPlatformsWithTitle
 var newSetupWizardFn = newSetupWizard
 
-// firstRunChooseModelsFn runs the per-project model selection inside step [2/6].
+// firstRunChooseModelsFn runs the per-project model selection inside step [2/3].
 // Tests can stub it independently of setupModelPickerRun when needed.
 var firstRunChooseModelsFn = func(providers []codebox.InferenceProvider, current []string, currentDefault string) ([]string, string, error) {
-	models, defaultModel, _, err := promptSetupModelsWithPrefix(providers, current, currentDefault, "[2/6]", true)
+	models, defaultModel, _, err := promptSetupModelsWithPrefix(providers, current, currentDefault, "[2/3]", true)
 	return models, defaultModel, err
 }
 
-// combinedFirstRun runs the approved six-screen flow: provider/key &
-// models, agent, runtime, skills and MCP. The last four screens belong to
-// initRun; GitHub and advanced settings are conditional, not additional
-// default steps.
+// combinedFirstRun runs the three-step first run: [1/3] provider and key,
+// [2/3] models, [3/3] skills (the skills step belongs to initRun). GitHub and
+// advanced settings are conditional, not additional default steps.
 func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	if !wizardHuhFn() {
 		return 1, fmt.Errorf("le premier parcours interactif utilise un terminal ; en script, fournissez les options nécessaires et --yes, sans réponses sur stdin")
@@ -77,7 +76,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 			return 1, err
 		}
 		hadLocal := setupPlatformsContain(current, codebox.ProviderLocal)
-		chosen, err := firstRunChoosePlatformsFn(current, in, "[2/6] Provider et clé")
+		chosen, err := firstRunChoosePlatformsFn(current, in, "[1/3] Provider et clé")
 		if err != nil {
 			return 1, err
 		}
@@ -183,7 +182,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	if activeModel == "" {
 		activeModel = opts.DefaultModel
 	}
-	fmt.Printf("[2/6] Provider et clé : %s ✅\n", formatFirstRunStep2Summary(defaultProviders, activeModel))
+	fmt.Printf("[2/3] Modèles : %s ✅\n", formatFirstRunStep2Summary(defaultProviders, activeModel))
 
 	opts.Combined = true
 	code, err := combinedFirstRunInitFn(opts, in, true)
@@ -562,5 +561,5 @@ func mergeFirstRunMachineProvidersWithOptions(selected []codebox.InferenceProvid
 }
 
 func firstRunProviderKeyScreenHeader(provider codebox.InferenceProvider, fallback bool) string {
-	return strings.Replace(providerKeyScreenHeader(provider, fallback), "[1/3]", "[2/6]", 1)
+	return providerKeyScreenHeader(provider, fallback)
 }

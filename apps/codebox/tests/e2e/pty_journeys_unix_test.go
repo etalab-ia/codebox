@@ -136,7 +136,7 @@ func TestE2EPipedInstallSixStepWizardAndPostSetupFailure(t *testing.T) {
 	fakeBin := makeFakeCurlBin(t, env.root, builtCodeboxBin)
 
 	session := startPipedInstallerPTY(t, env, project, fakeBin)
-	driveCombinedSixScreens(session, true)
+	driveCombinedThreeSteps(session, true)
 
 	// Launch proceeds after writing `.codebox/project.json` and completing
 	// machine setup, then exits non-zero because outbound network (runtime
@@ -203,8 +203,8 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 	}
 
 	// Running `codebox init` without `--replace` asks upfront before running the
-	// 6 screens (#563). Declining (n) exits cleanly without showing the first
-	// screen [2/6] Provider et clé or mutating `.codebox/project.json`.
+	// three steps (#563). Declining (n) exits cleanly without showing the first
+	// screen [1/3] Provider et clé or mutating `.codebox/project.json`.
 	declineReplace := startCommandPTY(t, env, project, builtCodeboxBin, "init")
 	_ = declineReplace.waitForAll(20*time.Second, "Remplacer la configuration ?", "Ce projet est déjà configuré", "n Non")
 	declineReplace.write("n\r")
@@ -212,8 +212,8 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("declining upfront replacement failed (exit %d):\n%s", code, out)
 	}
-	if strings.Contains(out, "[2/6] Provider et clé") {
-		t.Fatalf("declining upfront replacement still entered the 6-step wizard:\n%s", out)
+	if strings.Contains(out, "[1/3] Provider et clé") {
+		t.Fatalf("declining upfront replacement still entered the wizard:\n%s", out)
 	}
 	afterDecline, err := os.ReadFile(codebox.ProjectManifestPath(project))
 	if err != nil {
@@ -228,7 +228,7 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 	acceptReplace := startCommandPTY(t, env, project, builtCodeboxBin, "init", "--harness", "pi")
 	_ = acceptReplace.waitForAll(20*time.Second, "Remplacer la configuration ?", "Ce projet est déjà configuré", "entrée continuer")
 	acceptReplace.write("\r")
-	driveCombinedSixScreens(acceptReplace, false)
+	driveCombinedThreeSteps(acceptReplace, false)
 	code, out = acceptReplace.waitExit(20 * time.Second)
 	if code != 0 {
 		t.Fatalf("codebox init after accepting upfront replacement failed (exit %d):\n%s", code, out)
@@ -242,9 +242,9 @@ func TestE2ERealBinaryInitReconfigureAndReplaceInPTY(t *testing.T) {
 	}
 
 	// Running `codebox init --replace` skips the upfront confirmation and opens
-	// the provider screen [2/6] directly.
+	// the provider screen [1/3] directly.
 	withReplace := startCommandPTY(t, env, project, builtCodeboxBin, "init", "--replace")
-	driveCombinedSixScreens(withReplace, false)
+	driveCombinedThreeSteps(withReplace, false)
 	code, out = withReplace.waitExit(20 * time.Second)
 	if code != 0 {
 		t.Fatalf("codebox init --replace failed (exit %d):\n%s", code, out)
@@ -346,20 +346,20 @@ func TestE2ENonTTYRefusesInteractiveWizardWithoutWrites(t *testing.T) {
 	}
 }
 
-func driveCombinedSixScreens(session *ptySession, expectDefaultModelScreen bool) {
+func driveCombinedThreeSteps(session *ptySession, expectDefaultModelScreen bool) {
 	session.t.Helper()
-	_ = session.waitForAll(15*time.Second, "[2/6] Provider et clé", "entrée continuer")
+	_ = session.waitForAll(15*time.Second, "[1/3] Provider et clé", "entrée continuer")
 	session.write("\r")
 
-	_ = session.waitForAll(15*time.Second, "[2/6] Sélection des modèles à utiliser", "entrée continuer")
+	_ = session.waitForAll(15*time.Second, "[2/3] Sélection des modèles à utiliser", "entrée continuer")
 	session.write("\r")
 
 	if expectDefaultModelScreen {
-		_ = session.waitForAll(15*time.Second, "[2/6] Modèle par défaut", "entrée continuer")
+		_ = session.waitForAll(15*time.Second, "[2/3] Modèle par défaut", "entrée continuer")
 		session.write("\r")
 	}
 
-	// Offline test blocks GitHub skills catalogue fetches, so step [5/6] is
+	// Offline test blocks GitHub skills catalogue fetches, so step [3/3] is
 	// skipped gracefully and the flow ends after the model screens: no Sandbox
 	// (#652) or MCP screen (#625).
 }
