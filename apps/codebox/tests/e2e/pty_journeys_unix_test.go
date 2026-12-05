@@ -359,12 +359,9 @@ func driveCombinedSixScreens(session *ptySession, expectDefaultModelScreen bool)
 		session.write("\r")
 	}
 
-	// Bare "Sandbox": `--harness` (expert flags) drops the [N/6] counter.
-	_ = session.waitForAll(15*time.Second, "Sandbox", "entrée continuer")
-	session.write("\r")
-
 	// Offline test blocks GitHub skills catalogue fetches, so step [5/6] is
-	// skipped gracefully and the flow ends after Sandbox: no MCP screen (#625).
+	// skipped gracefully and the flow ends after the model screens: no Sandbox
+	// (#652) or MCP screen (#625).
 }
 
 type journeyEnv struct {

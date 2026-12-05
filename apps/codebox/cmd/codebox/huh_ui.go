@@ -1012,9 +1012,9 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 	// answers are reseeded from the target project's manifest (matching
 	// the line wizard) and the form reopens with the reseeded defaults.
 	showStepLines := opts.Combined && !opts.Advanced
-	step4Printed, step5Printed := false, false
+	step5Printed := false
 	for {
-		// The harness (non-combined only) and VM steps open the wizard (#333):
+		// The harness and VM steps (non-combined only) open the wizard (#333):
 		// they run before the project form so the on-screen order matches
 		// [1/5]..[5/5]. A root change reseeds the answers and reopens these
 		// steps with the new project's manifest defaults.
@@ -1033,13 +1033,15 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 		if stepErr != nil {
 			return answers, stepErr
 		}
-		answers, stepErr = askVMStepHuh(opts, answers)
-		if stepErr != nil {
-			return answers, stepErr
-		}
-		if showStepLines && !step4Printed {
-			fmt.Printf("[4/6] Sandbox : %s ✅\n", initRuntimeDisplayName(answers.Runtime))
-			step4Printed = true
+		if !opts.Combined {
+			// The combined first run uses Microsandbox by default with no
+			// Sandbox screen (#614): answers.Runtime keeps its seeded value
+			// (manifest or --runtime), and an empty value resolves to
+			// Microsandbox via codebox.ResolveRuntime when the manifest is written.
+			answers, stepErr = askVMStepHuh(opts, answers)
+			if stepErr != nil {
+				return answers, stepErr
+			}
 		}
 		// Local copies the form binds to; written back to answers on success.
 		// The root field starts empty each pass: an empty submission keeps the
@@ -1171,15 +1173,6 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 			}
 		}
 		return answers, nil
-	}
-}
-
-func initRuntimeDisplayName(rt codebox.Runtime) string {
-	switch rt {
-	case codebox.RuntimeAgentVM:
-		return "agent-vm"
-	default:
-		return "Microsandbox"
 	}
 }
 
