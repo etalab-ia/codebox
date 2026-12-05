@@ -892,7 +892,7 @@ func TestAskInitQuestionsHuhShowsNoMCPScreen(t *testing.T) {
 					t.Fatalf("the Huh wizard must not show an MCP screen:\n%s", view)
 				}
 			}
-			if strings.Contains(stdout, "[6/6] MCP") {
+			if strings.Contains(stdout, "] MCP") {
 				t.Fatalf("stdout announces an MCP step:\n%s", stdout)
 			}
 			if !equalStringSlices(got.MCPConnectors, []string{"chrome-devtools"}) {

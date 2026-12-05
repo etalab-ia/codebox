@@ -270,7 +270,7 @@ func initExpertFlags(opts initOptions) bool {
 }
 
 // initStepPrefix numbers the legacy five-step project wizard or, for the
-// combined flow, its project decisions within six screens ([3/6]..[6/6]).
+// combined flow, its skills step within the three-step first run ([3/3]).
 // When an expert setting or an entire step comes from a flag, the counter is
 // omitted rather than risk a misleading number (#312).
 func initStepPrefix(opts initOptions, step int) string {
@@ -278,7 +278,7 @@ func initStepPrefix(opts initOptions, step int) string {
 		return ""
 	}
 	if opts.Combined {
-		return fmt.Sprintf("[%d/6] ", step)
+		return fmt.Sprintf("[%d/3] ", step)
 	}
 	return fmt.Sprintf("[%d/5] ", step)
 }
@@ -286,33 +286,21 @@ func initStepPrefix(opts initOptions, step int) string {
 // initHarnessStepTitle is the harness screen title with the same counter rule
 // as the other steps (#312).
 func initHarnessStepTitle(opts initOptions) string {
-	step := 1
-	if opts.Combined {
-		step = 3
-	}
-	return initStepPrefix(opts, step) + "Agent"
+	return initStepPrefix(opts, 1) + "Agent"
 }
 
 // initVMStepTitle is the VM screen title with the same counter rule as the
 // other steps (#312).
 func initVMStepTitle(opts initOptions) string {
-	step := 2
-	if opts.Combined {
-		step = 4
-	}
-	return initStepPrefix(opts, step) + "Sandbox"
+	return initStepPrefix(opts, 2) + "Sandbox"
 }
 
 func initSkillsStepTitle(opts initOptions) string {
-	step := 3
-	if opts.Combined {
-		step = 5
-	}
-	return initStepPrefix(opts, step)
+	return initStepPrefix(opts, 3)
 }
 
-// GitHub is conditional on a repository remote and stays outside the six
-// default screens, so the combined flow gives it no contradictory counter.
+// GitHub is conditional on a repository remote and stays outside the three
+// default steps, so the combined flow gives it no contradictory counter.
 func initGitHubStepTitle(opts initOptions) string {
 	if opts.Combined {
 		return "GitHub (facultatif)"
@@ -1155,7 +1143,7 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 			emptySkillsConfirmed = true
 		}
 		if showStepLines && !step5Printed {
-			fmt.Printf("[5/6] Skills : %s ✅\n", formatInitSelectionSummary(answers.Skills, "aucune"))
+			fmt.Printf("[3/3] Skills : %s ✅\n", formatInitSelectionSummary(answers.Skills, "aucune"))
 			step5Printed = true
 		}
 		// The GitHub step is a distinct screen, not a field of the main

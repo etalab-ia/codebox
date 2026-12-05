@@ -2788,6 +2788,9 @@ func TestInitStepPrefixCounters(t *testing.T) {
 	}
 	assertBeginner("displayed root", displayed)
 	assertBeginner("explicit root", initOptions{Set: map[string]bool{"root": true}})
+	if got := initSkillsStepTitle(initOptions{Combined: true, Set: map[string]bool{}}); got != "[3/3] " {
+		t.Errorf("combined skills prefix = %q, want [3/3] ", got)
+	}
 	for _, field := range []string{"runtime", "github", "model", "skills", "mcps"} {
 		expert := initOptions{Set: map[string]bool{field: true}}
 		if got := initSkillsStepTitle(expert); got != "" {
