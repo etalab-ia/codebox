@@ -112,10 +112,6 @@ type InitWizard struct {
 	// VerifySkills checks that each selected skill has a valid cached artifact.
 	// Nil selects the normal verified-cache loader.
 	VerifySkills func([]string, map[string]SkillLock) error
-	// ProbeRemoteMCP probes a selected remote connector for the review
-	// screen. Nil selects the production MCP initialize handshake; a probe
-	// failure becomes a review warning, not an error.
-	ProbeRemoteMCP func(context.Context, MCPConnector) error
 	// ResolveDefaultModel returns the model reference that applies when the
 	// user keeps the setup default (empty model answer). Nil uses the embedded
 	// default, keeping the pure planner free of host state (#312).
@@ -179,9 +175,7 @@ type InitPlan struct {
 	InstructionsAfter   string
 	InstructionsExisted bool
 	InstructionsChanged bool
-	// MCPChecks and FileChanges describe the interactive review. A local MCP
-	// has no host endpoint to probe; it is described separately by the review.
-	MCPChecks   []InitMCPCheck
+	// FileChanges describes the interactive review.
 	FileChanges []InitFileChange
 	// DefaultModelName is the display name of the model that applies when no
 	// model was chosen: the setup default, or the embedded default (#312).
@@ -221,16 +215,6 @@ func (s reviewedFileSnapshot) validateCurrent(fs FS, path string) error {
 		return fmt.Errorf("%s a changé après la revue ; relancez init pour revoir les fichiers actuels avant d'appliquer", path)
 	}
 	return nil
-}
-
-// InitMCPCheck is the result of one remote MCP handshake. Checked is false
-// only when no probe is available, so a missing probe is never shown as a
-// successful connection.
-type InitMCPCheck struct {
-	ID        string
-	Endpoint  string
-	Checked   bool
-	Reachable bool
 }
 
 // InitFileChange is one file Apply will create or update. Local-only skill
@@ -537,30 +521,6 @@ func (w InitWizard) Plan(answers InitAnswers) (InitPlan, error) {
 			return plan, err
 		}
 		plan.Answers.MCPConnectors = connectors
-	}
-	// Check every selected remote MCP for the interactive recap (#168, #171).
-	// A failed handshake stays a warning: it must not prevent the user from
-	// saving a configuration for a temporarily unavailable endpoint.
-	// Withdrawn connectors are deliberately not contacted.
-	for _, connector := range MCPConnectors() {
-		if !containsMCPConnector(plan.Answers.MCPConnectors, connector.ID) {
-			continue
-		}
-		check := InitMCPCheck{ID: connector.ID, Endpoint: connector.Endpoint}
-		probe := w.ProbeRemoteMCP
-		if probe == nil {
-			probe = ProbeRemoteMCPFunc
-		}
-		if probe != nil {
-			check.Checked = true
-			if err := probe(context.Background(), connector); err != nil {
-				plan.Warnings = append(plan.Warnings, fmt.Sprintf(
-					"le test d'accès à %s a échoué : %v", connector.Endpoint, err))
-			} else {
-				check.Reachable = true
-			}
-		}
-		plan.MCPChecks = append(plan.MCPChecks, check)
 	}
 	if answers.SkillsLocalOnlySet {
 		localOnly = answers.SkillsLocalOnly
@@ -922,13 +882,6 @@ func FormatInitReview(plan InitPlan) string {
 			}
 			if choice.Local {
 				fmt.Fprintf(&b, "               %s -> %s\n", choice.ID, choice.Description)
-				continue
-			}
-			for _, connector := range MCPConnectors() {
-				if connector.ID == choice.ID {
-					fmt.Fprintf(&b, "               %s -> %s (%s; auth: %s)\n", connector.Name, connector.Endpoint, connector.Transport, connector.Credential)
-					break
-				}
 			}
 		}
 	}
