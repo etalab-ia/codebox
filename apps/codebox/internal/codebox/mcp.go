@@ -1,7 +1,6 @@
 package codebox
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -74,22 +73,6 @@ const MCPStepTitle = "[4/5] MCP (facultatif)"
 // title. The line wizard and the huh form both render it (#168 texts, QA
 // #301 bloquant 2), so the two renders cannot diverge again.
 const MCPStepIntro = "Un MCP donne à l'agent l'accès à un service ou à un outil."
-
-// ProbeRemoteMCPFunc probes a remote connector with an MCP initialize
-// handshake. The init wizard uses it for the review screen's reachability
-// line; nil skips the probe (offline runs, tests). It returns nil when the
-// endpoint answered the handshake, a descriptive error otherwise.
-var ProbeRemoteMCPFunc = func(ctx context.Context, connector MCPConnector) error {
-	health := ProbeRemoteMCP(ctx, nil, connector)
-	// MCPConfigured is only the initial state of a probe; a handshake that
-	// succeeded always ends at MCPVerified. Every other terminal state
-	// (offline, authentication-required, access-denied, drift) is a failure
-	// worth showing on the review screen.
-	if health.State != MCPVerified {
-		return fmt.Errorf("%s (%s)", health.State, health.Detail)
-	}
-	return nil
-}
 
 var mcpCatalogue = map[string]MCPConnector{
 	"data-gouv": {
