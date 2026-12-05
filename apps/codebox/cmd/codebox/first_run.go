@@ -177,9 +177,6 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		if err := w.SaveSettings(saveDefault, saveList, saveModels, resolvedMachineProviders); err != nil {
 			return 1, err
 		}
-		if err := firstRunSaveIdentity(w, &j, fs, stateDir); err != nil {
-			return 1, err
-		}
 	}
 
 	activeModel := opts.Model
@@ -566,41 +563,4 @@ func mergeFirstRunMachineProvidersWithOptions(selected []codebox.InferenceProvid
 
 func firstRunProviderKeyScreenHeader(provider codebox.InferenceProvider, fallback bool) string {
 	return strings.Replace(providerKeyScreenHeader(provider, fallback), "[1/3]", "[2/6]", 1)
-}
-
-func firstRunSaveIdentity(w codebox.SetupWizard, j *codebox.SetupJournal, fs codebox.FS, stateDir string) error {
-	name, email := j.GitName, j.GitEmail
-	if us, ok := currentUserSettings(); ok {
-		if name == "" {
-			name = us.GitName
-		}
-		if email == "" {
-			email = us.GitEmail
-		}
-	}
-	hostName, hostEmail := hostGitIdentityFn()
-	if name == "" {
-		name = hostName
-	}
-	if email == "" {
-		email = hostEmail
-	}
-	var fields []huh.Field
-	if strings.TrimSpace(name) == "" {
-		fields = append(fields, huh.NewInput().Title("Prénom et nom").Value(&name))
-	}
-	if strings.TrimSpace(email) == "" {
-		fields = append(fields, huh.NewInput().Title("Adresse e-mail").Value(&email))
-	}
-	if err := runSetupIdentityForm(fields); err != nil {
-		return err
-	}
-	if strings.TrimSpace(name) == "" || strings.TrimSpace(email) == "" {
-		return fmt.Errorf("le nom et l'adresse e-mail sont nécessaires pour signer les commits")
-	}
-	if err := w.SaveIdentity(strings.TrimSpace(name), strings.TrimSpace(email)); err != nil {
-		return err
-	}
-	j.GitName, j.GitEmail = strings.TrimSpace(name), strings.TrimSpace(email)
-	return codebox.WriteSetupJournal(fs, stateDir, *j)
 }
