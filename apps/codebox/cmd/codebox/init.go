@@ -55,15 +55,6 @@ func initCmd(args []string) (int, error) {
 		// interactive flow itself is Huh-only; scripts use flags and --yes.
 		in := bufio.NewReaderSize(os.Stdin, 1)
 		if projectManifestExistsAt(opts.Root) {
-			if opts.Advanced && !opts.Replace {
-				// Interactive `codebox init --advanced` on an already-configured
-				// project opens the expert settings screen directly and saves the
-				// updated manifest instead of repeating the 6 screens and failing
-				// before the expert screen (#506).
-				opts.Replace = true
-				opts.AdvancedOnly = true
-				return initRun(opts, in, tty)
-			}
 			if !opts.Replace {
 				replace, err := confirmInitReplaceFn(opts.Root)
 				if err != nil {
@@ -203,8 +194,6 @@ et les fichiers ignorés par git ne sont pas copiés.
   4. GitHub (facultatif) : autoriser l'agent à proposer ses modifications sur ce repo.
 
 Les réglages techniques (ressources, isolation…) ont des valeurs par défaut.
-Les autres types de sandbox et le partage du dossier qu'ils impliquent
-sont expliqués dans les réglages avancés.
 
 La configuration est enregistrée à la fin de ces étapes, puis le projet démarre.
 Appuyez sur Entrée pour commencer, ou sur Ctrl+C pour quitter.
@@ -233,13 +222,6 @@ type initOptions struct {
 	SkillsLocalOnly bool
 	Replace         bool
 	Yes             bool
-	// Advanced opens the expert settings screen once, after the wizard's
-	// questions and before the configuration is applied (#333). It has no
-	// effect on non-interactive runs.
-	Advanced bool
-	// AdvancedOnly skips the standard wizard screens and opens the expert
-	// settings directly when reconfiguring an existing project (#506).
-	AdvancedOnly bool
 	// Combined selects the approved six-screen first-run defaults. It changes
 	// presentation only; planning, application and trust checks stay shared.
 	Combined bool
@@ -281,8 +263,6 @@ func parseInitArgs(args []string) (initOptions, error) {
 			opts.Replace = true
 		case a == "--yes" || a == "-y":
 			opts.Yes = true
-		case a == "--advanced":
-			opts.Advanced = true
 		case a == "--github":
 			opts.GitHub, opts.Set["github"] = true, true
 		case a == "--skill":
@@ -469,10 +449,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 				var err error
 				defaultModel, err = firstRunDefaultModel(answers.Root, providers)
 				if err != nil {
-					if !opts.Advanced || !tty || opts.Yes {
-						return 1, err
-					}
-					fmt.Fprintf(os.Stderr, "Attention : %v\n", err)
+					return 1, err
 				}
 			}
 			if defaultModel != "" {
@@ -490,7 +467,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 	// configured, not of whatever directory the caller happens to run from,
 	// and it resolves the root the same way the engine will (a path inside a
 	// worktree refers to the worktree's manifest).
-	conciseCombined := opts.Combined && !opts.Advanced && tty && !opts.Yes
+	conciseCombined := opts.Combined && tty && !opts.Yes
 	wizardHostResources := codebox.HostResources{}
 	wizard := codebox.InitWizard{
 		HostResources: &wizardHostResources,
@@ -557,10 +534,8 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 	// The wizard applies the configuration as soon as its questions pass
 	// (#333): there is no confirmation screen. askQuestions gates the
 	// default-path questions; only the GitHub re-probe below reopens them.
-	askQuestions := !opts.AdvancedOnly
+	askQuestions := true
 	interactiveReview := tty && !opts.Yes
-	// --advanced opens the expert settings once, after the questions (#333).
-	advancedDone := !opts.Advanced
 	for {
 		useHuh := tty && !opts.Yes && wizardHuhFn()
 		if tty && !opts.Yes && askQuestions {
@@ -667,27 +642,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		if err != nil {
 			return 1, err
 		}
-		if tty && !opts.Yes && !advancedDone {
-			// --advanced opens the expert settings once, before any manifest
-			// replacement check or write (#333, #506).
-			advancedDone = true
-			askQuestions = false
-			answers.Advanced = true
-			if useHuh {
-				answers, err = askInitAdvancedHuh(opts, answers)
-			} else {
-				if _, readErr := in.Peek(1); readErr != nil {
-					return 1, fmt.Errorf("aucune réponse ; rien n'a été enregistré : %w", readErr)
-				}
-				answers, err = askInitAdvancedLine(in, opts, answers)
-			}
-			if err != nil {
-				return 1, err
-			}
-			continue
-		}
-		allowReplace := opts.Replace || (tty && !opts.Yes && opts.Advanced)
-		if plan.ExistingManifest != nil && !allowReplace {
+		if plan.ExistingManifest != nil && !opts.Replace {
 			return 1, fmt.Errorf("%s existe déjà ; relancez avec --replace pour le remplacer, ou modifiez-le directement", plan.ManifestPath)
 		}
 		// Interactive runs apply directly and print no recap (#614);
@@ -747,8 +702,7 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 	if plan.Answers.Model != "" && codebox.ModelRefProvider(plan.Answers.Model) == codebox.ProviderLocal && !hasLocalProvider {
 		return 1, fmt.Errorf("le modèle %q exige un serveur local (--local-server)", plan.Answers.Model)
 	}
-	allowReplace := opts.Replace || (tty && !opts.Yes && opts.Advanced)
-	if err := wizard.Apply(plan, allowReplace); err != nil {
+	if err := wizard.Apply(plan, opts.Replace); err != nil {
 		if revokeContext7 {
 			return 1, fmt.Errorf("la configuration du projet n'a pas été écrite ; l'autorisation Context7 a été révoquée : %w", err)
 		}
@@ -1425,7 +1379,7 @@ func askVMStepLine(in *bufio.Reader, opts initOptions, answers codebox.InitAnswe
 // supply, showing the value that will be used if the answer is empty — which
 // is the flag's value when one was given, not the engine default. The expert
 // settings (isolation, resources, credential reference) are not asked here:
-// they open with --advanced (#333).
+// they open only when an inherited setting must be repaired.
 func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAnswers) (codebox.InitAnswers, error) {
 	fmt.Println("codebox init — configuration du projet")
 	fmt.Println()
@@ -1666,7 +1620,7 @@ func askInitQuestions(in *bufio.Reader, opts initOptions, answers codebox.InitAn
 }
 
 // askInitAdvancedLine is the line-wizard half of the expert settings screen
-// (#333): isolation and guest resources, opened with --advanced. A bad value
+// (#333): isolation and guest resources, opened to repair an inherited setting. A bad value
 // re-asks the question instead of aborting, so a typo never loses the answers
 // already given. Blank keeps the current value; `default` resets to the
 // built-in default.
@@ -2315,7 +2269,6 @@ Options :
   --local-server <val>    serveur local OpenAI-compatible (Microsandbox uniquement) :
                           'auto' (ports 11434, 1234, 8080), un port, http://localhost:<port>/v1
                           ou 'none' pour le retirer du projet et de ce poste
-  --advanced              ouvrir les réglages avancés (modèle, serveur local, ressources)
   --cpus <n>              processeurs de la sandbox (maximum : la capacité détectée du poste)
   --memory-mb <size>      mémoire de la sandbox en MiB ou GiB (ex. 4096, 4G, 2.5G ; maximum : la RAM détectée du poste)
   --credential-ref <ref>  référence d'identifiant Albert du projet (par défaut : la référence globale)

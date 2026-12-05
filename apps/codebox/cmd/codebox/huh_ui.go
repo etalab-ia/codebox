@@ -999,7 +999,7 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 	// The form runs in a loop: when the user changes the project root, the
 	// answers are reseeded from the target project's manifest (matching
 	// the line wizard) and the form reopens with the reseeded defaults.
-	showStepLines := opts.Combined && !opts.Advanced
+	showStepLines := opts.Combined
 	step5Printed := false
 	for {
 		// The harness and VM steps (non-combined only) open the wizard (#333):

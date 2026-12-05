@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 	"context"
 	"errors"
@@ -77,8 +76,6 @@ func TestPrintInitIntroShowsProjectAndSteps(t *testing.T) {
 		"Dossier : " + root,
 		"Microsandbox (recommandé) travaille sur une copie filtrée",
 		"vos fichiers .env",
-		"Les autres types de sandbox",
-		"réglages avancés.",
 		"1. Agent",
 		"2. Sandbox",
 		"3. Skills (facultatif)",
@@ -1171,8 +1168,8 @@ func TestInitPartialWizardKeepsSuppliedAnswers(t *testing.T) {
 // TestInitInteractiveUsesDefaultsOnEmptyAnswers pins that pressing enter
 // through the questions is a valid path: every question has a default, and the
 // engine's defaults are what get written. The expert settings (runtime,
-// isolation, resources) are not part of this path at all: they open with
-// --advanced (#333), and the answers apply without a review screen.
+// isolation, resources) are not part of the questions (#333), and the answers
+// apply without a review screen.
 func TestInitInteractiveUsesDefaultsOnEmptyAnswers(t *testing.T) {
 	root := initTestProject(t)
 	stubProjectSkills(t)
@@ -1201,47 +1198,6 @@ func TestInitInteractiveUsesDefaultsOnEmptyAnswers(t *testing.T) {
 	}
 	if len(pm.MCPConnectors) != 0 {
 		t.Fatalf("a fresh project must have no MCP, got %v", pm.MCPConnectors)
-	}
-}
-
-// TestInitAdvancedFlagOpensExpertSettings pins the #333 entry point: --advanced
-// opens the expert settings (isolation, resources, models) after the questions,
-// and the edited values apply directly, without a review screen.
-func TestInitAdvancedFlagOpensExpertSettings(t *testing.T) {
-	root := initTestProject(t)
-	stubProjectSkills(t)
-	stubInitSkillResolver(t)
-	originalCatalogue := projectSkillCatalogueFn
-	projectSkillCatalogueFn = func(context.Context) ([]codebox.ProjectSkill, error) {
-		return initSkillFixtureCatalogue(), nil
-	}
-	t.Cleanup(func() { projectSkillCatalogueFn = originalCatalogue })
-	stubCatalogueCheck(t, func(string, string) (string, error) { return "", nil })
-	originalHostResources := detectHostResourcesFn
-	detectHostResourcesFn = func() (codebox.HostResources, error) {
-		return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
-	}
-	originalInstallHint := runtimeInstallHintFn
-	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
-	t.Cleanup(func() { detectHostResourcesFn = originalHostResources; runtimeInstallHintFn = originalInstallHint })
-	input := strings.Join([]string{
-		"", "microsandbox", "", "projet", "n", // harness, VM, skills, storage, GitHub
-		"backend", "3", "2048", // isolation, cpus, memory
-		"qwen3-coder", // main-model override
-	}, "\n") + "\n"
-	code, err := initRun(initOptions{Root: root, Advanced: true, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader(input)), true)
-	if code != 0 || err != nil {
-		t.Fatalf("initRun: code=%d err=%v", code, err)
-	}
-	manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if manifest.Runtime != "microsandbox" || manifest.Isolation != "backend" || manifest.CPUs != 3 || manifest.MemoryMB != 2048 || len(manifest.MCPConnectors) != 0 {
-		t.Fatalf("the advanced settings must reach the manifest: %+v", manifest)
-	}
-	if manifest.Model != "albert/qwen3-coder" || manifest.CredentialRef != "" {
-		t.Fatalf("main model must be configurable; credential reference remains CLI-only: %+v", manifest)
 	}
 }
 
@@ -1359,13 +1315,9 @@ func TestInitInvalidInheritedSettingsStillRejectNonInteractiveAndEOF(t *testing.
 // TestInitAdvancedLineWarnsOnSharedFolderRuntime pins two #170 acceptance
 // points on the line path: picking agent-vm displays the shared-folder
 // consequence, and a runtime that is not installed is flagged with the command
-// that installs it.
+// that installs it. It exercises the expert line screen directly (the repair
+// path is its only live caller).
 func TestInitAdvancedLineWarnsOnSharedFolderRuntime(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("agent-vm is not a supported Windows runtime")
-	}
-	root := initTestProject(t)
-	stubProjectSkills(t)
 	originalInstallHint := runtimeInstallHintFn
 	runtimeInstallHintFn = func(rt codebox.Runtime) (bool, string) {
 		if rt == codebox.RuntimeAgentVM {
@@ -1374,28 +1326,20 @@ func TestInitAdvancedLineWarnsOnSharedFolderRuntime(t *testing.T) {
 		return true, ""
 	}
 	t.Cleanup(func() { runtimeInstallHintFn = originalInstallHint })
-	// root, harness, VM=agent-vm, skills, storage, GitHub, then --advanced
-	// opens once: isolation, cpus, memory, model, small model. The run applies
-	// without a review.
-	input := strings.Join([]string{root, "", "agent-vm", "", "y", "", "", "", "", "", "", ""}, "\n") + "\n"
+	opts := initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384,
+		Set: map[string]bool{"isolation": true, "cpus": true, "memory-mb": true, "model": true}}
+	var err error
 	out := captureStdout(t, func() {
-		code, err := initRun(initOptions{Advanced: true, Set: map[string]bool{}}, bufio.NewReader(strings.NewReader(input)), true)
-		if code != 0 || err != nil {
-			t.Fatalf("initRun: code=%d err=%v", code, err)
-		}
+		_, err = askInitAdvancedLine(bufio.NewReader(strings.NewReader("")), opts, codebox.InitAnswers{Runtime: codebox.RuntimeAgentVM})
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(out, "l'agent voit tous les fichiers du projet, y compris .env") {
 		t.Fatalf("the shared-folder consequence must be displayed: %q", out)
 	}
 	if !strings.Contains(out, "n'est pas installé") || !strings.Contains(out, "brew install lima") {
 		t.Fatalf("an uninstalled runtime must name its install command: %q", out)
-	}
-	manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if manifest.Runtime != "agent-vm" {
-		t.Fatalf("runtime = %q, want agent-vm", manifest.Runtime)
 	}
 }
 
@@ -1880,77 +1824,6 @@ func TestInitOnExistingProjectConfirmsBeforeRunningWizard(t *testing.T) {
 	})
 }
 
-func TestInitAdvancedOnExistingProjectOpensExpertSettingsDirectly(t *testing.T) {
-	setupTestEnv(t)
-	root := initTestProject(t)
-	stubInitSkillResolver(t)
-	stubCatalogueCheck(t, func(string, string) (string, error) { return "", nil })
-	initial := codebox.ProjectManifest{
-		SchemaVersion: 8,
-		Runtime:       string(codebox.RuntimeMicrosandbox),
-		Isolation:     string(codebox.IsolationFull),
-		Harness:       string(codebox.HarnessOpenCode),
-		Model:         "albert/deepseek-v4-flash",
-		Models:        []string{"deepseek-ai/DeepSeek-V4-Flash-0731", "openai/gpt-oss-120b"},
-		CPUs:          2,
-	}
-	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), initial); err != nil {
-		t.Fatal(err)
-	}
-	origTTY, origStdoutTTY, origHuh, origCombined, origAdv, origHost := initTTYFn, initStdoutTTYFn, wizardHuhFn, combinedFirstRunFn, runInitAdvancedForm, detectHostResourcesFn
-	t.Cleanup(func() {
-		initTTYFn, initStdoutTTYFn, wizardHuhFn, combinedFirstRunFn, runInitAdvancedForm, detectHostResourcesFn = origTTY, origStdoutTTY, origHuh, origCombined, origAdv, origHost
-	})
-	initTTYFn = func() bool { return true }
-	initStdoutTTYFn = func() bool { return true }
-	wizardHuhFn = func() bool { return true }
-	detectHostResourcesFn = func() (codebox.HostResources, error) {
-		return codebox.HostResources{CPUs: 8, MemoryMB: 16384}, nil
-	}
-	combinedFirstRunFn = func(initOptions, *bufio.Reader) (int, error) {
-		t.Fatal("interactive init --advanced on an existing project must not repeat the 6-screen first-run wizard")
-		return 1, nil
-	}
-	calls := 0
-	runInitAdvancedForm = func(form *huh.Form) (bool, error) {
-		calls++
-		field := form.GetFocusedField()
-		field.Focus()
-		switch calls {
-		case 1:
-			// Option 0: isolation, Option 1: cpus.
-			field.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-			field.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		case 2:
-			// Clear seeded "2" and enter "4".
-			field.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
-			field.Update(tea.KeyPressMsg{Code: '4', Text: "4"})
-		case 3:
-			return true, nil
-		default:
-			t.Fatal("unexpected extra advanced form")
-		}
-		return false, nil
-	}
-	code, err := initCmd([]string{"--advanced", "--root", root})
-	if err != nil || code != 0 {
-		t.Fatalf("interactive init --advanced on existing project failed: code=%d err=%v", code, err)
-	}
-	if calls != 3 {
-		t.Fatalf("advanced form calls = %d, want 3", calls)
-	}
-	updated, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if updated.CPUs != 4 {
-		t.Fatalf("updated CPUs = %d, want 4", updated.CPUs)
-	}
-	if updated.Model != initial.Model || len(updated.Models) != len(initial.Models) {
-		t.Fatalf("existing model settings were not preserved: %+v", updated)
-	}
-}
-
 // TestInitHelpNeedsNoTerminal pins that the help path is answered without a
 // prompt, since it is the one thing a user reaches for when the questions are
 // unclear.
@@ -2089,6 +1962,15 @@ func TestParseInitArgsRejectsAFlagAsValue(t *testing.T) {
 	}
 }
 
+// TestParseInitArgsRejectsAdvanced pins that the withdrawn advanced-settings
+// flag is now an unknown option (#657).
+func TestParseInitArgsRejectsAdvanced(t *testing.T) {
+	_, err := parseInitArgs([]string{`--advanced`})
+	if err == nil || !strings.Contains(err.Error(), "option inconnue") {
+		t.Fatalf("error = %v, want an unknown-option error", err)
+	}
+}
+
 // TestInitStopsOnAModelTheCatalogueDoesNotList pins both halves of the model
 // rule at the CLI level: a listing that does not contain the model stops the
 // setup (the answer must change), while an unreachable catalogue only warns.
@@ -2130,30 +2012,25 @@ func TestInitStopsOnAModelTheCatalogueDoesNotList(t *testing.T) {
 // 0 is an out-of-range value — and the screen re-asks instead of aborting,
 // so a typo never loses the answers already given.
 func TestInitRejectsATypedZero(t *testing.T) {
-	root := initTestProject(t)
-	stubProjectSkills(t)
 	originalInstallHint := runtimeInstallHintFn
 	runtimeInstallHintFn = func(codebox.Runtime) (bool, string) { return true, "" }
 	t.Cleanup(func() { runtimeInstallHintFn = originalInstallHint })
-	// root, harness, VM, skills, no-skill confirmation, storage, MCPs, GitHub,
-	// then --advanced opens once: isolation, cpus "0" rejected then a kept
-	// default, memory, main model, small model.
-	input := strings.Join([]string{
-		"", "", "", "y", "", "", // harness, VM, skills, no-skill confirmation, storage, GitHub
-		"", "0", "", "", "", "", // isolation, cpus "0" rejected then kept default, memory, main model, small model
-	}, "\n") + "\n"
+	opts := initOptions{hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 16384,
+		Set: map[string]bool{"isolation": true, "memory-mb": true, "model": true}}
+	var answers codebox.InitAnswers
+	var err error
 	out := captureStdout(t, func() {
-		_, _ = initRun(initOptions{Advanced: true, Set: map[string]bool{"root": true}, Root: root}, bufio.NewReader(strings.NewReader(input)), true)
+		// cpus "0" rejected, then Enter keeps the implicit default.
+		answers, err = askInitAdvancedLine(bufio.NewReader(strings.NewReader("0\n\n")), opts, codebox.InitAnswers{})
 	})
+	if err != nil {
+		t.Fatalf("the screen must not abort on a typed 0: %v", err)
+	}
 	if !strings.Contains(out, "Au moins 1 processeur.") {
 		t.Fatalf("a typed 0 must be rejected in the advanced screen without leaving it: %q", out)
 	}
-	pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
-	if err != nil {
-		t.Fatalf("the run must apply once the advanced screen keeps its default: %v", err)
-	}
-	if pm.CPUs != 0 {
-		t.Fatalf("a rejected 0 must leave the implicit default, got %d CPUs", pm.CPUs)
+	if answers.CPUs != 0 {
+		t.Fatalf("a rejected 0 must leave the implicit default, got %d CPUs", answers.CPUs)
 	}
 }
 
@@ -2535,41 +2412,6 @@ func TestInitReopensQuestionsWhenGitHubChangesBeforeWriting(t *testing.T) {
 	}
 }
 
-func TestInitReopensGitHubAfterAdvancedEdit(t *testing.T) {
-	root := initTestProject(t)
-	originalProbe, originalApprove := githubInitProbeFn, approveGitHubForProjectFn
-	t.Cleanup(func() { githubInitProbeFn, approveGitHubForProjectFn = originalProbe, originalApprove })
-	probes := 0
-	githubInitProbeFn = func(string) codebox.GitHubProjectStatus {
-		probes++
-		if probes > 4 {
-			t.Fatal("GitHub retry did not return to the questions")
-		}
-		rights := codebox.GitHubRepoRightsOK
-		if probes > 2 {
-			rights = codebox.GitHubRepoRightsInvalid
-		}
-		return codebox.GitHubProjectStatus{Remote: codebox.GitHubRemote{URL: "https://github.com/owner/repo.git", Repo: "owner/repo"}, HasOrigin: true, HasToken: true, Login: "owner", Rights: rights}
-	}
-	approveGitHubForProjectFn = func(string) error { t.Fatal("revoked credential must not be approved"); return nil }
-	// Harness and VM defaults, GitHub yes, then --advanced opens once
-	// (isolation, CPU=3, memory, model, small model). The re-check then reopens
-	// the questions (harness and VM again, no approval) and the run applies.
-	input := "\n\no\n\n3\n\n\n\n\n\nc\n"
-	opts := initOptions{Root: root, Advanced: true, Set: map[string]bool{"root": true, "skills": true, "skills-storage": true, "mcps": true}}
-	code, err := initRun(opts, bufio.NewReader(strings.NewReader(input)), true)
-	if err != nil || code != 0 {
-		t.Fatalf("GitHub retry after advanced failed: code=%d err=%v", code, err)
-	}
-	got, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
-	if err != nil || got.CPUs != 3 {
-		t.Fatalf("advanced edit lost during GitHub retry: %+v, %v", got, err)
-	}
-	if probes != 4 {
-		t.Fatalf("expected initial step, two checks and reopened GitHub, got %d probes", probes)
-	}
-}
-
 // TestInitGitHubStepExplainsUnsupportedRuntime pins the #155 class of failure on
 // the runtime axis: the GitHub workflow needs Microsandbox, so choosing
 // agent-vm and then approving it used to fail only at the end, discarding every
@@ -2742,7 +2584,7 @@ func TestGitHubRightsMessageCoversEveryCause(t *testing.T) {
 }
 
 // TestInitIntroOmitsLegacyRuntimes: the default intro presents Microsandbox
-// only; agent-vm stays explained in the advanced settings (#312).
+// only, and no longer points at the removed advanced settings (#312, #657).
 func TestInitIntroOmitsLegacyRuntimes(t *testing.T) {
 	out := captureStdout(t, func() {
 		if !printInitIntro(t.TempDir(), bufio.NewReader(strings.NewReader("\n"))) {
@@ -2754,8 +2596,8 @@ func TestInitIntroOmitsLegacyRuntimes(t *testing.T) {
 			t.Errorf("the default intro must not name %s:\n%s", unwanted, out)
 		}
 	}
-	if !strings.Contains(out, "réglages avancés") {
-		t.Errorf("the intro must point at the advanced settings for the other runtimes:\n%s", out)
+	if strings.Contains(out, "réglages avancés") {
+		t.Errorf("the intro must not point at the removed advanced settings (#657):\n%s", out)
 	}
 	if !strings.Contains(out, ".env") {
 		t.Errorf("the .env filtering note must stay in the intro:\n%s", out)
@@ -2942,7 +2784,6 @@ func TestInteractiveInitPrintsNoRecap(t *testing.T) {
 	opts := initOptions{
 		Root:      root,
 		Combined:  true,
-		Advanced:  true,
 		Model:     "albert/deepseek-v4-flash",
 		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
 		Set:       map[string]bool{"root": true, "providers": true, "model": true},

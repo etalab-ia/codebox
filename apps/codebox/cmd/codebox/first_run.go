@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -118,10 +117,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	if !opts.Set["model"] {
 		defaultModel, defaultErr := firstRunDefaultModel(opts.Root, defaultProviders)
 		if defaultErr != nil {
-			if !opts.Advanced {
-				return 1, defaultErr
-			}
-			fmt.Fprintf(os.Stderr, "Attention : %v\n", defaultErr)
+			return 1, defaultErr
 		} else if providersCollected {
 			currentModels := firstRunModelDefaults(opts.Root, defaultProviders)
 			reuseSavedModels := !anyKeyAdded && !opts.Replace && len(currentModels) > 0 && providersHaveSavedModels(defaultProviders, currentModels)
@@ -132,13 +128,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 			} else {
 				chosenModels, chosenDefault, pickErr := firstRunChooseModelsFn(defaultProviders, currentModels, defaultModel)
 				if pickErr != nil {
-					if errors.Is(pickErr, huh.ErrUserAborted) {
-						return 1, pickErr
-					}
-					if !opts.Advanced {
-						return 1, pickErr
-					}
-					fmt.Fprintf(os.Stderr, "Attention : %v\n", pickErr)
+					return 1, pickErr
 				} else {
 					opts.Models = chosenModels
 					opts.Set["models"] = true
@@ -496,10 +486,10 @@ func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (s
 		}
 		models, err := setupProviderCatalogueFn(provider)
 		if err != nil {
-			return "", fmt.Errorf("aucun modèle par défaut n'a pu être résolu pour %s : son catalogue est indisponible (%w) ; relancez le parcours ou choisissez un modèle avec 'codebox init --advanced'", provider.Name, err)
+			return "", fmt.Errorf("aucun modèle par défaut n'a pu être résolu pour %s : son catalogue est indisponible (%w) ; relancez le parcours ou choisissez un modèle avec --model", provider.Name, err)
 		}
 		if len(models) == 0 {
-			return "", fmt.Errorf("aucun modèle n'est disponible sur %s ; choisissez un modèle avec 'codebox init --advanced'", provider.Name)
+			return "", fmt.Errorf("aucun modèle n'est disponible sur %s ; choisissez un modèle avec --model", provider.Name)
 		}
 		for _, model := range models {
 			if provider.Kind == codebox.ProviderMistral && model.ID == "mistral-large-latest" {
@@ -512,9 +502,9 @@ func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (s
 			}
 			return codebox.ProviderModelRef(provider.Kind, model.ID), nil
 		}
-		return "", fmt.Errorf("aucun modèle de conversation vérifiable n'est disponible sur %s ; indiquez un modèle explicite avec --model ou 'codebox init --advanced'", provider.Name)
+		return "", fmt.Errorf("aucun modèle de conversation vérifiable n'est disponible sur %s ; indiquez un modèle explicite avec --model", provider.Name)
 	}
-	return "", fmt.Errorf("aucun modèle par défaut n'est disponible pour la plateforme choisie ; choisissez un modèle avec 'codebox init --advanced'")
+	return "", fmt.Errorf("aucun modèle par défaut n'est disponible pour la plateforme choisie ; choisissez un modèle avec --model")
 }
 
 // mergeFirstRunMachineProviders updates the selected provider connections while

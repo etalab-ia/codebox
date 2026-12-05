@@ -878,7 +878,7 @@ var probeLocalModelServerFn = func(ctx context.Context, baseURL string) ([]strin
 }
 
 func localModelServerUnreachableMessage(p codebox.InferenceProvider) string {
-	return fmt.Sprintf("le serveur de modèles local %s (%s) ne répond pas ; démarrez-le pour utiliser les modèles locaux ou retirez-le avec 'codebox init --advanced' ou 'codebox init --replace --local-server aucun --yes'", p.Name, p.BaseURL)
+	return fmt.Sprintf("le serveur de modèles local %s (%s) ne répond pas ; démarrez-le pour utiliser les modèles locaux, changez-le avec 'codebox init --local-server <port|URL>' ou retirez-le avec 'codebox init --replace --local-server aucun --yes'", p.Name, p.BaseURL)
 }
 
 func warnIfLocalModelServerUnreachable(providers []codebox.InferenceProvider, launch *codebox.LaunchUX) {
