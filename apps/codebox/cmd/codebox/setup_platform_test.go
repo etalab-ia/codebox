@@ -252,7 +252,7 @@ func TestConfirmResumePlatformsHuhAbortCancelsInFrench(t *testing.T) {
 	if !errors.Is(err, errSetupCancelled) {
 		t.Fatalf("abort must cancel setup, got %v", err)
 	}
-	if !strings.Contains(err.Error(), "setup annulé") || !strings.Contains(err.Error(), "codebox setup") {
+	if !strings.Contains(err.Error(), "setup annulé") || !strings.Contains(err.Error(), "relancez 'codebox' pour reprendre") || strings.Contains(err.Error(), "codebox setup") {
 		t.Fatalf("cancellation must be French and point at the resume command: %v", err)
 	}
 }

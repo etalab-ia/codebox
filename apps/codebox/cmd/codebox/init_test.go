@@ -142,7 +142,7 @@ func TestInitSetupOfferRunsSetupBeforeContinuing(t *testing.T) {
 	if !setupCalled {
 		t.Fatal("missing global configuration must run setup before the project wizard")
 	}
-	if !strings.Contains(out, "Lancer 'codebox setup' d'abord ? [O/n]") || strings.Contains(out, "[Y/n]") {
+	if !strings.Contains(out, "Configurer ce poste d'abord ? [O/n]") || strings.Contains(out, "[Y/n]") || strings.Contains(out, "codebox setup") {
 		t.Fatalf("setup offer must use French [O/n] prompt, got: %q", out)
 	}
 }
@@ -164,7 +164,7 @@ func TestInitSetupOfferCanBeDeclinedWithoutError(t *testing.T) {
 			t.Fatalf("declined setup = %v, %d, %v; want clean stop", proceed, code, err)
 		}
 	})
-	if !strings.Contains(out, "Vous pourrez lancer 'codebox setup'") {
+	if !strings.Contains(out, "Vous pourrez relancer 'codebox' dans le dossier du projet.") || strings.Contains(out, "codebox setup") {
 		t.Fatalf("decline guidance missing: %q", out)
 	}
 }
