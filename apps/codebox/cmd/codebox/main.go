@@ -55,9 +55,6 @@ func run(args []string) (int, error) {
 	if parsed.action == "config" {
 		return configCmd(parsed)
 	}
-	if parsed.action == "secrets" {
-		return secretsCmd(parsed.secretsArgs)
-	}
 	// auth runs before any config load: credential operations must not
 	// depend on a workspace, a .env or a resolved runtime.
 	if parsed.action == "auth" {
@@ -589,7 +586,6 @@ type parsedArgs struct {
 	trustArgs []string
 	// workspaceArgs holds the words after the workspace command.
 	workspaceArgs []string
-	secretsArgs   []string
 	// initArgs holds the words after the init command.
 	initArgs []string
 	// setupArgs holds the words after the setup command.
@@ -735,11 +731,6 @@ func parseArgs(args []string) (parsedArgs, error) {
 			actionSet = true
 			// Everything after the config command belongs to it.
 			p.configArgs = args[i+1:]
-			return p, nil
-		case a == "secrets" && !actionSet:
-			p.action = "secrets"
-			actionSet = true
-			p.secretsArgs = args[i+1:]
 			return p, nil
 		case a == "auth" && !actionSet:
 			p.action = "auth"

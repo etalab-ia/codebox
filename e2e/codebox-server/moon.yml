@@ -6,7 +6,7 @@ layer: "automation"
 
 project:
   title: "codebox-server e2e"
-  description: "Cross-service smoke test for the gateway binary and the codebox CLI."
+  description: "Cross-service smoke test for the gateway binary."
 
 dependsOn:
   - "codebox"
@@ -19,7 +19,7 @@ fileGroups:
 
 tasks:
   smoke:
-    description: "Build gateway + CLI, verify /healthz and the fail-closed CLI session check."
+    description: "Build the gateway and verify /healthz."
     command:
       - "bash"
       - "run.sh"
