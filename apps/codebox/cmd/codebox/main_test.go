@@ -851,6 +851,23 @@ func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 	}
 }
 
+// TestUsageDoesNotAdvertiseSetup: the reconfiguration wizard stays callable
+// but is no longer advertised by the help (#614).
+func TestUsageDoesNotAdvertiseSetup(t *testing.T) {
+	out := captureStdout(t, func() { usage() })
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "  setup") {
+			t.Errorf("usage() must not list setup, got line %q", line)
+		}
+	}
+	if strings.Contains(out, "codebox setup") {
+		t.Errorf("usage() must not point to 'codebox setup', got:\n%s", out)
+	}
+	if _, err := parseArgs([]string{"setup", "--check-complete"}); err != nil {
+		t.Errorf("setup must stay invocable: %v", err)
+	}
+}
+
 // TestRemovedCommandsAreUnknown checks that commands removed from the CLI
 // are rejected as unknown arguments. Later removal tickets add their command here.
 func TestRemovedCommandsAreUnknown(t *testing.T) {

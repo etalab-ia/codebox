@@ -1730,8 +1730,6 @@ Commandes :
              franchit la frontière, les ré-inclusions par fichier, le
              rafraîchissement et l'export relu (status, sync, allow, deny,
              export). Le dossier du projet sur le poste n'est jamais monté.
-  setup      Configurer le poste : prérequis, identifiants, identité, modèle,
-             puis installer le runtime géré
   version    Afficher l'identité de compilation
   help       Afficher cette aide
 
@@ -1750,7 +1748,7 @@ Sélection du runtime :
 
   Un .env du dossier de travail n'est pas chargé implicitement ; les variables
   exportées le sont toujours. La clé d'API se stocke dans le trousseau avec
-  'codebox setup' ou 'codebox auth add albert'.
+  'codebox auth add albert'.
 
 Isolation :
   --isolation full (défaut) : tout l'agent, interface comprise, tourne dans la
