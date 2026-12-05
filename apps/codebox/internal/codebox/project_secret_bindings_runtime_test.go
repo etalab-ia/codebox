@@ -214,3 +214,58 @@ func TestProjectSecretBindingsRecordSurfacesUnresolvedState(t *testing.T) {
 		t.Fatalf("active profile must survive a revocation: %q", record.Profile)
 	}
 }
+
+// The CLI no longer injects the gateway source or the approval gate (#712).
+// A project whose manifest still declares `secrets`, with no host-local
+// approval, must start: no error, no project binding, and no read of any
+// project-secret value.
+func TestResolveBindingsWithLegacySecretsManifestAndNoApprovalDeliversNothing(t *testing.T) {
+	m := newTestMicrosandbox(t, &fakeMSBClient{})
+	m.cfg.APIKey = ""
+	var readKinds []CredentialKind
+	inner := stubReader("stored")
+	m.credentialRead = func(ctx context.Context, kind CredentialKind, from string) (string, string, error) {
+		readKinds = append(readKinds, kind)
+		return inner(ctx, kind, from)
+	}
+	path := ProjectManifestPath(m.cfg.WorkspaceDir)
+	if err := WriteProjectManifest(DefaultFS, path, ProjectManifest{
+		SchemaVersion: 7,
+		Secrets: &ProjectSecretsManifest{
+			ProjectID: "22222222-2222-4222-8222-222222222222",
+			Bindings:  []ProjectSecretBindingHint{{Component: ".env", Name: "API_KEY", Destinations: []string{"api.example.com"}}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The fixture is real: the runtime's own manifest reader accepts it.
+	loaded, err := ReadProjectManifest(DefaultFS, path)
+	if err != nil || loaded.Secrets == nil || len(loaded.Secrets.Bindings) != 1 {
+		t.Fatalf("legacy secrets manifest must load: %+v, %v", loaded, err)
+	}
+	store := newProjectSecretFakeStore()
+	m.ProjectSecrets = projectSecretFixture(t, m.cfg.WorkspaceDir, m.StateDir, store)
+	baseline := store.getCount()
+	// As the CLI now leaves them: no gateway source, manifest hints or gate.
+	if m.ProjectSecretValues != nil || m.ProjectSecretsManifest != nil || m.ProjectSecretApprovalGate != nil {
+		t.Fatal("test runtime must start without gateway wiring")
+	}
+
+	bindings, err := m.resolveBindings(context.Background())
+	if err != nil {
+		t.Fatalf("a declared secrets block without approval must not reject the start: %v", err)
+	}
+	for _, b := range bindings {
+		if b.Project != nil {
+			t.Fatalf("a manifest hint alone reached the runtime: %+v", b)
+		}
+	}
+	if got := store.getCount() - baseline; got != 0 {
+		t.Fatalf("project-secret values were read %d time(s); want none", got)
+	}
+	for _, kind := range readKinds {
+		if !IsKnownCredentialKind(string(kind)) {
+			t.Fatalf("credentialRead reached a non-provider kind %q", kind)
+		}
+	}
+}
