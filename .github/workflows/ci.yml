@@ -115,7 +115,7 @@ jobs:
           if [ -z "$work_toolchain" ]; then
             work_toolchain="$(sed -n 's/^go \(.*\)$/\1/p' go.work)"
           fi
-          for mod in apps/codebox/go.mod apps/codebox-server/go.mod packages/secrets/go.mod; do
+          for mod in apps/codebox/go.mod; do
             mod_toolchain="$(sed -n 's/^toolchain go\(.*\)$/\1/p' "$mod")"
             if [ -z "$mod_toolchain" ]; then
               mod_toolchain="$(sed -n 's/^go \(.*\)$/\1/p' "$mod")"
@@ -125,18 +125,14 @@ jobs:
           test -n "$proto_go" && test "$proto_go" = "$work_toolchain"
           proto status
           moon sync config-schemas
-          test "$(moon query projects | jq -r '.projects | map(.id) | sort | join(",")')" = "codebox,codebox-server,codebox-server-e2e,secrets"
+          test "$(moon query projects | jq -r '.projects | map(.id) | sort | join(",")')" = "codebox"
           moon query tasks >/dev/null
       - name: Check formatting and vet via Moon
         if: needs.platform-scope.outputs.run_check == 'true'
         run: |
           set -eu
           moon run :fmt-check :vet
-          git diff --exit-code .protolock go.work apps/codebox/go.mod apps/codebox/go.sum apps/codebox-server/go.mod packages/secrets/go.mod
-      - if: needs.platform-scope.outputs.run_check == 'true'
-        run: GOWORK=off go -C packages/secrets test -race ./...
-      - if: needs.platform-scope.outputs.run_check == 'true'
-        run: GOWORK=off go -C apps/codebox-server test -race ./...
+          git diff --exit-code .protolock go.work apps/codebox/go.mod apps/codebox/go.sum
       - if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
         run: go -C apps/codebox test -race ./...
       - name: Test POSIX installer
@@ -145,9 +141,6 @@ jobs:
       - name: Test macOS pre-release smoke runner
         if: needs.platform-scope.outputs.run_check == 'true' && needs.platform-scope.outputs.run_platforms == 'true'
         run: bash apps/codebox/tests/integration/qualification/test-macos-prerelease-smoke.sh
-      - name: Run codebox-server e2e smoke
-        if: needs.platform-scope.outputs.run_check == 'true'
-        run: moon run codebox-server-e2e:smoke
 
   integration-host:
     needs: platform-scope
