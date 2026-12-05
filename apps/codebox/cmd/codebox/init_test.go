@@ -278,6 +278,9 @@ func initTestProject(t *testing.T) string {
 	originalSaveLastSkills := saveLastSkillsFn
 	saveLastSkillsFn = func([]string) error { return nil }
 	t.Cleanup(func() { saveLastSkillsFn = originalSaveLastSkills })
+	originalReuse := reusePreviousSetupFn
+	reusePreviousSetupFn = func(string) (bool, error) { return false, nil }
+	t.Cleanup(func() { reusePreviousSetupFn = originalReuse })
 	originalHostResources := detectHostResourcesFn
 	detectHostResourcesFn = func() (codebox.HostResources, error) {
 		return codebox.HostResources{CPUs: 32, MemoryMB: 262144}, nil
@@ -2874,4 +2877,90 @@ func TestParseInitArgsEqualsForm(t *testing.T) {
 			t.Fatalf("%v must be rejected", args)
 		}
 	}
+}
+
+// TestOfferProjectInitReusesPreviousSetup pins #664: on a machine whose setup
+// is complete, a new project is offered the previous configuration in one
+// question; yes writes the manifest with the remembered skills.
+func TestOfferProjectInitReusesPreviousSetup(t *testing.T) {
+	type result struct {
+		root, description           string
+		asked, combined, configured bool
+	}
+	run := func(t *testing.T, completed, answer bool, lastSkills []string) result {
+		t.Helper()
+		clearLaunchChoiceEnv(t)
+		setupTestEnv(t)
+		var r result
+		r.root = initTestProject(t) // seals reusePreviousSetupFn; overridden below
+		stubInitSkillResolver(t)
+		stubCatalogueCheck(t, func(string, string) (string, error) { return "", nil })
+		settingsPath, err := codebox.UserSettingsPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+			Providers:    []codebox.ProviderSettings{{Kind: codebox.ProviderAlbert}},
+			DefaultModel: "albert/deepseek-v4-flash",
+			LastSkills:   lastSkills,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		origCompleted, origReuse, origCombined := setupCompletedFn, reusePreviousSetupFn, combinedFirstRunFn
+		t.Cleanup(func() {
+			setupCompletedFn, reusePreviousSetupFn, combinedFirstRunFn = origCompleted, origReuse, origCombined
+		})
+		setupCompletedFn = func() (bool, error) { return completed, nil }
+		reusePreviousSetupFn = func(description string) (bool, error) {
+			r.asked, r.description = true, description
+			return answer, nil
+		}
+		combinedFirstRunFn = func(initOptions, *bufio.Reader) (int, error) {
+			r.combined = true
+			return 0, nil
+		}
+		captureStdout(t, func() {
+			r.configured, _, err = offerProjectInitWithReader(r.root, parsedArgs{action: "attach"},
+				bufio.NewReader(strings.NewReader("")), true)
+		})
+		if err != nil {
+			t.Fatalf("offer: %v", err)
+		}
+		return r
+	}
+
+	t.Run("yes", func(t *testing.T) {
+		skills := []string{"official/securite-developpement", "official/rgaa"}
+		r := run(t, true, true, skills)
+		if !r.asked || r.combined || !r.configured {
+			t.Fatalf("asked=%v combined=%v configured=%v; want the question, no first run, configured", r.asked, r.combined, r.configured)
+		}
+		for _, want := range append([]string{"Albert API"}, skills...) {
+			if !strings.Contains(r.description, want) {
+				t.Fatalf("description %q must name %q", r.description, want)
+			}
+		}
+		pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(r.root))
+		if err != nil || !equalStringSlices(pm.Skills, skills) {
+			t.Fatalf("manifest skills = %v, err = %v; want %v", pm.Skills, err, skills)
+		}
+	})
+	t.Run("no", func(t *testing.T) {
+		r := run(t, true, false, nil)
+		if !r.asked || !r.combined || !r.configured {
+			t.Fatalf("asked=%v combined=%v configured=%v; want the question then the first run", r.asked, r.combined, r.configured)
+		}
+		if !strings.Contains(r.description, "aucune") {
+			t.Fatalf("an empty skill selection must read 'aucune': %q", r.description)
+		}
+		if _, err := os.Stat(codebox.ProjectManifestPath(r.root)); !os.IsNotExist(err) {
+			t.Fatalf("no must not write a manifest itself (stat err = %v)", err)
+		}
+	})
+	t.Run("no completed setup", func(t *testing.T) {
+		r := run(t, false, true, []string{"official/rgaa"})
+		if r.asked || !r.combined {
+			t.Fatalf("asked=%v combined=%v; want no question and the first run", r.asked, r.combined)
+		}
+	})
 }
