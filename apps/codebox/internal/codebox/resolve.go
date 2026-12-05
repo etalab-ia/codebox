@@ -138,6 +138,11 @@ type UserSettings struct {
 	// CredentialRef names the default global credential (P08 reference,
 	// never a literal).
 	CredentialRef string `json:"credentialRef,omitempty"`
+
+	// LastSkills is the skill selection of the last interactive
+	// `codebox init` on this machine (#663), offered for reuse on a new
+	// project (#664). Empty means none recorded.
+	LastSkills []string `json:"lastSkills,omitempty"`
 }
 
 // userSettingsSchemaVersion is the current settings.json format version.

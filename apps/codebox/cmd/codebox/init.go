@@ -708,6 +708,11 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 		}
 		return 1, err
 	}
+	if interactiveReview {
+		if err := saveLastSkillsFn(plan.Answers.Skills); err != nil {
+			fmt.Fprintf(os.Stderr, "Attention : la configuration du projet a été écrite, mais la sélection de skills n'a pas pu être mémorisée sur ce poste : %v\n", err)
+		}
+	}
 	if plan.Answers.LocalServerCleared || (opts.Set["local-server"] && isClearLocalServerValue(opts.LocalServer)) {
 		if err := removeLocalServerFromUserSettings(); err != nil {
 			return 1, fmt.Errorf("la configuration du projet a été écrite, mais le serveur local n'a pas pu être retiré des réglages de ce poste : %w", err)
@@ -1167,6 +1172,24 @@ func reconcileUserModelsWithoutLocal(models []string, defaultModel string, remai
 		}
 	}
 	return filtered, resolvedDefault, changed
+}
+
+// saveLastSkillsFn records the interactive skill selection in the user
+// settings (#663). A seam so scripted init tests cannot write the
+// developer's real settings file.
+var saveLastSkillsFn = saveLastSkills
+
+func saveLastSkills(skills []string) error {
+	path, err := codebox.UserSettingsPath()
+	if err != nil {
+		return err
+	}
+	us, err := codebox.ReadUserSettings(codebox.DefaultFS, path)
+	if err != nil {
+		return err
+	}
+	us.LastSkills = append([]string(nil), skills...)
+	return codebox.WriteUserSettings(codebox.DefaultFS, path, us)
 }
 
 func removeLocalServerFromUserSettings() error {
