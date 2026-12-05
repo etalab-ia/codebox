@@ -42,7 +42,7 @@ type ManagedOverlay struct {
 	// embedded Albert block is removed: advertising models whose key is not
 	// bound in the guest would produce broken choices.
 	AlbertEnabled bool
-	// MCPConnectors selects managed remote and guest-local entries. User-owned
+	// MCPConnectors selects the managed guest-local browser entry. User-owned
 	// entries with other names remain untouched.
 	MCPConnectors []string
 	// AllowWebTools enables OpenCode's webfetch and websearch permissions for

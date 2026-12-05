@@ -398,10 +398,9 @@ func ComposePiSettingsConfig() (string, error) {
 	return string(data) + "\n", nil
 }
 
-// piMCPFile is Pi 1.x's native ~/.pi/agent/mcp.json document. Curated remote
-// servers are anonymous and carry no headers or credential references. The
-// OpenCode-only browser profile is deliberately not rendered here: selecting it
-// does not install Chrome in a Pi guest.
+// piMCPFile is Pi 1.x's native ~/.pi/agent/mcp.json document. The only managed
+// MCP, the OpenCode-only browser profile, is deliberately not rendered here:
+// selecting it does not install Chrome in a Pi guest.
 type piMCPFile struct {
 	MCPServers map[string]piMCPServer `json:"mcpServers"`
 }

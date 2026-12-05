@@ -47,7 +47,8 @@ const (
 	PiModelsEnv = "CODEBOX_PI_MODELS_JSON"
 	// PiSettingsEnv carries the composed settings.json the same way.
 	PiSettingsEnv = "CODEBOX_PI_SETTINGS_JSON"
-	// PiMCPEnv carries the native mcp.json document for curated remote servers.
+	// PiMCPEnv carries Pi's native mcp.json document (empty since #614: the
+	// managed browser MCP is OpenCode-only).
 	PiMCPEnv = "CODEBOX_PI_MCP_JSON"
 	// PiConfigFingerprintEnv carries a digest of the composed models, settings
 	// and MCP documents into the Microsandbox guest. The prep writes it back to
