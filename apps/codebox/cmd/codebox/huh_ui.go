@@ -1066,8 +1066,11 @@ func askInitQuestionsHuh(opts initOptions, answers codebox.InitAnswers) (codebox
 		}
 		skillOptionsPass := retainedSkillOptions(skillOptions, skills)
 
+		// The combined first run asks no project root (#614): the root is the
+		// current folder or --root, so rootChanged stays false below and the
+		// reseed branch only serves the non-combined wizard.
 		var rootGroup *huh.Group
-		if !opts.Set["root"] {
+		if !opts.Set["root"] && !opts.Combined {
 			rootGroup = huh.NewGroup(
 				huh.NewInput().
 					Title("Racine du projet").

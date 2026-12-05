@@ -1128,6 +1128,46 @@ func TestCombinedFirstRunShowsNoSandboxScreen(t *testing.T) {
 	}
 }
 
+func TestCombinedFirstRunShowsNoRootField(t *testing.T) {
+	root := initTestProject(t)
+	catalogue := projectSkillCatalogueFn
+	projectSkillCatalogueFn = func(context.Context) ([]codebox.ProjectSkill, error) {
+		return initSkillFixtureCatalogue(), nil
+	}
+	run := huhRun
+	probe := githubInitProbeFn
+	githubInitProbeFn = func(string) codebox.GitHubProjectStatus { return codebox.GitHubProjectStatus{HasOrigin: false} }
+	var views []string
+	huhRun = func(form *huh.Form) error {
+		form.Init()
+		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		views = append(views, ansi.Strip(form.View()))
+		return nil
+	}
+	t.Cleanup(func() {
+		projectSkillCatalogueFn = catalogue
+		githubInitProbeFn = probe
+		huhRun = run
+	})
+	// No --root: the combined flow must still not ask for the project root (#614).
+	opts := initOptions{Combined: true, Set: map[string]bool{}, hostCPUs: 8, hostMemoryMB: 16384, maxCPUs: 8, maxMemoryMB: 8192}
+	got, err := askInitQuestionsHuh(opts, codebox.InitAnswers{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(views) == 0 {
+		t.Fatal("combined first run showed no form; want the skills form")
+	}
+	for _, view := range views {
+		if strings.Contains(view, "Racine du projet") {
+			t.Fatalf("combined first run must not show the project root field:\n%s", view)
+		}
+	}
+	if got.Root != root {
+		t.Fatalf("combined root = %q, want %q", got.Root, root)
+	}
+}
+
 func TestFirstRunProviderDefaultsValidatesManifestEndpointBeforeCredentialProbe(t *testing.T) {
 	setupTestEnv(t)
 	root := initTestProject(t)
