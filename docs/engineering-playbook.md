@@ -56,7 +56,7 @@ Mock calls prove that code took a path. They do not prove that the path achieved
 
 ### Cover every module and evidence class
 
-`go test ./...` stops at module boundaries. The project-secret fixtures and other nested modules need their dedicated `fixture-contracts` job and documented local commands. The server, shared secrets package, installers, host integration, deployment reconciliation, and native platform jobs are separate evidence surfaces.
+`go test ./...` stops at module boundaries. The project-secret fixtures and other nested modules need their dedicated `fixture-contracts` job and documented local commands. The installers, host integration, deployment reconciliation, and native platform jobs are separate evidence surfaces.
 
 Ordinary hosted CI does not start a microVM on a native hypervisor. Use [qualification-beta.md](qualification-beta.md) and the affected integration README for runtime, credential-transport, workspace, and platform qualification. Record unsupported, blocked, and unrun combinations explicitly.
 
