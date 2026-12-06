@@ -58,7 +58,7 @@ func TestDefaultMicrosandboxImageIsDigestPinned(t *testing.T) {
 	}
 }
 
-func TestMCPSelectionCombinesRemoteAndBrowserWithoutInstallingUnselectedTools(t *testing.T) {
+func TestMCPSelectionRefusesDataGouvAndComposesOnlyTheBrowser(t *testing.T) {
 	if _, err := ValidateMCPNewSelection([]string{"chrome-devtools", "data-gouv"}); err == nil || !strings.Contains(err.Error(), RemovedMCPIDs["data-gouv"]) {
 		t.Fatalf("a new data-gouv selection must be refused with its removal reason, got %v", err)
 	}
