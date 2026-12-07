@@ -84,7 +84,7 @@ sonde de disponibilité est en lecture seule et déclare le trousseau
 ainsi n'est pas une régression du produit mais il n'est pas une preuve non
 plus : seule une exécution passante sur un trousseau réellement utilisable
 qualifie la ligne. Sur un poste avec une session ouverte, la commande de
-preuve reste `go -C apps/codebox test ./internal/codebox/ -run TestRealStore -v` ; un test
+preuve reste `CODEBOX_REAL_STORE_TESTS=1 go -C apps/codebox test ./internal/codebox/ -run TestRealStore -v` ; un test
 ignoré n'est pas une preuve.
 
 La qualification microVM de Linux arm64 a été obtenue sur un hôte KVM réel
