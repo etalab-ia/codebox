@@ -35,6 +35,8 @@ liste d'abord les fichiers modifiés par l'agent, avec leurs lignes ajoutées et
 
 À la fin d'une session sur Microsandbox, si la sandbox tourne encore et que l'agent a laissé des fichiers non récupérés, `codebox` propose « Les récupérer maintenant (codebox workspace apply) » ou « Plus tard » ; sans terminal interactif, il affiche seulement la commande à lancer. Si l'agent a modifié des fichiers sensibles (CI, instructions d'agent, configuration de l'outillage, tests), un avertissement les liste d'abord. Il ne bloque pas la récupération : relis ces fichiers avant de les appliquer.
 
+Si la sandbox est arrêtée, `workspace apply` et `workspace export` la démarrent le temps de récupérer les modifications, puis l'arrêtent à nouveau. Une sandbox déjà démarrée le reste.
+
 Pour obtenir un patch plutôt qu'une application directe :
 
 ```

@@ -69,7 +69,7 @@ Quand vous quittez l'agent, codebox affiche « Session terminée. ». Si la sand
 
   Cet avertissement ne bloque rien : relisez ces fichiers avant de les récupérer.
 - **Fichiers non récupérés** : codebox indique combien de fichiers l'agent a modifiés sans qu'ils soient dans votre dossier ni déjà poussés sur sa branche. Il propose « Les récupérer maintenant (codebox workspace apply) » ou « Plus tard ». Sans terminal interactif, il affiche seulement la commande à lancer.
-- **Arrêter la sandbox ?** « Non » (recommandé) : la reprise est immédiate, mais la mémoire reste réservée. « Oui » : la mémoire est libérée, et la reprise prend plus de temps. Si vous avez choisi « Plus tard », gardez la sandbox démarrée jusqu'à la récupération.
+- **Arrêter la sandbox ?** « Non » (recommandé) : la reprise est immédiate, mais la mémoire reste réservée. « Oui » : la mémoire est libérée, et la reprise prend plus de temps.
 
 Pour reprendre la session : `codebox`.
 
