@@ -33,7 +33,6 @@ while [ "$#" -gt 0 ]; do
 		*) url=$1; shift ;;
 	esac
 done
-[ -z "${FAKE_ARGS_LOG:-}" ] || printf '%s\n' "$*" >> "$FAKE_ARGS_LOG"
 printf '%s\n' "$url" >> "$FAKE_URL_LOG"
 case "$url" in
 	*/releases/latest)
@@ -217,7 +216,6 @@ tty_log = os.path.join(home, "stdin-tty")
 env = {
     "HOME": home, "PATH": f"{fake_bin}:{home}/.local/bin:/usr/bin:/bin", "SHELL": "/bin/zsh", "TERM": "xterm",
     "FAKE_OS": "Linux", "FAKE_ARCH": "x86_64", "FAKE_ASSET": asset, "FAKE_BINARY": binary,
-    "FAKE_SUMS": sums, "FAKE_URL_LOG": os.path.join(home, "urls"),
     "FAKE_SUMS": sums, "FAKE_URL_LOG": os.path.join(home, "urls"),
     "FAKE_ARGS_LOG": os.path.join(home, "args"),
     "FAKE_RELEASE_URL": relurl, "FAKE_SETUP_LOG": setup_log, "FAKE_TTY_LOG": tty_log,
