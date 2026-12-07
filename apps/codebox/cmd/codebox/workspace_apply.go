@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -19,8 +20,15 @@ import (
 // directly when the host still sits at the recovered baseline.
 //
 // The screen texts are the issue's, verbatim.
-func runWorkspaceApply(rt *codebox.MicrosandboxRuntime, sourceDir, instance string, applyAll bool) (int, error) {
+func runWorkspaceApply(rt *codebox.MicrosandboxRuntime, sourceDir, instance string, applyAll bool) (code int, err error) {
 	ctx := context.Background()
+	// A sandbox stopped after "Plus tard" is booted for the apply and
+	// stopped again afterwards, also on error (#762).
+	restore, err := rt.BootStoppedForDelivery(ctx)
+	defer func() { err = errors.Join(err, restore()) }()
+	if err != nil {
+		return 1, err
+	}
 	stateDir := codebox.DefaultStateDir()
 	optInStore := codebox.TransferOptInStore{Path: codebox.TransferOptInPath(stateDir, instance), FS: codebox.DefaultFS}
 	records, err := optInStore.Load()
