@@ -786,9 +786,9 @@ func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupW
 		}
 		stored := codebox.ContainsCredentialKind(j.CredentialKinds, string(setupProviderStoreKind(provider)))
 		if stored {
-			if !quietStatus {
-				fmt.Printf("Clé %s déjà enregistrée.\n", provider.Name)
-			}
+			// Said in every flow, the concise first run included: a key reused
+			// without a word looks like a skipped step (#771).
+			fmt.Printf("Clé %s déjà enregistrée sur ce poste : réutilisée.\n", provider.Name)
 			continue
 		}
 		updatedProvider, verified, err := providerKeyStageWithOptions(ctx, w, in, provider, fallback, stateDir, header, quietStatus)

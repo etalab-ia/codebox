@@ -1721,6 +1721,38 @@ func TestCombinedFirstRunPrintsCheckedLinesAndKeepsKeyScreenInsideHuh(t *testing
 	}
 }
 
+// TestCombinedFirstRunSaysSavedKeyIsReused pins #771: a key already stored on
+// this machine is reused with one line naming the platform, never silently.
+func TestCombinedFirstRunSaysSavedKeyIsReused(t *testing.T) {
+	root := initTestProject(t)
+	_, forms, _ := stubCombinedRunEnvironment(t, false) // every key reads as stored
+	origChoose, origModels := firstRunChoosePlatformsFn, firstRunChooseModelsFn
+	t.Cleanup(func() { firstRunChoosePlatformsFn, firstRunChooseModelsFn = origChoose, origModels })
+	firstRunChoosePlatformsFn = func(current []codebox.SetupPlatform, _ *bufio.Reader, _ string) ([]codebox.SetupPlatform, error) {
+		return current, nil
+	}
+	firstRunChooseModelsFn = func(_ []codebox.InferenceProvider, _ []string, _ string) ([]string, string, error) {
+		return []string{"deepseek-ai/DeepSeek-V4-Flash-0731"}, "albert/deepseek-v4-flash", nil
+	}
+	var code int
+	var err error
+	stdout := captureStdout(t, func() {
+		code, err = combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	})
+	if code != 0 || err != nil {
+		t.Fatalf("combinedFirstRun = (%d, %v)", code, err)
+	}
+	const line = "Clé Albert API (État) déjà enregistrée sur ce poste : réutilisée."
+	if n := strings.Count(stdout, line); n != 1 {
+		t.Fatalf("want %q exactly once, got %d in:\n%s", line, n, stdout)
+	}
+	for _, view := range *forms {
+		if strings.Contains(view, "Clé Albert API") {
+			t.Fatalf("a stored key must not be asked again:\n%s", view)
+		}
+	}
+}
+
 func TestCombinedFirstRunSavesInitialModelsAndSkipsPickerOnNextProject(t *testing.T) {
 	project1 := initTestProject(t)
 	project2 := initTestProject(t)

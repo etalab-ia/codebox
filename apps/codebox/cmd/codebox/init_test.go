@@ -279,7 +279,7 @@ func initTestProject(t *testing.T) string {
 	saveLastSkillsFn = func([]string) error { return nil }
 	t.Cleanup(func() { saveLastSkillsFn = originalSaveLastSkills })
 	originalReuse := reusePreviousSetupFn
-	reusePreviousSetupFn = func(string) (bool, error) { return false, nil }
+	reusePreviousSetupFn = func(string, string) (bool, error) { return false, nil }
 	t.Cleanup(func() { reusePreviousSetupFn = originalReuse })
 	originalHostResources := detectHostResourcesFn
 	detectHostResourcesFn = func() (codebox.HostResources, error) {
@@ -2884,7 +2884,7 @@ func TestParseInitArgsEqualsForm(t *testing.T) {
 // question; yes writes the manifest with the remembered skills.
 func TestOfferProjectInitReusesPreviousSetup(t *testing.T) {
 	type result struct {
-		root, description           string
+		root, title, description    string
 		asked, combined, configured bool
 	}
 	run := func(t *testing.T, completed, answer bool, lastSkills []string) result {
@@ -2911,8 +2911,8 @@ func TestOfferProjectInitReusesPreviousSetup(t *testing.T) {
 			setupCompletedFn, reusePreviousSetupFn, combinedFirstRunFn = origCompleted, origReuse, origCombined
 		})
 		setupCompletedFn = func() (bool, error) { return completed, nil }
-		reusePreviousSetupFn = func(description string) (bool, error) {
-			r.asked, r.description = true, description
+		reusePreviousSetupFn = func(title, description string) (bool, error) {
+			r.asked, r.title, r.description = true, title, description
 			return answer, nil
 		}
 		combinedFirstRunFn = func(initOptions, *bufio.Reader) (int, error) {
@@ -2935,9 +2935,14 @@ func TestOfferProjectInitReusesPreviousSetup(t *testing.T) {
 		if !r.asked || r.combined || !r.configured {
 			t.Fatalf("asked=%v combined=%v configured=%v; want the question, no first run, configured", r.asked, r.combined, r.configured)
 		}
-		for _, want := range append([]string{"Albert API"}, skills...) {
+		// #771: the title and labels say the platforms are this machine's
+		// and the skills only the last project's.
+		if r.title != "Reprendre la configuration de ce poste ?" {
+			t.Fatalf("title = %q", r.title)
+		}
+		for _, want := range []string{"Plateformes connues sur ce poste : Albert API", "Skills du dernier projet : " + strings.Join(skills, ", ")} {
 			if !strings.Contains(r.description, want) {
-				t.Fatalf("description %q must name %q", r.description, want)
+				t.Fatalf("description %q must contain %q", r.description, want)
 			}
 		}
 		pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(r.root))
@@ -3001,4 +3006,95 @@ func TestInitRefusesModelFromUnconfiguredProvider(t *testing.T) {
 	if code, err := initRun(opts, bufio.NewReader(strings.NewReader("")), false); code != 0 || err != nil {
 		t.Fatalf("initRun --model mistral/… = %d, %v; want success", code, err)
 	}
+}
+
+// TestInitCmdOffersMachineSetupReuse pins #771: an interactive 'codebox init'
+// on a project with no configuration asks the same reuse question as plain
+// 'codebox'; "Non" opens the three steps, and a flag that already answers
+// the setup skips the question.
+func TestInitCmdOffersMachineSetupReuse(t *testing.T) {
+	type result struct {
+		root, title string
+		asked       bool
+		combined    bool
+	}
+	run := func(t *testing.T, answer bool, extra ...string) result {
+		t.Helper()
+		clearLaunchChoiceEnv(t)
+		setupTestEnv(t)
+		var r result
+		r.root = initTestProject(t)
+		stubInitSkillResolver(t)
+		stubCatalogueCheck(t, func(string, string) (string, error) { return "", nil })
+		settingsPath, err := codebox.UserSettingsPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+			Providers:    []codebox.ProviderSettings{{Kind: codebox.ProviderMistral}},
+			DefaultModel: "mistral/devstral-medium-latest",
+			LastSkills:   []string{"official/rgaa"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		origTTY, origStdout := initTTYFn, initStdoutTTYFn
+		origCompleted, origReuse, origCombined := setupCompletedFn, reusePreviousSetupFn, combinedFirstRunFn
+		t.Cleanup(func() {
+			initTTYFn, initStdoutTTYFn = origTTY, origStdout
+			setupCompletedFn, reusePreviousSetupFn, combinedFirstRunFn = origCompleted, origReuse, origCombined
+		})
+		initTTYFn = func() bool { return true }
+		initStdoutTTYFn = func() bool { return true }
+		setupCompletedFn = func() (bool, error) { return true, nil }
+		reusePreviousSetupFn = func(title, _ string) (bool, error) {
+			r.asked, r.title = true, title
+			return answer, nil
+		}
+		combinedFirstRunFn = func(initOptions, *bufio.Reader) (int, error) {
+			r.combined = true
+			return 0, nil
+		}
+		var code int
+		captureStdout(t, func() {
+			code, err = initCmd(append([]string{"--root", r.root}, extra...))
+		})
+		if err != nil || code != 0 {
+			t.Fatalf("init = %d, %v", code, err)
+		}
+		return r
+	}
+	t.Run("yes", func(t *testing.T) {
+		r := run(t, true)
+		if !r.asked || r.combined {
+			t.Fatalf("asked=%v combined=%v; want the question and no three steps", r.asked, r.combined)
+		}
+		if r.title != "Reprendre la configuration de ce poste ?" {
+			t.Fatalf("title = %q", r.title)
+		}
+		pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(r.root))
+		if err != nil || !equalStringSlices(pm.Skills, []string{"official/rgaa"}) {
+			t.Fatalf("manifest skills = %v, err = %v", pm.Skills, err)
+		}
+	})
+	t.Run("no", func(t *testing.T) {
+		r := run(t, false)
+		if !r.asked || !r.combined {
+			t.Fatalf("asked=%v combined=%v; want the question then the three steps", r.asked, r.combined)
+		}
+		if _, err := os.Stat(codebox.ProjectManifestPath(r.root)); !os.IsNotExist(err) {
+			t.Fatalf("no must not write a manifest itself (stat err = %v)", err)
+		}
+	})
+	t.Run("--github still asks", func(t *testing.T) {
+		r := run(t, false, "--github")
+		if !r.asked || !r.combined {
+			t.Fatalf("asked=%v combined=%v; --github answers no setup question", r.asked, r.combined)
+		}
+	})
+	t.Run("--provider answers the setup", func(t *testing.T) {
+		r := run(t, true, "--provider", "mistral")
+		if r.asked || !r.combined {
+			t.Fatalf("asked=%v combined=%v; an explicit platform must skip the question", r.asked, r.combined)
+		}
+	})
 }
