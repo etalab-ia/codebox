@@ -770,3 +770,80 @@ func TestRecreateCmdGoesThroughTheLaunchConfirmScreen(t *testing.T) {
 		}
 	})
 }
+
+type logTailBackend struct {
+	*startTrackingBackend
+	log string
+}
+
+// LogTail mirrors MicrosandboxRuntime.LogTail on a fixed log.
+func (l *logTailBackend) LogTail(_ context.Context, n int) (string, error) {
+	lines := strings.Split(strings.TrimRight(l.log, "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+// TestAttachCmdShowsLogTailWhenAgentExitsAtOnce is the #764 regression: an
+// agent that exits right after its start printed only "Session terminée".
+func TestAttachCmdShowsLogTailWhenAgentExitsAtOnce(t *testing.T) {
+	oldCheck, oldNow := launchAlbertKeyCheckFn, launchNowFn
+	t.Cleanup(func() { launchAlbertKeyCheckFn, launchNowFn = oldCheck, oldNow })
+	launchAlbertKeyCheckFn = func(context.Context, codebox.Config, string) error { return nil }
+
+	var log strings.Builder
+	for i := 1; i <= 15; i++ {
+		fmt.Fprintf(&log, "ligne %02d\n", i)
+	}
+	for _, tc := range []struct {
+		name    string
+		elapsed time.Duration
+		early   bool
+	}{
+		{"immediate exit", time.Second, true},
+		{"normal session", 10 * time.Minute, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			started, agentRan := false, false
+			// The clock moves by tc.elapsed while the agent runs.
+			launchNowFn = func() time.Time {
+				if agentRan {
+					return time.Unix(100, 0).Add(tc.elapsed)
+				}
+				return time.Unix(100, 0)
+			}
+			b := &logTailBackend{
+				startTrackingBackend: &startTrackingBackend{fakeRecreateConflictBackend: &fakeRecreateConflictBackend{id: codebox.RuntimeMicrosandbox, own: "cb-proj-a"}, started: &started, agentRan: &agentRan},
+				log:                  log.String(),
+			}
+			cfg := codebox.Config{Isolation: codebox.IsolationFull}
+			d := codebox.NewDispatcherWith(cfg, map[codebox.Runtime]codebox.Backend{
+				codebox.RuntimeMicrosandbox: b,
+				codebox.RuntimeAgentVM:      &fakeRecreateConflictBackend{id: codebox.RuntimeAgentVM, own: "opencode-cb-proj-a"},
+			})
+			var code int
+			var err error
+			stderr := captureStderr(t, func() {
+				captureStdout(t, func() {
+					code, err = attachCmd(d, cfg, codebox.RuntimeMicrosandbox, "cb-proj-a", t.TempDir(), codebox.ManagedOverlay{Model: "mistral/mistral-large-latest"})
+				})
+			})
+			if code != 0 || err != nil || !agentRan {
+				t.Fatalf("attachCmd = %d, %v (agentRan=%v)", code, err, agentRan)
+			}
+			if !tc.early {
+				if strings.Contains(stderr, "ligne") || strings.Contains(stderr, "codebox logs") {
+					t.Fatalf("a normal session must not print the log tail, got %q", stderr)
+				}
+				return
+			}
+			if !strings.Contains(stderr, "ligne 06") || !strings.Contains(stderr, "ligne 15") || strings.Contains(stderr, "ligne 05") {
+				t.Fatalf("early exit must print the last 10 log lines, got %q", stderr)
+			}
+			if !strings.Contains(stderr, "codebox logs") {
+				t.Fatalf("early exit must name 'codebox logs', got %q", stderr)
+			}
+		})
+	}
+}

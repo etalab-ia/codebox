@@ -2508,11 +2508,7 @@ func (m *MicrosandboxRuntime) Logs(ctx context.Context, follow bool) error {
 		}
 		return nil
 	}
-	readCommand := "cat " + logPath
-	if m.cfg.EffectiveHarness() == HarnessPi {
-		readCommand = "if [ -f " + msbPiGuestLog + " ]; then cat " + msbPiGuestLog + "; else cat " + msbGuestLog + "; fi"
-	}
-	stdout, stderr, code, err := m.Client.ExecCapture(ctx, m.InstanceName(), readCommand)
+	stdout, stderr, code, err := m.Client.ExecCapture(ctx, m.InstanceName(), m.logReadCommand())
 	if stdout != "" {
 		if _, writeErr := fmt.Fprint(os.Stdout, stdout); writeErr != nil {
 			return writeErr
@@ -2530,6 +2526,30 @@ func (m *MicrosandboxRuntime) Logs(ctx context.Context, follow bool) error {
 		return fmt.Errorf("la lecture de %s dans la sandbox s'est terminée avec le code %d", logPath, code)
 	}
 	return nil
+}
+
+// logReadCommand is the guest command 'codebox logs' reads the agent log with.
+func (m *MicrosandboxRuntime) logReadCommand() string {
+	if m.cfg.EffectiveHarness() == HarnessPi {
+		return "if [ -f " + msbPiGuestLog + " ]; then cat " + msbPiGuestLog + "; else cat " + msbGuestLog + "; fi"
+	}
+	return "cat " + msbGuestLog
+}
+
+// LogTail returns the last n lines of the log 'codebox logs' shows (#764).
+func (m *MicrosandboxRuntime) LogTail(ctx context.Context, n int) (string, error) {
+	stdout, _, code, err := m.Client.ExecCapture(ctx, m.InstanceName(), m.logReadCommand())
+	if err != nil {
+		return "", err
+	}
+	if code != 0 {
+		return "", fmt.Errorf("la lecture du journal de l'agent s'est terminée avec le code %d", code)
+	}
+	lines := strings.Split(strings.TrimRight(stdout, "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n"), nil
 }
 
 func (m *MicrosandboxRuntime) Shell() error {

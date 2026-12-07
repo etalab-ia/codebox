@@ -1332,8 +1332,10 @@ func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, in
 	if cfg.Isolation == codebox.IsolationFull {
 		// The whole agent lives in the guest: no host opencode preflight, no
 		// health endpoint, no attach. The host is only a terminal passthrough.
+		started := launchNowFn()
 		agentErr := b.RunAgent(ctx)
 		code := exitCodeOf(agentErr)
+		reportEarlyAgentExit(ctx, b, started)
 		exitScreen(ctx, d, cfg, rt, instance)
 		return code, agentErr
 	}
@@ -1376,10 +1378,37 @@ func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, in
 		}
 	}
 	printLaunchReport(d.Launch)
+	started := launchNowFn()
 	attachErr := codebox.RunInteractiveEnv(codebox.OpenCodeClientEnv(cfg.Password), "opencode", openCodeAttachArgs(endpoint, resumeArgs)...)
 	code := exitCodeOf(attachErr)
+	reportEarlyAgentExit(ctx, b, started)
 	exitScreen(ctx, d, cfg, rt, instance)
 	return code, attachErr
+}
+
+// agentEarlyExitWindow is how soon after its start an agent exit is treated
+// as a failure to start rather than a session the user closed (#764).
+const agentEarlyExitWindow = 5 * time.Second
+
+// agentEarlyExitLogLines is how many log lines an early exit shows.
+const agentEarlyExitLogLines = 10
+
+// reportEarlyAgentExit prints the end of the agent log when the agent exited
+// right after its start, so the cause is visible without a second command.
+func reportEarlyAgentExit(ctx context.Context, b codebox.Backend, started time.Time) {
+	if launchNowFn().Sub(started) >= agentEarlyExitWindow {
+		return
+	}
+	fmt.Fprintln(os.Stderr, "\nL'agent s'est arrêté juste après son démarrage.")
+	if t, ok := b.(interface {
+		LogTail(context.Context, int) (string, error)
+	}); ok {
+		if tail, err := t.LogTail(ctx, agentEarlyExitLogLines); err == nil && strings.TrimSpace(tail) != "" {
+			fmt.Fprintln(os.Stderr, "Dernières lignes de son journal :")
+			fmt.Fprintln(os.Stderr, tail)
+		}
+	}
+	fmt.Fprintln(os.Stderr, "Journal complet : codebox logs")
 }
 
 // openCodeAttachArgs keeps the host-TUI backend path consistent with the

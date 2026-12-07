@@ -643,6 +643,9 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 			}
 			answers.GitHubRemote = status.Remote
 		}
+		if err := validateInitModelProvider(answers); err != nil {
+			return 1, err
+		}
 		plan, err = wizard.Plan(answers)
 		if err != nil {
 			return 1, err
@@ -795,6 +798,32 @@ func invalidInheritedInitSetting(opts initOptions, answers codebox.InitAnswers) 
 		}
 	}
 	return "", nil
+}
+
+// validateInitModelProvider refuses a main model whose platform is not among
+// the project's platforms (#764): the agent would otherwise start and exit at
+// once with no message. A local model keeps its own, more specific error.
+func validateInitModelProvider(answers codebox.InitAnswers) error {
+	model := normalizeInitModelInput(answers.Model)
+	if model == "" {
+		return nil
+	}
+	kind := codebox.ModelRefProvider(model)
+	if kind == codebox.ProviderLocal {
+		return nil
+	}
+	providers, err := codebox.ResolveProviders(answers.Providers)
+	if err != nil {
+		return err
+	}
+	if providersContain(providers, kind) {
+		return nil
+	}
+	names := make([]string, 0, len(providers))
+	for _, p := range providers {
+		names = append(names, p.Name)
+	}
+	return fmt.Errorf("le modèle %q appartient à la plateforme %s, qui n'est pas configurée ; plateformes configurées : %s. Choisissez un modèle de l'une de ces plateformes", model, kind, strings.Join(names, ", "))
 }
 
 // reconcileInitDefaultModelWithHarness keeps automatic defaults distinct from
