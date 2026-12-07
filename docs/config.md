@@ -84,7 +84,11 @@ un écran d'accueil puis trois étapes : `[1/3]` provider et clé, `[2/3]` modè
 `[3/3]` skills. Le choix du provider et des modèles est fait pour chaque projet
 (les cinq modèles Albert recommandés sont cochés par défaut, avec DeepSeek V4
 Flash comme modèle principal) ; les clés déjà enregistrées sur le poste sont
-réutilisables sans être resaisies. Aucune skill ni aucun MCP n'est
+réutilisées sans être resaisies, et une ligne le signale (« Clé Mistral AI déjà
+enregistrée sur ce poste : réutilisée. »). Sur un poste déjà configuré, un
+nouveau projet propose d'abord « Reprendre la configuration de ce poste ? »
+(plateformes connues sur ce poste, skills du dernier projet) ; « Non » ouvre
+les trois étapes. Aucune skill ni aucun MCP n'est
 présélectionné et une sélection vide est validée directement. L'agent
 (OpenCode) et la sandbox (Microsandbox) ne sont pas demandés ; GitHub s'active
 avec `codebox init --github` et le navigateur de test avec

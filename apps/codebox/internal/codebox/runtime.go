@@ -74,7 +74,7 @@ type Backend interface {
 	Restart(ctx context.Context) error
 	// Recreate is the explicit destructive rebuild: it deletes the instance
 	// and creates a fresh one, losing guest sessions, guest-installed tools
-	// and guest-only files. It names that loss in its output.
+	// and guest-only files. Callers name that loss and ask first (#765).
 	Recreate(ctx context.Context) error
 	Clean(ctx context.Context) error
 	Doctor(ctx context.Context) error

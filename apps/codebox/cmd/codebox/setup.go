@@ -786,9 +786,9 @@ func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupW
 		}
 		stored := codebox.ContainsCredentialKind(j.CredentialKinds, string(setupProviderStoreKind(provider)))
 		if stored {
-			if !quietStatus {
-				fmt.Printf("Clé %s déjà enregistrée.\n", provider.Name)
-			}
+			// Said in every flow, the concise first run included: a key reused
+			// without a word looks like a skipped step (#771).
+			fmt.Printf("Clé %s déjà enregistrée sur ce poste : réutilisée.\n", provider.Name)
 			continue
 		}
 		updatedProvider, verified, err := providerKeyStageWithOptions(ctx, w, in, provider, fallback, stateDir, header, quietStatus)
@@ -1017,7 +1017,7 @@ func chooseSetupPlatformsWithTitle(current []codebox.SetupPlatform, in *bufio.Re
 		err := huhRun(huh.NewForm(huh.NewGroup(
 			keepMultiSelectCursorOnResize(huh.NewMultiSelect[string]().
 				Title(title).
-				Description("Plateformes d'inférence (https://github.com/etalab-ia/codebox#plateforme-et-cl%C3%A9)\nEspace : cocher ou décocher. Entrée : valider.").
+				Description("Plateformes d'inférence (https://github.com/etalab-ia/codebox)\nEspace : cocher ou décocher. Entrée : valider.").
 				Height(len(options) + 10).
 				Validate(func(values []string) error {
 					if len(values) == 0 {

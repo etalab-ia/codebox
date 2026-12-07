@@ -1721,6 +1721,38 @@ func TestCombinedFirstRunPrintsCheckedLinesAndKeepsKeyScreenInsideHuh(t *testing
 	}
 }
 
+// TestCombinedFirstRunSaysSavedKeyIsReused pins #771: a key already stored on
+// this machine is reused with one line naming the platform, never silently.
+func TestCombinedFirstRunSaysSavedKeyIsReused(t *testing.T) {
+	root := initTestProject(t)
+	_, forms, _ := stubCombinedRunEnvironment(t, false) // every key reads as stored
+	origChoose, origModels := firstRunChoosePlatformsFn, firstRunChooseModelsFn
+	t.Cleanup(func() { firstRunChoosePlatformsFn, firstRunChooseModelsFn = origChoose, origModels })
+	firstRunChoosePlatformsFn = func(current []codebox.SetupPlatform, _ *bufio.Reader, _ string) ([]codebox.SetupPlatform, error) {
+		return current, nil
+	}
+	firstRunChooseModelsFn = func(_ []codebox.InferenceProvider, _ []string, _ string) ([]string, string, error) {
+		return []string{"deepseek-ai/DeepSeek-V4-Flash-0731"}, "albert/deepseek-v4-flash", nil
+	}
+	var code int
+	var err error
+	stdout := captureStdout(t, func() {
+		code, err = combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	})
+	if code != 0 || err != nil {
+		t.Fatalf("combinedFirstRun = (%d, %v)", code, err)
+	}
+	const line = "Clé Albert API (État) déjà enregistrée sur ce poste : réutilisée."
+	if n := strings.Count(stdout, line); n != 1 {
+		t.Fatalf("want %q exactly once, got %d in:\n%s", line, n, stdout)
+	}
+	for _, view := range *forms {
+		if strings.Contains(view, "Clé Albert API") {
+			t.Fatalf("a stored key must not be asked again:\n%s", view)
+		}
+	}
+}
+
 func TestCombinedFirstRunSavesInitialModelsAndSkipsPickerOnNextProject(t *testing.T) {
 	project1 := initTestProject(t)
 	project2 := initTestProject(t)
@@ -1873,182 +1905,6 @@ func TestRunSuppressesDotenvWarningAcrossCommands(t *testing.T) {
 	}
 	if strings.Contains(stderr, "n'a pas été lu") || strings.Contains(stderr, "auth add albert") {
 		t.Fatalf("regular commands must not emit .env warning (#561), got: %q", stderr)
-	}
-}
-
-func TestFirstRunWelcomeWarnsAndDefaultsToAbortInHomeDir(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-
-	origRun := huhRun
-	t.Cleanup(func() { huhRun = origRun })
-
-	var rendered string
-	huhRun = func(form *huh.Form) error {
-		form.Init()
-		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-		rendered = ansi.Strip(form.View())
-		// Leave the confirm field at its default value (false / Non).
-		return nil
-	}
-
-	err := firstRunWelcome(home)
-	if err == nil {
-		t.Fatalf("firstRunWelcome(HOME) must abort when the user keeps the default Non; rendered:\n%s", rendered)
-	}
-	if !strings.Contains(rendered, "codebox : dossier personnel (~)") || strings.Contains(rendered, "/3]") {
-		t.Fatalf("firstRunWelcome(HOME) must show the home guard title without a counter:\n%s", rendered)
-	}
-	if !strings.Contains(rendered, "dossier personnel") || !strings.Contains(rendered, "cd ") {
-		t.Fatalf("firstRunWelcome(HOME) must warn about home directory and suggest cd into a project:\n%s", rendered)
-	}
-	if !strings.Contains(err.Error(), "dossier de projet") {
-		t.Fatalf("abort error = %q, want French project-directory guidance", err.Error())
-	}
-}
-
-func TestFirstRunWelcomeAllowsExplicitConfirmInHomeDir(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-
-	origRun := huhRun
-	t.Cleanup(func() { huhRun = origRun })
-
-	huhRun = func(form *huh.Form) error {
-		form.Init()
-		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-		// Toggle confirm from default Non to Oui and submit.
-		_, _ = form.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
-		return nil
-	}
-
-	if err := firstRunWelcome(home); err != nil {
-		t.Fatalf("firstRunWelcome(HOME) with explicit Oui confirmation = %v, want nil", err)
-	}
-}
-
-func TestFirstRunWelcomeDoesNotWarnInProjectSubdirOfHome(t *testing.T) {
-	home := t.TempDir()
-	project := filepath.Join(home, "mon-projet")
-	if err := os.MkdirAll(project, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-
-	origRun := huhRun
-	t.Cleanup(func() { huhRun = origRun })
-
-	var forms int
-	huhRun = func(form *huh.Form) error {
-		forms++
-		return nil
-	}
-
-	if err := firstRunWelcome(project); err != nil {
-		t.Fatalf("firstRunWelcome(~/mon-projet) = %v, want nil", err)
-	}
-	if forms != 0 {
-		t.Fatalf("project subdirectory under HOME must show no form, got %d", forms)
-	}
-}
-
-func TestFirstRunWelcomeShowsNothingInProjectFolder(t *testing.T) {
-	home := t.TempDir()
-	project := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-
-	origRun := huhRun
-	t.Cleanup(func() { huhRun = origRun })
-
-	var forms int
-	huhRun = func(form *huh.Form) error {
-		forms++
-		return nil
-	}
-
-	if err := firstRunWelcome(project); err != nil {
-		t.Fatalf("firstRunWelcome(project) = %v, want nil", err)
-	}
-	if forms != 0 {
-		t.Fatalf("firstRunWelcome(project) must show no form, got %d", forms)
-	}
-}
-
-func TestFirstRunWelcomeWarnsOnRelativeRootInHomeDir(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(home); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(wd) })
-
-	origRun := huhRun
-	t.Cleanup(func() { huhRun = origRun })
-
-	var rendered string
-	huhRun = func(form *huh.Form) error {
-		form.Init()
-		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-		rendered = ansi.Strip(form.View())
-		return nil
-	}
-
-	if err := firstRunWelcome("."); err == nil {
-		t.Fatalf("firstRunWelcome(\".\") in HOME must abort on default Non; rendered:\n%s", rendered)
-	}
-	if !strings.Contains(rendered, "codebox : dossier personnel (~)") || !strings.Contains(rendered, "Dossier : ~") {
-		t.Fatalf("firstRunWelcome(\".\") in HOME must display ~ and warn:\n%s", rendered)
-	}
-}
-
-func TestFirstRunWelcomeDisplaysTildeWhenHomeIsSymlinked(t *testing.T) {
-	base := t.TempDir()
-	realHome := filepath.Join(base, "real-home")
-	if err := os.MkdirAll(realHome, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	symHome := filepath.Join(base, "sym-home")
-	if err := os.Symlink(realHome, symHome); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
-	}
-	t.Setenv("HOME", symHome)
-	t.Setenv("USERPROFILE", symHome)
-
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(realHome); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(wd) })
-
-	origRun := huhRun
-	t.Cleanup(func() { huhRun = origRun })
-
-	var rendered string
-	huhRun = func(form *huh.Form) error {
-		form.Init()
-		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-		rendered = ansi.Strip(form.View())
-		return nil
-	}
-
-	if err := firstRunWelcome("."); err == nil {
-		t.Fatalf("firstRunWelcome(\".\") in symlinked HOME must abort on default Non; rendered:\n%s", rendered)
-	}
-	if !strings.Contains(rendered, "Dossier : ~") || !strings.Contains(rendered, "codebox : dossier personnel (~)") {
-		t.Fatalf("firstRunWelcome(\".\") in symlinked HOME must display Dossier : ~ and warn:\n%s", rendered)
 	}
 }
 

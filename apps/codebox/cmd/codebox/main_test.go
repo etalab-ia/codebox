@@ -845,6 +845,34 @@ func TestUsageHidesAdvancedAndLegacyCommands(t *testing.T) {
 	}
 }
 
+// TestUsageIsWrittenForV1 pins the v1 help (#767): it names both agents,
+// keeps every command reachable, and leaves expert jargon out or in the
+// advanced block at the end.
+func TestUsageIsWrittenForV1(t *testing.T) {
+	out := captureStdout(t, func() { usage() })
+	for _, want := range []string{"OpenCode ou Pi", "--harness", "--browser", "--no-browser", "Options avancées"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("usage() must mention %q, got:\n%s", want, out)
+		}
+	}
+	for name := range actionNames {
+		if !strings.Contains(out, "\n  "+name+" ") {
+			t.Errorf("usage() must list the %q command, got:\n%s", name, out)
+		}
+	}
+	for _, jargon := range []string{"mode historique", "acknowledge-guest-credentials", "Agent Client Protocol", "sandbox OpenCode"} {
+		if strings.Contains(out, jargon) {
+			t.Errorf("usage() must not say %q, got:\n%s", jargon, out)
+		}
+	}
+	advanced := strings.Index(out, "Options avancées")
+	for _, expert := range []string{"--runtime", "--isolation", "--network", "RUNTIME", "ISOLATION", "\n  acp ", "\n  recreate "} {
+		if i := strings.Index(out, expert); i < advanced {
+			t.Errorf("%q must appear only in the advanced block, got:\n%s", expert, out)
+		}
+	}
+}
+
 // TestUsageDoesNotAdvertiseSetup: the reconfiguration wizard stays callable
 // but is no longer advertised by the help (#614).
 func TestUsageDoesNotAdvertiseSetup(t *testing.T) {

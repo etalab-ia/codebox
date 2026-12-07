@@ -424,7 +424,14 @@ func run(args []string) (int, error) {
 		code, err := lifecycleCmd(d, rt, parsed.action, parsed.follow)
 		reportLocalModelServerDoctor(os.Stdout, cfg.Providers)
 		return code, err
-	case "start", "logs", "shell", "restart", "recreate", "clean":
+	case "recreate":
+		// Without a project folder there is no checkout to back the
+		// sandbox's work up into.
+		if projErr != nil {
+			return recreateCmd(d, cfg, rt, instance, "")
+		}
+		return recreateCmd(d, cfg, rt, instance, projectRoot)
+	case "start", "logs", "shell", "restart", "clean":
 		return lifecycleCmd(d, rt, parsed.action, parsed.follow)
 	default:
 		return 2, fmt.Errorf("Argument inconnu : %s", parsed.action)
@@ -1325,8 +1332,10 @@ func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, in
 	if cfg.Isolation == codebox.IsolationFull {
 		// The whole agent lives in the guest: no host opencode preflight, no
 		// health endpoint, no attach. The host is only a terminal passthrough.
+		started := launchNowFn()
 		agentErr := b.RunAgent(ctx)
 		code := exitCodeOf(agentErr)
+		reportEarlyAgentExit(ctx, b, started)
 		exitScreen(ctx, d, cfg, rt, instance)
 		return code, agentErr
 	}
@@ -1369,10 +1378,37 @@ func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, in
 		}
 	}
 	printLaunchReport(d.Launch)
+	started := launchNowFn()
 	attachErr := codebox.RunInteractiveEnv(codebox.OpenCodeClientEnv(cfg.Password), "opencode", openCodeAttachArgs(endpoint, resumeArgs)...)
 	code := exitCodeOf(attachErr)
+	reportEarlyAgentExit(ctx, b, started)
 	exitScreen(ctx, d, cfg, rt, instance)
 	return code, attachErr
+}
+
+// agentEarlyExitWindow is how soon after its start an agent exit is treated
+// as a failure to start rather than a session the user closed (#764).
+const agentEarlyExitWindow = 5 * time.Second
+
+// agentEarlyExitLogLines is how many log lines an early exit shows.
+const agentEarlyExitLogLines = 10
+
+// reportEarlyAgentExit prints the end of the agent log when the agent exited
+// right after its start, so the cause is visible without a second command.
+func reportEarlyAgentExit(ctx context.Context, b codebox.Backend, started time.Time) {
+	if launchNowFn().Sub(started) >= agentEarlyExitWindow {
+		return
+	}
+	fmt.Fprintln(os.Stderr, "\nL'agent s'est arrêté juste après son démarrage.")
+	if t, ok := b.(interface {
+		LogTail(context.Context, int) (string, error)
+	}); ok {
+		if tail, err := t.LogTail(ctx, agentEarlyExitLogLines); err == nil && strings.TrimSpace(tail) != "" {
+			fmt.Fprintln(os.Stderr, "Dernières lignes de son journal :")
+			fmt.Fprintln(os.Stderr, tail)
+		}
+	}
+	fmt.Fprintln(os.Stderr, "Journal complet : codebox logs")
 }
 
 // openCodeAttachArgs keeps the host-TUI backend path consistent with the
@@ -1390,17 +1426,11 @@ func lifecycleCmd(d *codebox.Dispatcher, rt codebox.Runtime, action string, foll
 	}
 	ctx := context.Background()
 
-	// start, restart and recreate all refuse to run while another
-	// runtime's instance is active. recreate displaces the selected
-	// runtime's own instance, not another runtime's: leaving Prepare out
-	// would start a second environment while the first is still up,
-	// violating the one-active-instance policy.
+	// start and restart refuse to run while another runtime's instance is
+	// active. recreate has its own path (recreateCmd), which prepares after
+	// the confirmation.
 	if action == "start" || action == "restart" {
 		if err := d.Prepare(ctx, rt); err != nil {
-			return 0, err
-		}
-	} else if action == "recreate" {
-		if err := d.PrepareForRecreate(ctx, rt); err != nil {
 			return 0, err
 		}
 	}
@@ -1412,14 +1442,6 @@ func lifecycleCmd(d *codebox.Dispatcher, rt codebox.Runtime, action string, foll
 		// restart is non-destructive (P07): it stops and starts the existing
 		// instance, preserving disk and guest state.
 		err = b.Restart(ctx)
-	case "recreate":
-		// recreate is the explicit destructive rebuild. The destruction is
-		// named and confirmed; on a non-TTY (CI, scripts) it refuses rather
-		// than destroying silently.
-		if code, cerr := confirmRecreateFn(rt); cerr != nil {
-			return code, cerr
-		}
-		err = b.Recreate(ctx)
 	case "clean":
 		err = b.Clean(ctx)
 	case "doctor":
@@ -1431,14 +1453,11 @@ func lifecycleCmd(d *codebox.Dispatcher, rt codebox.Runtime, action string, foll
 	default:
 		err = fmt.Errorf("action non prise en charge %q", action)
 	}
-	if err == nil && (action == "restart" || action == "recreate") {
+	if err == nil && action == "restart" {
 		err = d.WaitLaunchReady(ctx, b)
 	}
-	if err == nil && (action == "start" || action == "restart" || action == "recreate") {
+	if err == nil && (action == "start" || action == "restart") {
 		printLaunchReport(d.Launch)
-	}
-	if err == nil && action == "recreate" {
-		fmt.Println("Lancez 'codebox' pour démarrer l'agent.")
 	}
 	return 0, err
 }
@@ -1473,6 +1492,8 @@ type launchRecreateScreen struct {
 	Title       string
 	Description string
 	Note        string
+	// Prompt is the plain-text (--no-color) question.
+	Prompt string
 }
 
 // newLaunchRecreateScreen builds the screen for a given recreate cause and
@@ -1483,6 +1504,7 @@ func newLaunchRecreateScreen(reason string, unapplied int) launchRecreateScreen 
 		Title: "Recréer la sandbox maintenant ?",
 		Description: "Changement : " + reason + ".\n" +
 			"La recréation supprime les sessions de l'agent et les outils installés dans la sandbox, puis relance l'agent.",
+		Prompt: "Recréer la sandbox et démarrer l'agent ?",
 	}
 	switch {
 	case unapplied > 0:
@@ -1530,7 +1552,7 @@ var confirmLaunchRecreateFn = func(s launchRecreateScreen) (bool, error) {
 		return confirmed, nil
 	}
 	fmt.Fprintln(os.Stderr, s.render())
-	fmt.Fprint(os.Stderr, "Recréer la sandbox et démarrer l'agent ? (o/N) ")
+	fmt.Fprintf(os.Stderr, "%s (o/N) ", s.Prompt)
 	reply, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	switch strings.ToLower(strings.TrimSpace(reply)) {
 	case "o", "oui", "y", "yes":
@@ -1557,6 +1579,11 @@ func launchRecreateBackupPath(stateDir, instance string) string {
 // when the sandbox could not be recovered or the count could not be checked:
 // the confirm screen then warns that changes may be lost.
 var launchRecreateRecoverFn = func(ctx context.Context, msb *codebox.MicrosandboxRuntime, cfg codebox.Config, instance string) int {
+	// 'codebox recreate' can target a sandbox that does not exist yet:
+	// there is nothing to back up then, and nothing to warn about.
+	if exists, err := msb.Exists(ctx); err == nil && !exists {
+		return 0
+	}
 	if err := msb.Recover(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "Sauvegarde automatique impossible avant recréation : %v\n", err)
 		return -1
@@ -1594,72 +1621,122 @@ var launchRecreateRecoverFn = func(ctx context.Context, msb *codebox.Microsandbo
 	return len(unrecovered)
 }
 
-var launchRecreateRunFn = func(ctx context.Context, msb *codebox.MicrosandboxRuntime) error {
-	return msb.Recreate(ctx)
+var launchRecreateRunFn = func(ctx context.Context, b codebox.Backend) error {
+	return b.Recreate(ctx)
 }
 
 // launchRecreateReadyFn waits for the recreated sandbox to be ready. It is a
 // test seam so tests do not wait on the real guest toolchain (#755).
-var launchRecreateReadyFn = func(ctx context.Context, d *codebox.Dispatcher, msb *codebox.MicrosandboxRuntime) error {
-	return d.WaitLaunchReady(ctx, msb)
+var launchRecreateReadyFn = func(ctx context.Context, d *codebox.Dispatcher, b codebox.Backend) error {
+	return d.WaitLaunchReady(ctx, b)
 }
 
-// handleInteractiveRecreateOnLaunch saves any unrecovered sealed-workspace
-// work to a unique host-state patch (and offers reviewed workspace apply),
-// revalidates execution-input trust in case recovery wrote or changed
-// plugins/extensions/MCP commands, asks one yes/no confirmation, and
-// recreates the sandbox so attachCmd can launch the agent directly (#507).
+// handleInteractiveRecreateOnLaunch is the launch-time entry to
+// confirmAndRecreate: the cause is the creation-fixed change the reconcile
+// refused to apply in place (#507).
 func handleInteractiveRecreateOnLaunch(ctx context.Context, d *codebox.Dispatcher, msb *codebox.MicrosandboxRuntime, cfg codebox.Config, instance, projectRoot string, recreateErr *codebox.ErrRecreateNeeded) (int, error) {
-	// Automatically inspect and back up sealed-workspace work before asking
-	// for recreate confirmation. Never write directly into the host checkout
-	// without review: automatic backup writes a 0600 patch to a unique path in
-	// host state, and applying into the checkout goes through the existing
-	// reviewed apply flow.
-	unapplied := launchRecreateRecoverFn(ctx, msb, cfg, instance)
+	return confirmAndRecreate(ctx, d, msb, codebox.RuntimeMicrosandbox, cfg, instance, projectRoot, recreateErr.Reason, true)
+}
 
-	// Recovery may have applied new or modified execution inputs (.opencode
-	// plugins, opencode.json MCP commands, .pi extensions/settings) into the
-	// host checkout after the initial launch trust check ran. Re-run the trust
-	// gate before confirming recreation or launching the agent.
-	trustRoots := []string{}
-	if root := strings.TrimSpace(projectRoot); root != "" {
-		trustRoots = append(trustRoots, filepath.Clean(root))
-	}
-	if ws := strings.TrimSpace(cfg.WorkspaceDir); ws != "" {
-		cleanWS := filepath.Clean(ws)
-		if len(trustRoots) == 0 || trustRoots[0] != cleanWS {
-			trustRoots = append(trustRoots, cleanWS)
+// confirmAndRecreate is the single path to a sandbox recreation (#765): the
+// launch after a configuration change and the explicit 'codebox recreate'
+// both go through it. On Microsandbox it saves any unrecovered
+// sealed-workspace work to a unique host-state patch (and offers reviewed
+// workspace apply), revalidates execution-input trust in case recovery wrote
+// or changed plugins/extensions/MCP commands, then asks one yes/no
+// confirmation that names the cause and what is deleted, and only then
+// recreates the sandbox. Callers must only reach it on a terminal.
+// fromLaunch says whether the agent starts right after the recreation; the
+// explicit command without a project folder has no checkout to back up into.
+func confirmAndRecreate(ctx context.Context, d *codebox.Dispatcher, b codebox.Backend, rt codebox.Runtime, cfg codebox.Config, instance, projectRoot, reason string, fromLaunch bool) (int, error) {
+	msb, isMSB := b.(*codebox.MicrosandboxRuntime)
+	unapplied := 0
+	if isMSB && (fromLaunch || projectRoot != "") {
+		// Automatically inspect and back up sealed-workspace work before
+		// asking for recreate confirmation. Never write directly into the
+		// host checkout without review: automatic backup writes a 0600 patch
+		// to a unique path in host state, and applying into the checkout goes
+		// through the existing reviewed apply flow.
+		unapplied = launchRecreateRecoverFn(ctx, msb, cfg, instance)
+
+		// Recovery may have applied new or modified execution inputs
+		// (.opencode plugins, opencode.json MCP commands, .pi
+		// extensions/settings) into the host checkout after the initial
+		// launch trust check ran. Re-run the trust gate before confirming
+		// recreation or launching the agent.
+		trustRoots := []string{}
+		if root := strings.TrimSpace(projectRoot); root != "" {
+			trustRoots = append(trustRoots, filepath.Clean(root))
+		}
+		if ws := strings.TrimSpace(cfg.WorkspaceDir); ws != "" {
+			cleanWS := filepath.Clean(ws)
+			if len(trustRoots) == 0 || trustRoots[0] != cleanWS {
+				trustRoots = append(trustRoots, cleanWS)
+			}
+		}
+		for _, root := range trustRoots {
+			if err := requireTrustedExecutionInputs(root); err != nil {
+				return 1, err
+			}
 		}
 	}
-	for _, root := range trustRoots {
-		if err := requireTrustedExecutionInputs(root); err != nil {
-			return 1, err
-		}
-	}
 
-	confirmed, err := confirmLaunchRecreateFn(newLaunchRecreateScreen(recreateErr.Reason, unapplied))
+	screen := newLaunchRecreateScreen(reason, unapplied)
+	if !fromLaunch {
+		screen.Description = "Changement : " + reason + ".\n" +
+			"La recréation supprime les sessions de l'agent et les outils installés dans la sandbox."
+		screen.Prompt = "Recréer la sandbox ?"
+	}
+	confirmed, err := confirmLaunchRecreateFn(screen)
 	if err != nil {
 		return 1, err
 	}
 	if !confirmed {
 		return 1, fmt.Errorf("recréation annulée ; rien n'a été détruit")
 	}
-	if err := d.PrepareForRecreate(ctx, codebox.RuntimeMicrosandbox); err != nil {
+	if err := d.PrepareForRecreate(ctx, rt); err != nil {
 		return 1, err
 	}
 	begun := launchNowFn()
-	if err := launchRecreateRunFn(ctx, msb); err != nil {
+	if err := launchRecreateRunFn(ctx, b); err != nil {
 		return 1, err
 	}
-	if err := launchRecreateReadyFn(ctx, d, msb); err != nil {
+	if err := launchRecreateReadyFn(ctx, d, b); err != nil {
 		return 1, err
 	}
 	if d.Launch != nil {
 		d.Launch.Observe(launchNowFn().Sub(begun))
-		d.RecordLaunchSkills()
-		d.Launch.RecordMCP(msb.OpenCodeOverlay.MCPConnectors)
+		if isMSB {
+			d.RecordLaunchSkills()
+			d.Launch.RecordMCP(msb.OpenCodeOverlay.MCPConnectors)
+		}
 	}
-	// No print here: the agent step that follows prints the checklist once (#755).
+	// No checklist print here: the launch's agent step prints it once
+	// (#755), and recreateCmd prints its own.
+	return 0, nil
+}
+
+// recreateIsTTYFn gates the explicit 'codebox recreate' so tests can drive
+// both the terminal and the non-terminal branch.
+var recreateIsTTYFn = isTTY
+
+// recreateCmd is the explicit destructive rebuild. It goes through the same
+// confirm screen and automatic backup as a launch-time recreation; on a
+// non-TTY (CI, scripts) it refuses rather than destroying silently.
+func recreateCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, instance, projectRoot string) (int, error) {
+	if !recreateIsTTYFn() {
+		return 1, fmt.Errorf("recreate est destructeur et exige une confirmation interactive ; lancez 'codebox clean --%s' puis 'codebox start --%s' si vous voulez vraiment recréer", rt, rt)
+	}
+	b, err := d.Backend(rt)
+	if err != nil {
+		return 0, err
+	}
+	code, err := confirmAndRecreate(context.Background(), d, b, rt, cfg, instance, projectRoot, "recréation demandée avec 'codebox recreate'", false)
+	if err != nil {
+		return code, err
+	}
+	printLaunchReport(d.Launch)
+	fmt.Println("Lancez 'codebox' pour démarrer l'agent.")
 	return 0, nil
 }
 
@@ -1691,39 +1768,6 @@ func printLaunchReport(launch *codebox.LaunchUX) {
 	for _, line := range launch.Checklist() {
 		fmt.Fprintln(os.Stderr, line)
 	}
-}
-
-var confirmRecreateFn = confirmDestructiveRecreate
-
-// confirmDestructiveRecreate asks the user to confirm what recreate destroys.
-// On a non-TTY (CI, scripts) it refuses rather than destroying silently: the
-// explicit replacement is `codebox clean --<runtime>` followed by start,
-// which names the instance and the loss in its own output.
-func confirmDestructiveRecreate(rt codebox.Runtime) (int, error) {
-	fmt.Fprintf(os.Stderr, "Attention : recreate --%s reconstruit de zéro l'environnement %s et DÉTRUIT : les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox.\n", rt, rt)
-	if rt == codebox.RuntimeMicrosandbox {
-		fmt.Fprintln(os.Stderr, "Pour récupérer d'abord le travail de l'agent : 'codebox workspace recover' puis 'codebox workspace apply'.")
-	}
-	if !isTTY() {
-		return 1, fmt.Errorf("recreate est destructeur et exige une confirmation interactive ; lancez 'codebox clean --%s' puis 'codebox start --%s' si vous voulez vraiment recréer", rt, rt)
-	}
-	if wizardHuhFn() {
-		confirmed, err := huhConfirm(fmt.Sprintf("Recréer la sandbox (%s) ?", rt), "Les sessions, outils installés et fichiers propres à la sandbox seront supprimés.", false)
-		if err != nil {
-			return 1, err
-		}
-		if !confirmed {
-			return 1, fmt.Errorf("non confirmé ; rien n'a été détruit")
-		}
-		return 0, nil
-	}
-	fmt.Printf("Recréer %s et perdre cet état ? (o/N) ", rt)
-	reply, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-	trimmed := strings.ToLower(strings.TrimSpace(reply))
-	if trimmed != "o" && trimmed != "oui" && trimmed != "y" && trimmed != "yes" && trimmed != strings.ToLower(string(rt)) {
-		return 1, fmt.Errorf("non confirmé ; rien n'a été détruit")
-	}
-	return 0, nil
 }
 
 // isTTY reports whether stdin can actually carry an interactive answer.
@@ -1763,76 +1807,65 @@ func exitCodeOf(err error) int {
 }
 
 func usage() {
-	fmt.Println(`codebox — gérer la sandbox OpenCode
+	fmt.Println(`codebox — un agent de code IA dans une sandbox isolée, sur votre poste
+
+codebox fait travailler un agent de code IA, OpenCode ou Pi, dans une machine
+virtuelle isolée (la sandbox). L'agent travaille sur une copie de votre projet,
+sans vos secrets, et rien ne change dans votre dossier sans votre accord.
 
 Usage :
-  codebox [commande] [--microsandbox | --agent-vm] [--isolation backend | full] [--network strict | registries | open]
+  codebox [commande] [options]
 
-Lancez codebox sans commande pour démarrer le runtime sélectionné. Sur un
-poste non configuré, la valeur par défaut est Microsandbox/full : l'agent et
-l'interface OpenCode native tournent dans la sandbox. L'isolation
-backend est une option explicite qui exécute le backend dans la sandbox
-et attache l'interface du poste.
-
-Commandes :
-  start      Démarrer un backend sans attacher l'interface
-  acp        Exposer l'agent de la sandbox via Agent Client Protocol (Microsandbox/full)
-  stop       Arrêter l'instance du projet courant (stop --all pour toutes les
-             instances codebox)
-  check      Vérifier le backend actif et le provider Albert
-  restart    Arrêter puis démarrer l'instance du projet courant (non destructif)
-  recreate   Reconstruire de zéro la sandbox sélectionnée (destructif ;
-             demande confirmation)
-  logs       Afficher les journaux du runtime sélectionné et quitter
-             (logs --follow pour les suivre)
-  shell      Ouvrir un shell dans le runtime sélectionné
-  clean      Supprimer la sandbox sélectionnée et son état local
-  doctor     Vérifier l'installation du runtime sélectionné
-  config     Afficher la configuration gérée (explain)
-  auth       Gérer les identifiants globaux (add, status, remove)
-  bindings   Approuver ou révoquer les liaisons d'identifiants optionnelles de
-             ce projet (list, approve, revoke)
-  trust      Approuver les entrées de projet liées à l'exécution (status,
-             approve)
-  init       Configurer ce projet : mode de partage, modèle, ressources de la
-             sandbox, MCP géré (navigateur de test) et référence d'identifiant.
-             Interactif par défaut ; voir 'codebox init --help' pour les options.
-  workspace  Gérer le workspace de la sandbox : ce qui
-             franchit la frontière, les ré-inclusions par fichier, le
-             rafraîchissement et le retour relu des changements (status,
-             sync, allow, deny, export, apply, recover). Le dossier du
-             projet sur le poste n'est jamais monté.
-  version    Afficher l'identité de compilation
+Au quotidien :
+  codebox    Démarrer la sandbox et ouvrir l'agent dans le terminal. Au
+             premier lancement, codebox configure d'abord le projet.
+  init       Configurer le projet en trois étapes : provider et clé, modèles,
+             skills. Voir 'codebox init --help'.
+  workspace  Récupérer le travail de l'agent : 'workspace apply' montre les
+             fichiers modifiés et les copie dans votre dossier après relecture ;
+             'workspace export' les fournit sous forme de patch à relire.
+             Autres sous-commandes : status, sync, allow, deny, recover.
+  logs       Afficher les journaux de la sandbox (logs --follow pour les suivre)
+  stop       Arrêter la sandbox du projet (stop --all pour toutes les sandbox)
+  start      Démarrer la sandbox sans ouvrir l'agent
+  restart    Redémarrer la sandbox du projet, sans rien effacer
+  doctor     Vérifier que l'installation fonctionne
+  check      Vérifier que la sandbox répond et que la connexion à Albert API marche
+  auth       Gérer les clés d'API du poste (add, status, remove)
+  version    Afficher la version
   help       Afficher cette aide
 
 Options de lancement :
-  --runtime <microsandbox|agent-vm>  équivaut à --microsandbox ou --agent-vm
-  --harness <opencode|pi>            agent lancé : opencode (défaut) ou pi
-  --browser                          navigateur de test (OpenCode, Microsandbox)
-  --no-browser                       retire le navigateur de test mémorisé
+  --harness <opencode|pi>  agent à lancer : OpenCode (par défaut) ou Pi
+  --browser                ajouter un navigateur de test que l'agent pilote pour
+                           vérifier une application web (OpenCode, sandbox
+                           Microsandbox)
+  --no-browser             retirer le navigateur de test
 
-Ces options sont mémorisées pour le projet ; un simple codebox les réutilise.
+Ces options sont mémorisées pour le projet : un simple codebox les réutilise.
 
-Sélection du runtime :
-  Microsandbox en isolation full est la valeur par défaut : l'agent tourne dans
-  la microVM et son workspace est isolé (aucun fichier du poste n'est
-  monté). Passez --microsandbox ou --agent-vm, ou définissez RUNTIME, pour la
-  remplacer ; un flag explicite l'emporte toujours. --isolation backend
-  sélectionne le mode historique où l'interface tourne sur le poste. agent-vm
-  monte le dossier, transmet l'identifiant à la sandbox en clair et exige
-  --acknowledge-guest-credentials pour démarrer.
-
-  Un .env du dossier de travail n'est pas chargé implicitement ; les variables
-  exportées le sont toujours. La clé d'API se stocke dans le trousseau avec
-  'codebox auth add albert'.
-
-Isolation :
-  --isolation full (défaut) : tout l'agent, interface comprise, tourne dans la
-  sandbox ; le poste n'est qu'un terminal de passage.
-  --isolation backend : l'agent tourne comme serveur dans la sandbox et
-  l'interface s'y attache depuis le poste. ISOLATION est utilisée quand aucun
-  flag n'est fourni ; le flag l'emporte toujours. La façon dont chaque runtime
-  gère l'identifiant dans chaque mode est décrite ci-dessus.`)
+Options avancées :
+  recreate   Reconstruire la sandbox de zéro (efface son contenu ; demande
+             confirmation)
+  clean      Supprimer la sandbox et son état local
+  shell      Ouvrir un shell dans la sandbox
+  config     Afficher la configuration gérée (config explain)
+  bindings   Approuver ou révoquer les accès optionnels de ce projet à des
+             identifiants (list, approve, revoke)
+  trust      Approuver les fichiers du projet exécutés au lancement (status,
+             approve)
+  acp        Relier un éditeur, comme VS Code, à l'agent de la sandbox
+  --runtime <microsandbox|agent-vm>  sandbox utilisée : Microsandbox (par
+             défaut) ou agent-vm ; raccourcis : --microsandbox, --agent-vm.
+             agent-vm partage le dossier et la clé d'API avec la sandbox et
+             demande une confirmation explicite (docs/runtime-agent-vm.md).
+  --isolation <full|backend>  full (par défaut) : tout l'agent tourne dans la
+             sandbox ; backend : l'interface de l'agent tourne sur le poste.
+  --network <strict|registries|open>  accès réseau de la sandbox pour cette
+             session : strict (par défaut), registries (registres de paquets
+             en plus) ou open (Internet public).
+  Variables RUNTIME et ISOLATION : mêmes choix que --runtime et --isolation
+  quand l'option n'est pas fournie. Un .env du projet n'est jamais chargé.`)
 }
 
 // applyProjectSandboxResources applies the project manifest's guest sizing.
