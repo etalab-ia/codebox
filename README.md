@@ -53,6 +53,9 @@ Quand vous quittez l'agent, codebox indique les fichiers qu'il a modifiés et pr
 | `--harness opencode` ou `--harness pi` | Choisit l'agent : OpenCode (par défaut) ou Pi, plus léger. |
 | `--runtime microsandbox` ou `--runtime agent-vm` | Choisit la sandbox : Microsandbox (par défaut) ou agent-vm (macOS et Linux). agent-vm partage directement le dossier du projet et la clé avec la sandbox ; il faut alors ajouter `--acknowledge-guest-credentials`. |
 | `--browser` | Donne à l'agent un navigateur de test (OpenCode sur Microsandbox uniquement). |
+| `--no-browser` | Retire le navigateur de test mémorisé et revient à la valeur par défaut. |
+
+Ces options sont mémorisées pour le projet (dans `.codebox/project.json`) : un simple `codebox` les réutilise. `--harness opencode`, `--runtime microsandbox` et `--no-browser` reviennent aux valeurs par défaut.
 
 Exemple : `codebox --harness pi`. Toutes les commandes : `codebox help`.
 
