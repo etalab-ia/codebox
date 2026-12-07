@@ -9,7 +9,7 @@ set -eu
 
 if [ ! -f /var/lib/codebox/toolchain-ready ]; then
   printf '%s\n' 'codebox : installation des paquets système avec apk…'
-  apk add --no-cache bash build-base ca-certificates curl git nodejs npm procps python3 py3-pip
+  apk add --no-cache bash build-base ca-certificates curl fd ripgrep git nodejs npm procps python3 py3-pip
   mkdir -p /var/lib/codebox
   touch /var/lib/codebox/toolchain-ready
 fi

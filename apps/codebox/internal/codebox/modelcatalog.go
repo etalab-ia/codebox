@@ -78,6 +78,23 @@ type CatalogueModel struct {
 	// MaxContextLength is the model's context window, when the catalogue
 	// reports one. Zero means "unknown" — never fabricated.
 	MaxContextLength int `json:"max_context_length"`
+	// Mode is the OpenAI-compatible "mode" field (EdenAI: "chat",
+	// "embedding"...). Empty when the platform does not report it.
+	Mode string
+	// CompletionChat is Mistral's capabilities.completion_chat. Nil when the
+	// platform does not report it: absent is not "unable to chat".
+	CompletionChat *bool
+}
+
+// CanChat reports whether a non-Albert platform model may be offered as a
+// chat model. Only an explicit refusal excludes it: completion_chat false,
+// or a mode other than chat. The type field is not consulted (#760): Mistral
+// labels its chat models "base" and EdenAI sends none.
+func (m CatalogueModel) CanChat() bool {
+	if m.CompletionChat != nil && !*m.CompletionChat {
+		return false
+	}
+	return m.Mode == "" || m.Mode == "chat"
 }
 
 // Catalogue is a parsed models listing.
@@ -132,6 +149,22 @@ type catalogueEntryJSON struct {
 	Type             string   `json:"type"`
 	Aliases          []string `json:"aliases"`
 	MaxContextLength int      `json:"max_context_length"`
+	Mode             string   `json:"mode,omitempty"`
+	// Capabilities is decoded leniently: a platform sending a non-object
+	// here must not make the whole catalogue unreadable.
+	Capabilities json.RawMessage `json:"capabilities,omitempty"`
+}
+
+// completionChat reads capabilities.completion_chat; nil when absent or
+// unreadable.
+func (e catalogueEntryJSON) completionChat() *bool {
+	var caps struct {
+		CompletionChat *bool `json:"completion_chat"`
+	}
+	if len(e.Capabilities) == 0 || json.Unmarshal(e.Capabilities, &caps) != nil {
+		return nil
+	}
+	return caps.CompletionChat
 }
 
 type catalogueJSON struct {
@@ -175,6 +208,8 @@ func catalogueFromEntries(entries []catalogueEntryJSON) Catalogue {
 			Type:             m.Type,
 			Alias:            strings.Join(m.Aliases, ","),
 			MaxContextLength: m.MaxContextLength,
+			Mode:             m.Mode,
+			CompletionChat:   m.completionChat(),
 		})
 	}
 	return c

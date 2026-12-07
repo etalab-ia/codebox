@@ -490,9 +490,11 @@ Configuration et retrait :
   automatiquement, et ses modèles sont listés juste après. Le récapitulatif
   affiche le serveur configuré et le port du poste ouvert.
 - **En ligne de commande** : `codebox init --replace --local-server auto --model local/<modèle> --yes`
-  (ou un port/URL) pour l'activer ; `codebox init --replace --local-server none --yes`
+  (ou un port/URL) pour l'activer ; `codebox init --replace --local-server none --model <plateforme>/<modèle> --yes`
   pour le retirer à la fois de `.codebox/project.json` et de l'approbation locale
-  `~/.config/codebox/settings.json`.
+  `~/.config/codebox/settings.json`. `--model` peut être omis si Albert reste
+  connecté ou si un modèle d'une plateforme restante est déjà enregistré ; sinon
+  la commande le demande, car codebox ne choisit pas de modèle à votre place.
 - **Vérification de disponibilité** : au lancement et dans `codebox doctor`, un
   avertissement non bloquant signale si le serveur local configuré ne répond pas.
   Ajouter, modifier ou retirer le port du serveur local sur une sandbox

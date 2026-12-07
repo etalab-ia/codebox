@@ -83,6 +83,18 @@ type AlbertModelConfig struct {
 	Vision      bool           `json:"vision,omitempty"`
 }
 
+// opencodeProviderPackage names the OpenCode provider package for a managed
+// platform. Mistral AI's streaming does not fit the generic OpenAI-compatible
+// parser ("Invalid mistral/openai-compatible-chat stream event", #761), so it
+// goes through OpenCode's native Mistral provider; the other platforms stay on
+// the OpenAI-compatible package.
+func opencodeProviderPackage(kind string) string {
+	if kind == string(ProviderMistral) {
+		return "@opencode/ai/providers/mistral"
+	}
+	return "@ai-sdk/openai-compatible"
+}
+
 // opencodeManagedField describes one top-level field the overlay may set.
 type opencodeManagedField struct {
 	name  string
@@ -355,7 +367,7 @@ func renderOverlayJSON(o ManagedOverlay) (string, error) {
 				settings["apiKey"] = "{env:" + provider.APIKeyEnv + "}"
 			}
 			providers[provider.Kind] = map[string]any{
-				"package":  "@ai-sdk/openai-compatible",
+				"package":  opencodeProviderPackage(provider.Kind),
 				"name":     provider.Name,
 				"settings": settings,
 				"models":   models,
