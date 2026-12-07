@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -102,10 +101,10 @@ func exitRecoveryBlock(ctx context.Context, m *codebox.MicrosandboxRuntime, inst
 	if len(unrecovered) == 0 {
 		return
 	}
-	// Warning only (#614): printed in TTY and non-TTY mode, never blocks.
-	if w := sensitiveFilesWarning(codebox.SensitiveGuestChanges(unrecovered)); w != "" {
-		fmt.Fprint(os.Stderr, w)
-	}
+	// Every changed file, rendered as 'codebox workspace apply' does (#766):
+	// no file is singled out, all of them need a review.
+	fmt.Print(formatApplyList(unrecovered, nil, nil))
+	fmt.Println("Relisez-les avant de les récupérer.")
 	noun, agree := "fichier", ""
 	if len(unrecovered) > 1 {
 		noun, agree = "fichiers", "s"
@@ -121,25 +120,6 @@ func exitRecoveryBlock(ctx context.Context, m *codebox.MicrosandboxRuntime, inst
 	if _, err := runWorkspaceApply(m, sourceDir, instance, false); err != nil {
 		fmt.Fprintf(os.Stderr, "La récupération a échoué : %v\n", err)
 	}
-}
-
-// sensitiveFilesWarning lists the sensitive files the agent changed (#614),
-// or returns "" when there are none. The paths come from the guest and are
-// untrusted: a path with a non-printable rune is quoted, so its escape codes
-// cannot drive the user's terminal.
-func sensitiveFilesWarning(paths []string) string {
-	if len(paths) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("Attention : l'agent a modifié des fichiers sensibles, relisez-les avant de les récupérer :\n")
-	for _, p := range paths {
-		if !isPrintable(p) {
-			p = strconv.Quote(p)
-		}
-		b.WriteString("  " + p + "\n")
-	}
-	return b.String()
 }
 
 // isPrintable reports whether every rune of s is graphic.

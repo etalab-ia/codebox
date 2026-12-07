@@ -44,7 +44,7 @@ codebox
 
 codebox démarre la sandbox et ouvre l'agent dans votre terminal. L'agent travaille sur une copie du projet : les fichiers `.env`, les fichiers ignorés par Git et les secrets restent sur votre poste.
 
-Quand vous quittez l'agent, codebox indique les fichiers qu'il a modifiés et propose de les récupérer dans votre dossier avec `codebox workspace apply`. Vous relisez les changements avant de les appliquer. Si vous répondez « Plus tard », lancez `codebox workspace apply` quand vous le souhaitez.
+Quand vous quittez l'agent, codebox liste les fichiers qu'il a modifiés, avec leurs lignes ajoutées et retirées, et propose de les récupérer dans votre dossier avec `codebox workspace apply`. Vous relisez les changements avant de les appliquer. Si vous répondez « Plus tard », lancez `codebox workspace apply` quand vous le souhaitez.
 
 ## Options de lancement
 
@@ -52,7 +52,7 @@ Quand vous quittez l'agent, codebox indique les fichiers qu'il a modifiés et pr
 |---|---|
 | `--harness opencode` ou `--harness pi` | Choisit l'agent : OpenCode (par défaut) ou Pi, plus léger. |
 | `--runtime microsandbox` ou `--runtime agent-vm` | Choisit la sandbox : Microsandbox (par défaut) ou agent-vm (macOS et Linux). agent-vm partage directement le dossier du projet et la clé avec la sandbox ; il faut alors ajouter `--acknowledge-guest-credentials`. |
-| `--browser` | Ajoute le MCP chrome-devtools : l'agent ouvre l'application sur `localhost`, lit les erreurs de la console et les requêtes réseau, prend des captures d'écran. Utile pour le front-end ; environ 2,6 Go à télécharger au premier lancement ; OpenCode sur Microsandbox uniquement. |
+| `--browser` | Ajoute le MCP chrome-devtools : l'agent ouvre l'application sur `localhost`, lit les erreurs de la console et les requêtes réseau, prend des captures d'écran. Utile pour le front-end ; environ 2,6 Go à télécharger au premier lancement ; OpenCode sur Microsandbox uniquement. La revue visuelle demande un modèle qui lit les images (changer avec `/models`) ; sinon l'agent travaille avec la console et le réseau seulement : le modèle par défaut, DeepSeek V4 Flash, ne lit pas ses captures (« attachement en image impossible pour ce modèle »). |
 | `--no-browser` | Retire le navigateur de test mémorisé et revient à la valeur par défaut. |
 
 Ces options sont mémorisées pour le projet (dans `.codebox/project.json`) : un simple `codebox` les réutilise. `--harness opencode`, `--runtime microsandbox` et `--no-browser` reviennent aux valeurs par défaut.

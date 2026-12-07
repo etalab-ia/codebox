@@ -719,11 +719,16 @@ func TestAgentVMRestartIsNonDestructive(t *testing.T) {
 func TestAgentVMRecreateDeletesAndRecreates(t *testing.T) {
 	runner := &fakeRunner{}
 	a := newTestAgentVM(t, runner)
-	if err := a.Recreate(context.Background()); err != nil {
+	var err error
+	out := captureStdout(t, func() { err = a.Recreate(context.Background()) })
+	if err != nil {
 		t.Fatalf("Recreate: %v", err)
 	}
 	if !runner.hasCall("limactl delete") {
 		t.Fatalf("Recreate must delete the VM: %v", runner.calls)
+	}
+	if strings.Contains(out, "DÉTRUIT") || strings.Contains(out, "Recréation de") {
+		t.Fatalf("Recreate must not print its own destruction warning (#765):\n%s", out)
 	}
 }
 

@@ -113,17 +113,51 @@ version=${version#v}
 
 printf 'Installation de codebox\n\n'
 
+# Même rendu que le téléchargement de la sandbox par codebox
+# (runtimeDownloadProgress) : taille du fichier partiel comparée au
+# Content-Length reçu, ou taille seule si elle est inconnue.
+render_progress() {
+	received=$(wc -c < "$destination") || received=0
+	total=$(tr -d '\r' < "$destination.headers" | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }') || total=0
+	LC_ALL=C awk -v r="$received" -v t="$total" 'BEGIN {
+		m = 1048576
+		if (t <= 0) { printf "\r  Téléchargement %.1f Mo", r / m; exit }
+		f = int(r / t * 10); if (f > 10) f = 10
+		bar = ""; for (i = 0; i < 10; i++) bar = bar (i < f ? "█" : "░")
+		printf "\r  Téléchargement %s %.1f Mo / %.1f Mo", bar, r / m, t / m
+	}' >&2
+}
+
+# curl silencieux en arrière-plan, la progression étant rendue par le script.
+curl_with_progress() {
+	: > "$destination"
+	: > "$destination.headers"
+	curl --fail --show-error --silent --dump-header "$destination.headers" "$@" &
+	curl_pid=$!
+	while kill -0 "$curl_pid" 2>/dev/null; do
+		# Un processus en arrière-plan ignore Ctrl-C : l'arrêter comme avant.
+		[ "$interrupted" = 0 ] || kill "$curl_pid" 2>/dev/null || :
+		render_progress
+		sleep 0.25 2>/dev/null || sleep 1
+	done
+	curl_status=0
+	wait "$curl_pid" || curl_status=$?
+	render_progress
+	printf '\n' >&2
+	return "$curl_status"
+}
+
 download() {
 	url=$1
 	destination=$2
 	progress=${3:-0}
-	# Barre de progression seulement si stderr est un terminal (curl y écrit).
+	# Barre de progression seulement si stderr est un terminal.
 	if [ "$progress" = 1 ] && [ -t 2 ]; then
-		set -- --progress-bar
+		set -- curl_with_progress
 	else
-		set -- --silent
+		set -- curl --fail --show-error --silent
 	fi
-	if ! curl --fail --show-error "$@" --location --output "$destination" "$url"; then
+	if ! "$@" --location --output "$destination" "$url"; then
 		# La release existe (l'étiquette vient d'être résolue) mais l'asset
 		# manque : cas typique d'une release dont les binaires ne sont pas
 		# encore publiés. Un dump d'URL brut n'apprend rien à l'utilisateur ;

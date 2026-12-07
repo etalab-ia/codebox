@@ -752,10 +752,10 @@ func (a *AgentVM) Restart(ctx context.Context) error {
 	return a.Start(ctx)
 }
 
-// Recreate is the explicit destructive rebuild of the VM (P07). It names the
-// loss before and after. No lifecycle path reaches it implicitly.
+// Recreate is the explicit destructive rebuild of the VM (P07). No lifecycle
+// path reaches it implicitly; the caller names the loss and asks first
+// (#765).
 func (a *AgentVM) Recreate(ctx context.Context) error {
-	fmt.Printf("Recréation de %s. Cela DÉTRUIT : les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox.\n", a.VMName())
 	if err := a.RestartPreflights(ctx); err != nil {
 		return err
 	}

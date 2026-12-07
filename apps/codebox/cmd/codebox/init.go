@@ -66,6 +66,11 @@ func initCmd(args []string) (int, error) {
 				}
 				opts.Replace = true
 			}
+		} else if initFlagsLeaveSetupOpen(opts) {
+			reused, code, err := offerMachineSetupReuse(opts, in)
+			if reused || err != nil || code != 0 {
+				return code, err
+			}
 		}
 		return combinedFirstRunFn(opts, in)
 	}
@@ -461,6 +466,11 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 				if err != nil {
 					return 1, err
 				}
+				if defaultModel == "" {
+					// #760: no guess among a platform's models; without a
+					// picker here the user names one.
+					return 1, fmt.Errorf("aucun modèle par défaut n'est connu pour la plateforme choisie ; choisissez un modèle avec --model")
+				}
 			}
 			if defaultModel != "" {
 				opts.DefaultModel = defaultModel
@@ -638,6 +648,9 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 			}
 			answers.GitHubRemote = status.Remote
 		}
+		if err := validateInitModelProvider(answers); err != nil {
+			return 1, err
+		}
 		plan, err = wizard.Plan(answers)
 		if err != nil {
 			return 1, err
@@ -790,6 +803,32 @@ func invalidInheritedInitSetting(opts initOptions, answers codebox.InitAnswers) 
 		}
 	}
 	return "", nil
+}
+
+// validateInitModelProvider refuses a main model whose platform is not among
+// the project's platforms (#764): the agent would otherwise start and exit at
+// once with no message. A local model keeps its own, more specific error.
+func validateInitModelProvider(answers codebox.InitAnswers) error {
+	model := normalizeInitModelInput(answers.Model)
+	if model == "" {
+		return nil
+	}
+	kind := codebox.ModelRefProvider(model)
+	if kind == codebox.ProviderLocal {
+		return nil
+	}
+	providers, err := codebox.ResolveProviders(answers.Providers)
+	if err != nil {
+		return err
+	}
+	if providersContain(providers, kind) {
+		return nil
+	}
+	names := make([]string, 0, len(providers))
+	for _, p := range providers {
+		names = append(names, p.Name)
+	}
+	return fmt.Errorf("le modèle %q appartient à la plateforme %s, qui n'est pas configurée ; plateformes configurées : %s. Choisissez un modèle de l'une de ces plateformes", model, kind, strings.Join(names, ", "))
 }
 
 // reconcileInitDefaultModelWithHarness keeps automatic defaults distinct from
@@ -1179,10 +1218,12 @@ func reconcileUserModelsWithoutLocal(models []string, defaultModel string, remai
 // developer's real settings file.
 var saveLastSkillsFn = saveLastSkills
 
+const reuseMachineSetupTitle = "Reprendre la configuration de ce poste ?"
+
 // reusePreviousSetupFn asks whether a new project takes this machine's previous
 // configuration (#664). A seam so tests never open a real huh prompt.
-var reusePreviousSetupFn = func(description string) (bool, error) {
-	return huhConfirm("Reprendre votre configuration précédente ?", description, true)
+var reusePreviousSetupFn = func(title, description string) (bool, error) {
+	return huhConfirm(title, description, true)
 }
 
 func saveLastSkills(skills []string) error {
@@ -2238,45 +2279,82 @@ func offerProjectInitWithReader(projectRoot string, parsed parsedArgs, given *bu
 	if in == nil {
 		in = bufio.NewReader(os.Stdin)
 	}
-	// #664: a machine that already went through setup is offered its previous
-	// choices in one question. A probe error falls through: combinedFirstRun
-	// calls the same probe and reports it.
-	if completed, cerr := setupCompletedFn(); cerr == nil && completed {
-		if us, ok := currentUserSettings(); ok && len(us.Providers) > 0 && us.DefaultModel != "" {
-			names := make([]string, 0, len(us.Providers))
-			for _, p := range us.Providers {
-				name := strings.TrimSpace(p.Name)
-				if name == "" {
-					name = setupPlatformDisplayName(string(p.Kind))
-				}
-				names = append(names, name)
-			}
-			skills := "aucune"
-			if len(us.LastSkills) > 0 {
-				skills = strings.Join(us.LastSkills, ", ")
-			}
-			description := fmt.Sprintf("Plateformes : %s\nModèle par défaut : %s\nSkills : %s",
-				strings.Join(names, ", "), setupModelLabel(us.DefaultModel), skills)
-			reuse, err := reusePreviousSetupFn(description)
-			if err != nil {
-				return false, 1, err
-			}
-			if reuse {
-				code, err = initRun(initOptions{
-					Root: projectRoot, FromLaunch: true, Yes: true,
-					Skills: append([]string(nil), us.LastSkills...),
-					Set:    map[string]bool{"root": true, "skills": true},
-				}, in, true)
-				if err != nil || code != 0 {
-					return false, code, err
-				}
-				return true, 0, nil
-			}
-		}
+	launch := initOptions{Root: projectRoot, FromLaunch: true, Set: map[string]bool{"root": true}}
+	reused, code, err := offerMachineSetupReuse(launch, in)
+	if err != nil || code != 0 {
+		return false, code, err
 	}
-	code, err = combinedFirstRunFn(initOptions{Root: projectRoot, FromLaunch: true, Set: map[string]bool{"root": true}}, in)
+	if reused {
+		return true, 0, nil
+	}
+	code, err = combinedFirstRunFn(launch, in)
 	if err != nil || code != 0 {
 		return false, code, err
 	}
 	return true, 0, nil
+}
+
+// offerMachineSetupReuse offers a new project this machine's previous choices
+// in one question (#664). Both plain 'codebox' and 'codebox init' ask it
+// (#771). reused=true means the answer was yes and the project is written; a
+// "no", an incomplete machine setup or a probe error (combinedFirstRun calls
+// the same probe and reports it) returns reused=false so the caller opens the
+// three steps.
+func offerMachineSetupReuse(opts initOptions, in *bufio.Reader) (reused bool, code int, err error) {
+	completed, cerr := setupCompletedFn()
+	if cerr != nil || !completed {
+		return false, 0, nil
+	}
+	us, ok := currentUserSettings()
+	if !ok || len(us.Providers) == 0 || us.DefaultModel == "" {
+		return false, 0, nil
+	}
+	names := make([]string, 0, len(us.Providers))
+	for _, p := range us.Providers {
+		name := strings.TrimSpace(p.Name)
+		if name == "" {
+			name = setupPlatformDisplayName(string(p.Kind))
+		}
+		names = append(names, name)
+	}
+	skills := "aucune"
+	if len(us.LastSkills) > 0 {
+		skills = strings.Join(us.LastSkills, ", ")
+	}
+	// The platforms are every one configured on this machine, the skills only
+	// those of the last project: the labels say so.
+	description := fmt.Sprintf("Plateformes connues sur ce poste : %s\nModèle par défaut : %s\nSkills du dernier projet : %s",
+		strings.Join(names, ", "), setupModelLabel(us.DefaultModel), skills)
+	reuse, err := reusePreviousSetupFn(reuseMachineSetupTitle, description)
+	if err != nil {
+		return false, 1, err
+	}
+	if !reuse {
+		return false, 0, nil
+	}
+	opts.Yes = true
+	opts.Skills = append([]string(nil), us.LastSkills...)
+	set := map[string]bool{"skills": true}
+	for k, v := range opts.Set {
+		set[k] = v
+	}
+	opts.Set = set
+	code, err = initRun(opts, in, true)
+	if err != nil || code != 0 {
+		return false, code, err
+	}
+	return true, 0, nil
+}
+
+// initFlagsLeaveSetupOpen reports whether the command line leaves every setup
+// answer to the user: only --root (where) and --github (an extra, not a
+// platform, model or skill choice) may be given for 'codebox init' to offer
+// the machine's previous setup, as plain 'codebox' does with no choice flag.
+func initFlagsLeaveSetupOpen(opts initOptions) bool {
+	for k := range opts.Set {
+		if k != "root" && k != "github" {
+			return false
+		}
+	}
+	return true
 }

@@ -61,14 +61,7 @@ Le mode réseau, le navigateur et l'agent sont fixés à la création de la sand
 Quand vous quittez l'agent, codebox affiche « Session terminée. ». Si la sandbox tourne encore, il fait le point :
 
 - **Branche de l'agent** : si l'agent a créé une branche dans la sandbox, codebox l'indique. Il précise si elle a été poussée et donne le lien de la pull request, par exemple « Branche pushée : <branche>, pull request en draft : <lien> » ou « Branche créée dans la sandbox mais non pushée : <branche> ». Ce n'est possible qu'avec l'accord GitHub (étape 6).
-- **Avertissement sur les fichiers sensibles** : si l'agent a modifié des fichiers sensibles, codebox les liste d'abord :
-  - la CI (`.github/`, `.gitlab-ci.yml`) ;
-  - les instructions d'agent (`AGENTS.md`, `CLAUDE.md`) ;
-  - la configuration de l'outillage (`.codebox/`, `.opencode/`, `.pi/`, `Makefile`, `Dockerfile`, `package.json`, `go.mod`…) ;
-  - les tests.
-
-  Cet avertissement ne bloque rien : relisez ces fichiers avant de les récupérer.
-- **Fichiers non récupérés** : codebox indique combien de fichiers l'agent a modifiés sans qu'ils soient dans votre dossier ni déjà poussés sur sa branche. Il propose « Les récupérer maintenant (codebox workspace apply) » ou « Plus tard ». Sans terminal interactif, il affiche seulement la commande à lancer.
+- **Fichiers non récupérés** : codebox liste chaque fichier que l'agent a modifié sans qu'il soit dans votre dossier ni déjà poussé sur sa branche, avec ses lignes ajoutées et retirées, comme `codebox workspace apply`. Il ajoute « Relisez-les avant de les récupérer. », puis propose « Les récupérer maintenant (codebox workspace apply) » ou « Plus tard ». Sans terminal interactif, il affiche seulement la commande à lancer.
 - **Arrêter la sandbox ?** « Non » (recommandé) : la reprise est immédiate, mais la mémoire reste réservée. « Oui » : la mémoire est libérée, et la reprise prend plus de temps.
 
 Pour reprendre la session : `codebox`.

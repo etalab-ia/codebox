@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"charm.land/huh/v2"
@@ -140,12 +141,12 @@ func formatApplyList(changes []codebox.GuestChange, recovered map[string]bool, r
 	fmt.Fprintf(&b, "Modifications de l'agent dans la sandbox : %d %s\n\n", len(changes), noun)
 	width := 0
 	for _, c := range changes {
-		if len(c.Rel) > width {
-			width = len(c.Rel)
+		if n := len(displayGuestPath(c.Rel)); n > width {
+			width = n
 		}
 	}
 	for _, c := range changes {
-		fmt.Fprintf(&b, "  %s %-*s %s", guestChangeMarker(c.Status), width, c.Rel, guestChangeCounts(c))
+		fmt.Fprintf(&b, "  %s %-*s %s", guestChangeMarker(c.Status), width, displayGuestPath(c.Rel), guestChangeCounts(c))
 		if recovered[c.Rel] {
 			b.WriteString("   (déjà récupéré)")
 		} else if reason := refused[c.Rel]; reason != "" {
@@ -154,6 +155,15 @@ func formatApplyList(changes []codebox.GuestChange, recovered map[string]bool, r
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+// displayGuestPath quotes a guest path holding a non-printable rune: the
+// path is untrusted, and its escape codes must not drive the terminal.
+func displayGuestPath(rel string) string {
+	if !isPrintable(rel) {
+		return strconv.Quote(rel)
+	}
+	return rel
 }
 
 func guestChangeMarker(status byte) string {

@@ -1983,45 +1983,6 @@ func TestBackupGuestChangesForRecreateIncludesSyntheticReversals(t *testing.T) {
 	})
 }
 
-// TestSensitiveGuestChanges pins the sensitive-path list of #614: CI files,
-// agent instructions, tooling config and tests. Only the test patterns use
-// "**/"; the other entries match the project root only.
-func TestSensitiveGuestChanges(t *testing.T) {
-	match := []string{
-		".github/workflows/x.yml", ".gitlab-ci.yml", ".gitlab/ci/a.yml",
-		"AGENTS.md", "CLAUDE.md", ".codebox/project.json", ".opencode/plugin/p.ts", ".pi/settings.json",
-		"Makefile", "Dockerfile", "Dockerfile.dev", ".pre-commit-config.yaml", ".gitleaks.toml",
-		"go.mod", "package.json", "pkg/foo_test.go", "web/a_test.ts", "test/x.sh", "src/tests/y.py",
-	}
-	noMatch := []string{"src/main.go", "README.md"}
-	for _, rel := range match {
-		if got := SensitiveGuestChanges([]GuestChange{{Rel: rel}}); len(got) != 1 || got[0] != rel {
-			t.Errorf("SensitiveGuestChanges(%q) = %v, want it to match", rel, got)
-		}
-	}
-	for _, rel := range noMatch {
-		if got := SensitiveGuestChanges([]GuestChange{{Rel: rel}}); got != nil {
-			t.Errorf("SensitiveGuestChanges(%q) = %v, want no match", rel, got)
-		}
-	}
-}
-
-// TestSensitiveGuestChangesKeepsOrder checks that a mixed slice returns only
-// the matching paths, in input order.
-func TestSensitiveGuestChangesKeepsOrder(t *testing.T) {
-	changes := []GuestChange{
-		{Rel: "src/main.go"},
-		{Rel: "AGENTS.md"},
-		{Rel: "README.md"},
-		{Rel: ".github/workflows/x.yml"},
-	}
-	got := SensitiveGuestChanges(changes)
-	want := []string{"AGENTS.md", ".github/workflows/x.yml"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("SensitiveGuestChanges = %v, want %v", got, want)
-	}
-}
-
 // TestBootStoppedForDeliveryAppliesThenStopsAgain pins #762: after "Plus
 // tard" then "Arrêter la sandbox ? Oui", 'codebox workspace apply' must boot
 // the stopped sandbox, deliver the agent's changes, and leave it stopped.

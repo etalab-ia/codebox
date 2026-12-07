@@ -23,11 +23,13 @@ cat > "$fake_bin/curl" <<'EOF'
 #!/bin/sh
 set -eu
 output=''
+headers=''
 url=''
 [ -z "${FAKE_ARGS_LOG:-}" ] || printf '%s\n' "$*" >> "$FAKE_ARGS_LOG"
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 		-o|--output) output=$2; shift 2 ;;
+		-D|--dump-header) headers=$2; shift 2 ;;
 		-w|--write-out) shift 2 ;;
 		-*) shift ;;
 		*) url=$1; shift ;;
@@ -49,6 +51,7 @@ case "$url" in
 		if [ "${FAKE_MISSING_ASSET:-0}" = 1 ]; then
 			exit 22
 		fi
+		[ -z "$headers" ] || printf 'HTTP/2 200\r\ncontent-length: %s\r\n\r\n' "$(wc -c < "$FAKE_BINARY")" > "$headers"
 		cp "$FAKE_BINARY" "$output"
 		;;
 	*)
@@ -137,6 +140,7 @@ rm -f "$temp_root/setup-called"
 # stderr redirigé vers un fichier : pas de terminal, donc pas de barre de progression.
 run_installer "$home" "$good_sums" 0 0 0 > "$temp_root/success.out" 2> "$temp_root/success.err" || { cat "$temp_root/success.err" >&2; exit 1; }
 if grep -F -- '--progress-bar' "$temp_root/args" >/dev/null; then printf 'progress bar shown without a terminal\n' >&2; exit 1; fi
+if grep -F 'Téléchargement' "$temp_root/success.err" >/dev/null; then printf 'progress line shown without a terminal\n' >&2; exit 1; fi
 asset_args=$(grep -F "/$asset" "$temp_root/args" || true)
 for flag in --silent --fail --show-error; do
 	printf '%s\n' "$asset_args" | grep -F -- "$flag" >/dev/null || { printf 'binary download lacks %s\n' "$flag" >&2; exit 1; }
@@ -264,10 +268,12 @@ except ChildProcessError:
 sys.stdout.write(out.decode("utf-8", "replace"))
 PY
 [ -f "$pipe_tty_home/launch-called" ] || { printf 'curl|sh interactive install did not invoke bare codebox with a real PTY device\n' >&2; cat "$temp_root/pipe-tty.out" >&2; exit 1; }
-# stderr est le PTY : la barre de progression doit être demandée pour le binaire seulement.
+# stderr est le PTY : la barre de progression, au format de codebox, est
+# rendue par le script pour le binaire seulement (curl reste silencieux).
 pipe_tty_asset_args=$(grep -F "/$asset" "$pipe_tty_home/args" || true)
-printf '%s\n' "$pipe_tty_asset_args" | grep -F -- '--progress-bar' >/dev/null || { printf 'binary download has no progress bar on a terminal\n' >&2; exit 1; }
-for flag in --fail --show-error; do
+grep -F 'Téléchargement ██████████ 0.0 Mo / 0.0 Mo' "$temp_root/pipe-tty.out" >/dev/null || { printf 'binary download has no codebox-style progress bar on a terminal\n' >&2; cat "$temp_root/pipe-tty.out" >&2; exit 1; }
+if grep -F -- '--progress-bar' "$pipe_tty_home/args" >/dev/null; then printf 'curl progress bar used on a terminal\n' >&2; exit 1; fi
+for flag in --silent --fail --show-error; do
 	printf '%s\n' "$pipe_tty_asset_args" | grep -F -- "$flag" >/dev/null || { printf 'binary download lacks %s on a terminal\n' "$flag" >&2; exit 1; }
 done
 pipe_tty_sums_args=$(grep -F '/SHA256SUMS' "$pipe_tty_home/args" || true)

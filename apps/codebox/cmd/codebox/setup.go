@@ -786,9 +786,9 @@ func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupW
 		}
 		stored := codebox.ContainsCredentialKind(j.CredentialKinds, string(setupProviderStoreKind(provider)))
 		if stored {
-			if !quietStatus {
-				fmt.Printf("Clé %s déjà enregistrée.\n", provider.Name)
-			}
+			// Said in every flow, the concise first run included: a key reused
+			// without a word looks like a skipped step (#771).
+			fmt.Printf("Clé %s déjà enregistrée sur ce poste : réutilisée.\n", provider.Name)
 			continue
 		}
 		updatedProvider, verified, err := providerKeyStageWithOptions(ctx, w, in, provider, fallback, stateDir, header, quietStatus)
@@ -2016,6 +2016,10 @@ var setupModelPickerRun = func(initial setupModelPicker) (setupModelPicker, erro
 	return picker, nil
 }
 
+// errNoSetupModels reports an empty model list: the first run goes back to
+// the platform step on it instead of exiting (#760).
+var errNoSetupModels = errors.New("aucun modèle n'est disponible sur les plateformes configurées")
+
 func promptSetupModels(providers []codebox.InferenceProvider, current []string, currentDefault string) ([]string, string, bool, error) {
 	return promptSetupModelsWithPrefix(providers, current, currentDefault, "[2/3]", false)
 }
@@ -2091,7 +2095,7 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 		}
 		known := map[string]bool{}
 		for _, model := range models {
-			if model.Type != "" && model.Type != "text-generation" {
+			if !model.CanChat() {
 				continue
 			}
 			known[model.ID] = true
@@ -2111,7 +2115,7 @@ func promptSetupModelsWithPrefix(providers []codebox.InferenceProvider, current 
 		}
 	}
 	if len(choices) == 0 {
-		return nil, "", false, fmt.Errorf("aucun modèle n'est disponible sur les plateformes configurées")
+		return nil, "", false, errNoSetupModels
 	}
 
 	selected := map[string]bool{}

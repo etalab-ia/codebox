@@ -424,7 +424,14 @@ func run(args []string) (int, error) {
 		code, err := lifecycleCmd(d, rt, parsed.action, parsed.follow)
 		reportLocalModelServerDoctor(os.Stdout, cfg.Providers)
 		return code, err
-	case "start", "logs", "shell", "restart", "recreate", "clean":
+	case "recreate":
+		// Without a project folder there is no checkout to back the
+		// sandbox's work up into.
+		if projErr != nil {
+			return recreateCmd(d, cfg, rt, instance, "")
+		}
+		return recreateCmd(d, cfg, rt, instance, projectRoot)
+	case "start", "logs", "shell", "restart", "clean":
 		return lifecycleCmd(d, rt, parsed.action, parsed.follow)
 	default:
 		return 2, fmt.Errorf("Argument inconnu : %s", parsed.action)
@@ -1325,8 +1332,10 @@ func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, in
 	if cfg.Isolation == codebox.IsolationFull {
 		// The whole agent lives in the guest: no host opencode preflight, no
 		// health endpoint, no attach. The host is only a terminal passthrough.
+		started := launchNowFn()
 		agentErr := b.RunAgent(ctx)
 		code := exitCodeOf(agentErr)
+		reportEarlyAgentExit(ctx, b, started)
 		exitScreen(ctx, d, cfg, rt, instance)
 		return code, agentErr
 	}
@@ -1369,10 +1378,37 @@ func attachCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, in
 		}
 	}
 	printLaunchReport(d.Launch)
+	started := launchNowFn()
 	attachErr := codebox.RunInteractiveEnv(codebox.OpenCodeClientEnv(cfg.Password), "opencode", openCodeAttachArgs(endpoint, resumeArgs)...)
 	code := exitCodeOf(attachErr)
+	reportEarlyAgentExit(ctx, b, started)
 	exitScreen(ctx, d, cfg, rt, instance)
 	return code, attachErr
+}
+
+// agentEarlyExitWindow is how soon after its start an agent exit is treated
+// as a failure to start rather than a session the user closed (#764).
+const agentEarlyExitWindow = 5 * time.Second
+
+// agentEarlyExitLogLines is how many log lines an early exit shows.
+const agentEarlyExitLogLines = 10
+
+// reportEarlyAgentExit prints the end of the agent log when the agent exited
+// right after its start, so the cause is visible without a second command.
+func reportEarlyAgentExit(ctx context.Context, b codebox.Backend, started time.Time) {
+	if launchNowFn().Sub(started) >= agentEarlyExitWindow {
+		return
+	}
+	fmt.Fprintln(os.Stderr, "\nL'agent s'est arrêté juste après son démarrage.")
+	if t, ok := b.(interface {
+		LogTail(context.Context, int) (string, error)
+	}); ok {
+		if tail, err := t.LogTail(ctx, agentEarlyExitLogLines); err == nil && strings.TrimSpace(tail) != "" {
+			fmt.Fprintln(os.Stderr, "Dernières lignes de son journal :")
+			fmt.Fprintln(os.Stderr, tail)
+		}
+	}
+	fmt.Fprintln(os.Stderr, "Journal complet : codebox logs")
 }
 
 // openCodeAttachArgs keeps the host-TUI backend path consistent with the
@@ -1390,17 +1426,11 @@ func lifecycleCmd(d *codebox.Dispatcher, rt codebox.Runtime, action string, foll
 	}
 	ctx := context.Background()
 
-	// start, restart and recreate all refuse to run while another
-	// runtime's instance is active. recreate displaces the selected
-	// runtime's own instance, not another runtime's: leaving Prepare out
-	// would start a second environment while the first is still up,
-	// violating the one-active-instance policy.
+	// start and restart refuse to run while another runtime's instance is
+	// active. recreate has its own path (recreateCmd), which prepares after
+	// the confirmation.
 	if action == "start" || action == "restart" {
 		if err := d.Prepare(ctx, rt); err != nil {
-			return 0, err
-		}
-	} else if action == "recreate" {
-		if err := d.PrepareForRecreate(ctx, rt); err != nil {
 			return 0, err
 		}
 	}
@@ -1412,14 +1442,6 @@ func lifecycleCmd(d *codebox.Dispatcher, rt codebox.Runtime, action string, foll
 		// restart is non-destructive (P07): it stops and starts the existing
 		// instance, preserving disk and guest state.
 		err = b.Restart(ctx)
-	case "recreate":
-		// recreate is the explicit destructive rebuild. The destruction is
-		// named and confirmed; on a non-TTY (CI, scripts) it refuses rather
-		// than destroying silently.
-		if code, cerr := confirmRecreateFn(rt); cerr != nil {
-			return code, cerr
-		}
-		err = b.Recreate(ctx)
 	case "clean":
 		err = b.Clean(ctx)
 	case "doctor":
@@ -1431,14 +1453,11 @@ func lifecycleCmd(d *codebox.Dispatcher, rt codebox.Runtime, action string, foll
 	default:
 		err = fmt.Errorf("action non prise en charge %q", action)
 	}
-	if err == nil && (action == "restart" || action == "recreate") {
+	if err == nil && action == "restart" {
 		err = d.WaitLaunchReady(ctx, b)
 	}
-	if err == nil && (action == "start" || action == "restart" || action == "recreate") {
+	if err == nil && (action == "start" || action == "restart") {
 		printLaunchReport(d.Launch)
-	}
-	if err == nil && action == "recreate" {
-		fmt.Println("Lancez 'codebox' pour démarrer l'agent.")
 	}
 	return 0, err
 }
@@ -1473,6 +1492,8 @@ type launchRecreateScreen struct {
 	Title       string
 	Description string
 	Note        string
+	// Prompt is the plain-text (--no-color) question.
+	Prompt string
 }
 
 // newLaunchRecreateScreen builds the screen for a given recreate cause and
@@ -1483,6 +1504,7 @@ func newLaunchRecreateScreen(reason string, unapplied int) launchRecreateScreen 
 		Title: "Recréer la sandbox maintenant ?",
 		Description: "Changement : " + reason + ".\n" +
 			"La recréation supprime les sessions de l'agent et les outils installés dans la sandbox, puis relance l'agent.",
+		Prompt: "Recréer la sandbox et démarrer l'agent ?",
 	}
 	switch {
 	case unapplied > 0:
@@ -1530,7 +1552,7 @@ var confirmLaunchRecreateFn = func(s launchRecreateScreen) (bool, error) {
 		return confirmed, nil
 	}
 	fmt.Fprintln(os.Stderr, s.render())
-	fmt.Fprint(os.Stderr, "Recréer la sandbox et démarrer l'agent ? (o/N) ")
+	fmt.Fprintf(os.Stderr, "%s (o/N) ", s.Prompt)
 	reply, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	switch strings.ToLower(strings.TrimSpace(reply)) {
 	case "o", "oui", "y", "yes":
@@ -1557,6 +1579,11 @@ func launchRecreateBackupPath(stateDir, instance string) string {
 // when the sandbox could not be recovered or the count could not be checked:
 // the confirm screen then warns that changes may be lost.
 var launchRecreateRecoverFn = func(ctx context.Context, msb *codebox.MicrosandboxRuntime, cfg codebox.Config, instance string) int {
+	// 'codebox recreate' can target a sandbox that does not exist yet:
+	// there is nothing to back up then, and nothing to warn about.
+	if exists, err := msb.Exists(ctx); err == nil && !exists {
+		return 0
+	}
 	if err := msb.Recover(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "Sauvegarde automatique impossible avant recréation : %v\n", err)
 		return -1
@@ -1594,72 +1621,122 @@ var launchRecreateRecoverFn = func(ctx context.Context, msb *codebox.Microsandbo
 	return len(unrecovered)
 }
 
-var launchRecreateRunFn = func(ctx context.Context, msb *codebox.MicrosandboxRuntime) error {
-	return msb.Recreate(ctx)
+var launchRecreateRunFn = func(ctx context.Context, b codebox.Backend) error {
+	return b.Recreate(ctx)
 }
 
 // launchRecreateReadyFn waits for the recreated sandbox to be ready. It is a
 // test seam so tests do not wait on the real guest toolchain (#755).
-var launchRecreateReadyFn = func(ctx context.Context, d *codebox.Dispatcher, msb *codebox.MicrosandboxRuntime) error {
-	return d.WaitLaunchReady(ctx, msb)
+var launchRecreateReadyFn = func(ctx context.Context, d *codebox.Dispatcher, b codebox.Backend) error {
+	return d.WaitLaunchReady(ctx, b)
 }
 
-// handleInteractiveRecreateOnLaunch saves any unrecovered sealed-workspace
-// work to a unique host-state patch (and offers reviewed workspace apply),
-// revalidates execution-input trust in case recovery wrote or changed
-// plugins/extensions/MCP commands, asks one yes/no confirmation, and
-// recreates the sandbox so attachCmd can launch the agent directly (#507).
+// handleInteractiveRecreateOnLaunch is the launch-time entry to
+// confirmAndRecreate: the cause is the creation-fixed change the reconcile
+// refused to apply in place (#507).
 func handleInteractiveRecreateOnLaunch(ctx context.Context, d *codebox.Dispatcher, msb *codebox.MicrosandboxRuntime, cfg codebox.Config, instance, projectRoot string, recreateErr *codebox.ErrRecreateNeeded) (int, error) {
-	// Automatically inspect and back up sealed-workspace work before asking
-	// for recreate confirmation. Never write directly into the host checkout
-	// without review: automatic backup writes a 0600 patch to a unique path in
-	// host state, and applying into the checkout goes through the existing
-	// reviewed apply flow.
-	unapplied := launchRecreateRecoverFn(ctx, msb, cfg, instance)
+	return confirmAndRecreate(ctx, d, msb, codebox.RuntimeMicrosandbox, cfg, instance, projectRoot, recreateErr.Reason, true)
+}
 
-	// Recovery may have applied new or modified execution inputs (.opencode
-	// plugins, opencode.json MCP commands, .pi extensions/settings) into the
-	// host checkout after the initial launch trust check ran. Re-run the trust
-	// gate before confirming recreation or launching the agent.
-	trustRoots := []string{}
-	if root := strings.TrimSpace(projectRoot); root != "" {
-		trustRoots = append(trustRoots, filepath.Clean(root))
-	}
-	if ws := strings.TrimSpace(cfg.WorkspaceDir); ws != "" {
-		cleanWS := filepath.Clean(ws)
-		if len(trustRoots) == 0 || trustRoots[0] != cleanWS {
-			trustRoots = append(trustRoots, cleanWS)
+// confirmAndRecreate is the single path to a sandbox recreation (#765): the
+// launch after a configuration change and the explicit 'codebox recreate'
+// both go through it. On Microsandbox it saves any unrecovered
+// sealed-workspace work to a unique host-state patch (and offers reviewed
+// workspace apply), revalidates execution-input trust in case recovery wrote
+// or changed plugins/extensions/MCP commands, then asks one yes/no
+// confirmation that names the cause and what is deleted, and only then
+// recreates the sandbox. Callers must only reach it on a terminal.
+// fromLaunch says whether the agent starts right after the recreation; the
+// explicit command without a project folder has no checkout to back up into.
+func confirmAndRecreate(ctx context.Context, d *codebox.Dispatcher, b codebox.Backend, rt codebox.Runtime, cfg codebox.Config, instance, projectRoot, reason string, fromLaunch bool) (int, error) {
+	msb, isMSB := b.(*codebox.MicrosandboxRuntime)
+	unapplied := 0
+	if isMSB && (fromLaunch || projectRoot != "") {
+		// Automatically inspect and back up sealed-workspace work before
+		// asking for recreate confirmation. Never write directly into the
+		// host checkout without review: automatic backup writes a 0600 patch
+		// to a unique path in host state, and applying into the checkout goes
+		// through the existing reviewed apply flow.
+		unapplied = launchRecreateRecoverFn(ctx, msb, cfg, instance)
+
+		// Recovery may have applied new or modified execution inputs
+		// (.opencode plugins, opencode.json MCP commands, .pi
+		// extensions/settings) into the host checkout after the initial
+		// launch trust check ran. Re-run the trust gate before confirming
+		// recreation or launching the agent.
+		trustRoots := []string{}
+		if root := strings.TrimSpace(projectRoot); root != "" {
+			trustRoots = append(trustRoots, filepath.Clean(root))
+		}
+		if ws := strings.TrimSpace(cfg.WorkspaceDir); ws != "" {
+			cleanWS := filepath.Clean(ws)
+			if len(trustRoots) == 0 || trustRoots[0] != cleanWS {
+				trustRoots = append(trustRoots, cleanWS)
+			}
+		}
+		for _, root := range trustRoots {
+			if err := requireTrustedExecutionInputs(root); err != nil {
+				return 1, err
+			}
 		}
 	}
-	for _, root := range trustRoots {
-		if err := requireTrustedExecutionInputs(root); err != nil {
-			return 1, err
-		}
-	}
 
-	confirmed, err := confirmLaunchRecreateFn(newLaunchRecreateScreen(recreateErr.Reason, unapplied))
+	screen := newLaunchRecreateScreen(reason, unapplied)
+	if !fromLaunch {
+		screen.Description = "Changement : " + reason + ".\n" +
+			"La recréation supprime les sessions de l'agent et les outils installés dans la sandbox."
+		screen.Prompt = "Recréer la sandbox ?"
+	}
+	confirmed, err := confirmLaunchRecreateFn(screen)
 	if err != nil {
 		return 1, err
 	}
 	if !confirmed {
 		return 1, fmt.Errorf("recréation annulée ; rien n'a été détruit")
 	}
-	if err := d.PrepareForRecreate(ctx, codebox.RuntimeMicrosandbox); err != nil {
+	if err := d.PrepareForRecreate(ctx, rt); err != nil {
 		return 1, err
 	}
 	begun := launchNowFn()
-	if err := launchRecreateRunFn(ctx, msb); err != nil {
+	if err := launchRecreateRunFn(ctx, b); err != nil {
 		return 1, err
 	}
-	if err := launchRecreateReadyFn(ctx, d, msb); err != nil {
+	if err := launchRecreateReadyFn(ctx, d, b); err != nil {
 		return 1, err
 	}
 	if d.Launch != nil {
 		d.Launch.Observe(launchNowFn().Sub(begun))
-		d.RecordLaunchSkills()
-		d.Launch.RecordMCP(msb.OpenCodeOverlay.MCPConnectors)
+		if isMSB {
+			d.RecordLaunchSkills()
+			d.Launch.RecordMCP(msb.OpenCodeOverlay.MCPConnectors)
+		}
 	}
-	// No print here: the agent step that follows prints the checklist once (#755).
+	// No checklist print here: the launch's agent step prints it once
+	// (#755), and recreateCmd prints its own.
+	return 0, nil
+}
+
+// recreateIsTTYFn gates the explicit 'codebox recreate' so tests can drive
+// both the terminal and the non-terminal branch.
+var recreateIsTTYFn = isTTY
+
+// recreateCmd is the explicit destructive rebuild. It goes through the same
+// confirm screen and automatic backup as a launch-time recreation; on a
+// non-TTY (CI, scripts) it refuses rather than destroying silently.
+func recreateCmd(d *codebox.Dispatcher, cfg codebox.Config, rt codebox.Runtime, instance, projectRoot string) (int, error) {
+	if !recreateIsTTYFn() {
+		return 1, fmt.Errorf("recreate est destructeur et exige une confirmation interactive ; lancez 'codebox clean --%s' puis 'codebox start --%s' si vous voulez vraiment recréer", rt, rt)
+	}
+	b, err := d.Backend(rt)
+	if err != nil {
+		return 0, err
+	}
+	code, err := confirmAndRecreate(context.Background(), d, b, rt, cfg, instance, projectRoot, "recréation demandée avec 'codebox recreate'", false)
+	if err != nil {
+		return code, err
+	}
+	printLaunchReport(d.Launch)
+	fmt.Println("Lancez 'codebox' pour démarrer l'agent.")
 	return 0, nil
 }
 
@@ -1691,39 +1768,6 @@ func printLaunchReport(launch *codebox.LaunchUX) {
 	for _, line := range launch.Checklist() {
 		fmt.Fprintln(os.Stderr, line)
 	}
-}
-
-var confirmRecreateFn = confirmDestructiveRecreate
-
-// confirmDestructiveRecreate asks the user to confirm what recreate destroys.
-// On a non-TTY (CI, scripts) it refuses rather than destroying silently: the
-// explicit replacement is `codebox clean --<runtime>` followed by start,
-// which names the instance and the loss in its own output.
-func confirmDestructiveRecreate(rt codebox.Runtime) (int, error) {
-	fmt.Fprintf(os.Stderr, "Attention : recreate --%s reconstruit de zéro l'environnement %s et DÉTRUIT : les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox.\n", rt, rt)
-	if rt == codebox.RuntimeMicrosandbox {
-		fmt.Fprintln(os.Stderr, "Pour récupérer d'abord le travail de l'agent : 'codebox workspace recover' puis 'codebox workspace apply'.")
-	}
-	if !isTTY() {
-		return 1, fmt.Errorf("recreate est destructeur et exige une confirmation interactive ; lancez 'codebox clean --%s' puis 'codebox start --%s' si vous voulez vraiment recréer", rt, rt)
-	}
-	if wizardHuhFn() {
-		confirmed, err := huhConfirm(fmt.Sprintf("Recréer la sandbox (%s) ?", rt), "Les sessions, outils installés et fichiers propres à la sandbox seront supprimés.", false)
-		if err != nil {
-			return 1, err
-		}
-		if !confirmed {
-			return 1, fmt.Errorf("non confirmé ; rien n'a été détruit")
-		}
-		return 0, nil
-	}
-	fmt.Printf("Recréer %s et perdre cet état ? (o/N) ", rt)
-	reply, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-	trimmed := strings.ToLower(strings.TrimSpace(reply))
-	if trimmed != "o" && trimmed != "oui" && trimmed != "y" && trimmed != "yes" && trimmed != strings.ToLower(string(rt)) {
-		return 1, fmt.Errorf("non confirmé ; rien n'a été détruit")
-	}
-	return 0, nil
 }
 
 // isTTY reports whether stdin can actually carry an interactive answer.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -238,6 +239,19 @@ func TestCombinedFirstRunMistralResolvesUsableProjectModel(t *testing.T) {
 		return []codebox.CatalogueModel{{ID: "mistral-small-latest"}, {ID: "mistral-large-latest"}}, nil
 	}
 	t.Cleanup(func() { setupProviderCatalogueFn = catalogue })
+	// #760: no guessed default; the user picks Mistral Large in the list.
+	picker := setupModelPickerRun
+	var offered []string
+	setupModelPickerRun = func(initial setupModelPicker) (setupModelPicker, error) {
+		for _, choice := range initial.choices {
+			offered = append(offered, choice.Ref())
+		}
+		initial.selected = map[string]bool{"mistral/mistral-large-latest": true}
+		initial.defaultModel = "mistral/mistral-large-latest"
+		initial.done = true
+		return initial, nil
+	}
+	t.Cleanup(func() { setupModelPickerRun = picker })
 	choose := firstRunChoosePlatformsFn
 	firstRunChoosePlatformsFn = func([]codebox.SetupPlatform, *bufio.Reader, string) ([]codebox.SetupPlatform, error) {
 		return []codebox.SetupPlatform{{Kind: string(codebox.ProviderMistral), CredentialRef: "mistral:api.mistral.ai"}}, nil
@@ -256,6 +270,9 @@ func TestCombinedFirstRunMistralResolvesUsableProjectModel(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "[1/3] Providers : Mistral AI ✅") {
 		t.Fatalf("step [1/3] summary missing Mistral AI:\n%s", stdout)
+	}
+	if strings.Join(offered, ",") != "mistral/mistral-small-latest,mistral/mistral-large-latest" {
+		t.Fatalf("model list offered = %v, want every catalogue model", offered)
 	}
 	if initOpts.DefaultModel != "mistral/mistral-large-latest" {
 		t.Fatalf("project default model = %q", initOpts.DefaultModel)
@@ -360,7 +377,7 @@ func TestFormatFirstRunStep1Summary(t *testing.T) {
 	}
 }
 
-func TestCombinedFirstRunRejectsEmbeddingOnlyProviderCatalogue(t *testing.T) {
+func TestCombinedFirstRunEmbeddingOnlyCatalogueReturnsToPlatformStep(t *testing.T) {
 	root := initTestProject(t)
 	stateDir, _, _ := stubCombinedRunEnvironment(t, false)
 	j, err := codebox.ReadSetupJournal(codebox.DefaultFS, stateDir)
@@ -371,13 +388,22 @@ func TestCombinedFirstRunRejectsEmbeddingOnlyProviderCatalogue(t *testing.T) {
 	if err := codebox.WriteSetupJournal(codebox.DefaultFS, stateDir, j); err != nil {
 		t.Fatal(err)
 	}
-	catalogue := setupProviderCatalogueFn
-	setupProviderCatalogueFn = func(codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
-		return []codebox.CatalogueModel{{ID: "text-embedding-3", Type: "embedding"}}, nil
+	stubProviderCatalogueJSON(t, `{"data":[{"id":"text-embedding-3","mode":"embedding"}]}`)
+	picker := setupModelPickerRun
+	setupModelPickerRun = func(setupModelPicker) (setupModelPicker, error) {
+		t.Fatal("model picker must not open on an empty model list")
+		return setupModelPicker{}, nil
 	}
-	t.Cleanup(func() { setupProviderCatalogueFn = catalogue })
+	t.Cleanup(func() { setupModelPickerRun = picker })
+	// The first pass picks an embedding-only platform; the user then leaves
+	// the platform step on the second pass.
 	choose := firstRunChoosePlatformsFn
+	platformCalls := 0
 	firstRunChoosePlatformsFn = func([]codebox.SetupPlatform, *bufio.Reader, string) ([]codebox.SetupPlatform, error) {
+		platformCalls++
+		if platformCalls > 1 {
+			return nil, errors.New("abandon de test")
+		}
 		return []codebox.SetupPlatform{{
 			Kind:          string(codebox.ProviderOpenAICompatible),
 			Name:          "EmbedOnly",
@@ -386,41 +412,46 @@ func TestCombinedFirstRunRejectsEmbeddingOnlyProviderCatalogue(t *testing.T) {
 		}}, nil
 	}
 	t.Cleanup(func() { firstRunChoosePlatformsFn = choose })
-	chooseModels := firstRunChooseModelsFn
-	firstRunChooseModelsFn = func([]codebox.InferenceProvider, []string, string) ([]string, string, error) {
-		t.Fatal("model picker must not run when provider has no verifiable chat model")
-		return nil, "", nil
+	var code int
+	var runErr error
+	stdout := captureStdout(t, func() {
+		code, runErr = combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	})
+	if platformCalls != 2 {
+		t.Fatalf("platform step ran %d times, want 2 (back to [1/3] on an empty list)", platformCalls)
 	}
-	t.Cleanup(func() { firstRunChooseModelsFn = chooseModels })
-	code, err := combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
-	if code == 0 || err == nil || !strings.Contains(err.Error(), "aucun modèle de conversation vérifiable") {
-		t.Fatalf("embedding-only provider = %d, %v; want verifiable-chat-model error", code, err)
+	if !strings.Contains(stdout, "Aucun modèle de conversation n'est disponible sur EmbedOnly") {
+		t.Fatalf("missing back-to-platform message:\n%s", stdout)
+	}
+	if code == 0 || runErr == nil || !strings.Contains(runErr.Error(), "abandon de test") {
+		t.Fatalf("run = %d, %v; want the second platform step's cancellation", code, runErr)
 	}
 }
 
-func TestFirstRunDefaultModelUsesProviderCatalogue(t *testing.T) {
+func TestFirstRunDefaultModelDoesNotGuessForOtherPlatforms(t *testing.T) {
 	setupTestEnv(t)
 	catalogue := setupProviderCatalogueFn
 	t.Cleanup(func() { setupProviderCatalogueFn = catalogue })
+	setupProviderCatalogueFn = func(codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
+		t.Fatal("#760: the default model is picked by the user, not guessed from the catalogue")
+		return nil, nil
+	}
 	for _, tc := range []struct {
-		name     string
-		kind     codebox.ProviderKind
-		baseURL  string
-		models   []codebox.CatalogueModel
-		expected string
+		name    string
+		kind    codebox.ProviderKind
+		baseURL string
 	}{
-		{name: "Mistral preferred default", kind: codebox.ProviderMistral, models: []codebox.CatalogueModel{{ID: "mistral-small-latest"}, {ID: "mistral-large-latest"}}, expected: "mistral/mistral-large-latest"},
-		{name: "OpenAI-compatible first verified chat model", kind: codebox.ProviderOpenAICompatible, baseURL: "https://openrouter.ai/api/v1", models: []codebox.CatalogueModel{{ID: "embedding-model", Type: "embedding"}, {ID: "example/chat-model", Type: "text-generation"}}, expected: "openai-compatible/example/chat-model"},
+		{name: "Mistral", kind: codebox.ProviderMistral},
+		{name: "OpenAI-compatible", kind: codebox.ProviderOpenAICompatible, baseURL: "https://openrouter.ai/api/v1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			setupProviderCatalogueFn = func(codebox.InferenceProvider) ([]codebox.CatalogueModel, error) { return tc.models, nil }
 			provider, err := codebox.ResolveProvider(codebox.ProviderSettings{Kind: tc.kind, Name: "Test", BaseURL: tc.baseURL})
 			if err != nil {
 				t.Fatal(err)
 			}
 			got, err := firstRunDefaultModel(t.TempDir(), []codebox.InferenceProvider{provider})
-			if err != nil || got != tc.expected {
-				t.Fatalf("default model = %q, %v; want %q", got, err, tc.expected)
+			if err != nil || got != "" {
+				t.Fatalf("default model = %q, %v; want none (the user picks)", got, err)
 			}
 		})
 	}
@@ -581,9 +612,10 @@ func TestInitRunPiUsesCompatibleFallbackForAutomaticDefault(t *testing.T) {
 	}
 }
 
-func TestCombinedFirstRunProviderFlagResolvesCompatibleDefault(t *testing.T) {
-	root := initTestProject(t)
-	_, _, initOpts := stubCombinedRunEnvironment(t, true)
+// writeAlbertMachineDefault saves a machine whose default model is Albert's,
+// with a Mistral connection available.
+func writeAlbertMachineDefault(t *testing.T) string {
+	t.Helper()
 	settingsPath, err := codebox.UserSettingsPath()
 	if err != nil {
 		t.Fatal(err)
@@ -599,14 +631,31 @@ func TestCombinedFirstRunProviderFlagResolvesCompatibleDefault(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	catalogue := setupProviderCatalogueFn
-	setupProviderCatalogueFn = func(provider codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
-		if provider.Kind != codebox.ProviderMistral {
-			t.Fatalf("unexpected catalogue provider: %s", provider.Kind)
+	return settingsPath
+}
+
+// #760: an interactive run with the platform given by flag and no --model
+// shows the step [2/3] list; the model the user picks becomes the default.
+func TestCombinedFirstRunProviderFlagWithoutModelShowsPicker(t *testing.T) {
+	root := initTestProject(t)
+	_, _, initOpts := stubCombinedRunEnvironment(t, true)
+	settingsPath := writeAlbertMachineDefault(t)
+	stubProviderCatalogueJSON(t, `{"data":[
+		{"id":"mistral-small-latest","type":"base","capabilities":{"completion_chat":true}},
+		{"id":"mistral-large-latest","type":"base","capabilities":{"completion_chat":true}}
+	]}`)
+	picker := setupModelPickerRun
+	var offered []string
+	setupModelPickerRun = func(initial setupModelPicker) (setupModelPicker, error) {
+		for _, choice := range initial.choices {
+			offered = append(offered, choice.Ref())
 		}
-		return []codebox.CatalogueModel{{ID: "mistral-large-latest"}}, nil
+		initial.selected = map[string]bool{"mistral/mistral-large-latest": true}
+		initial.defaultModel = "mistral/mistral-large-latest"
+		initial.done = true
+		return initial, nil
 	}
-	t.Cleanup(func() { setupProviderCatalogueFn = catalogue })
+	t.Cleanup(func() { setupModelPickerRun = picker })
 	code, err := combinedFirstRun(initOptions{
 		Root:      root,
 		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderMistral}},
@@ -615,8 +664,11 @@ func TestCombinedFirstRunProviderFlagResolvesCompatibleDefault(t *testing.T) {
 	if err != nil || code != 0 {
 		t.Fatalf("flag-selected provider first run = %d, %v", code, err)
 	}
-	if initOpts.DefaultModel != "mistral/mistral-large-latest" {
-		t.Fatalf("flag-selected project default = %q", initOpts.DefaultModel)
+	if strings.Join(offered, ",") != "mistral/mistral-large-latest,mistral/mistral-small-latest" {
+		t.Fatalf("model list offered = %v, want every catalogue chat model", offered)
+	}
+	if initOpts.DefaultModel != "mistral/mistral-large-latest" || strings.Join(initOpts.Models, ",") != "mistral/mistral-large-latest" {
+		t.Fatalf("project models = %v, default %q; want the picked model", initOpts.Models, initOpts.DefaultModel)
 	}
 	us, err := codebox.ReadUserSettings(codebox.DefaultFS, settingsPath)
 	if err != nil {
@@ -624,6 +676,38 @@ func TestCombinedFirstRunProviderFlagResolvesCompatibleDefault(t *testing.T) {
 	}
 	if us.DefaultModel != "albert/deepseek-v4-flash" {
 		t.Fatalf("flag-selected project changed machine default: %q", us.DefaultModel)
+	}
+}
+
+// With the platform given by flag there is no step [1/3] to go back to: an
+// empty list stops the run with a clear message, never a loop.
+func TestCombinedFirstRunProviderFlagEmptyListStops(t *testing.T) {
+	root := initTestProject(t)
+	_, _, initOpts := stubCombinedRunEnvironment(t, true)
+	writeAlbertMachineDefault(t)
+	stubProviderCatalogueJSON(t, `{"data":[{"id":"mistral-embed","type":"base","capabilities":{"completion_chat":false}}]}`)
+	picker := setupModelPickerRun
+	setupModelPickerRun = func(setupModelPicker) (setupModelPicker, error) {
+		t.Fatal("model picker must not open on an empty model list")
+		return setupModelPicker{}, nil
+	}
+	t.Cleanup(func() { setupModelPickerRun = picker })
+	choose := firstRunChoosePlatformsFn
+	firstRunChoosePlatformsFn = func([]codebox.SetupPlatform, *bufio.Reader, string) ([]codebox.SetupPlatform, error) {
+		t.Fatal("the flag path has no platform step to go back to")
+		return nil, nil
+	}
+	t.Cleanup(func() { firstRunChoosePlatformsFn = choose })
+	code, err := combinedFirstRun(initOptions{
+		Root:      root,
+		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderMistral}},
+		Set:       map[string]bool{"root": true, "providers": true},
+	}, bufio.NewReader(strings.NewReader("")))
+	if code == 0 || err == nil || !strings.Contains(err.Error(), "aucun modèle de conversation n'est disponible sur Mistral AI") {
+		t.Fatalf("empty flag-path list = %d, %v; want the no-chat-model error", code, err)
+	}
+	if initOpts.Root != "" {
+		t.Fatalf("project init must not run without a model: %+v", *initOpts)
 	}
 }
 
@@ -774,7 +858,7 @@ func TestCombinedFirstRunReplaceUncheckingLocalServerRemovesHostApproval(t *test
 	}
 }
 
-func TestInitRunProviderFlagYesResolvesCompatibleDefault(t *testing.T) {
+func TestInitRunProviderFlagYesWithoutModelAsksForModel(t *testing.T) {
 	setupTestEnv(t)
 	root := initTestProject(t)
 	stubInitSkillResolver(t)
@@ -794,11 +878,9 @@ func TestInitRunProviderFlagYesResolvesCompatibleDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	catalogue := setupProviderCatalogueFn
-	setupProviderCatalogueFn = func(provider codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
-		if provider.Kind != codebox.ProviderMistral {
-			t.Fatalf("unexpected catalogue provider: %s", provider.Kind)
-		}
-		return []codebox.CatalogueModel{{ID: "mistral-large-latest"}}, nil
+	setupProviderCatalogueFn = func(codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
+		t.Fatal("#760: no default is guessed from the catalogue")
+		return nil, nil
 	}
 	t.Cleanup(func() { setupProviderCatalogueFn = catalogue })
 	code, err := initRun(initOptions{
@@ -806,15 +888,12 @@ func TestInitRunProviderFlagYesResolvesCompatibleDefault(t *testing.T) {
 		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderMistral}},
 		Set:       map[string]bool{"root": true, "providers": true},
 	}, bufio.NewReader(strings.NewReader("")), false)
-	if err != nil || code != 0 {
-		t.Fatalf("scripted provider-flag init = %d, %v", code, err)
+	// No TTY and no --model: an error, never a guess and never a loop.
+	if code == 0 || err == nil || !strings.Contains(err.Error(), "choisissez un modèle avec --model") {
+		t.Fatalf("scripted provider-flag init = %d, %v; want a --model request", code, err)
 	}
-	manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if manifest.Model != "mistral/mistral-large-latest" {
-		t.Fatalf("scripted project model = %q", manifest.Model)
+	if _, err := os.Stat(codebox.ProjectManifestPath(root)); !os.IsNotExist(err) {
+		t.Fatalf("no manifest may be written without a model: %v", err)
 	}
 	us, err := codebox.ReadUserSettings(codebox.DefaultFS, settingsPath)
 	if err != nil {
@@ -1012,20 +1091,26 @@ func TestCombinedFirstRunExplicitModelSkipsCatalogue(t *testing.T) {
 	}
 }
 
-func TestFirstRunDefaultModelRequiresVerifiedChatModel(t *testing.T) {
+func TestFirstRunDefaultModelKeepsSavedPlatformChoice(t *testing.T) {
 	setupTestEnv(t)
+	settingsPath, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion: 2,
+		Models:        []string{"openai-compatible/example/chat-model"},
+		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderOpenAICompatible, Name: "Test", BaseURL: "https://openrouter.ai/api/v1"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	provider, err := codebox.ResolveProvider(codebox.ProviderSettings{Kind: codebox.ProviderOpenAICompatible, Name: "Test", BaseURL: "https://openrouter.ai/api/v1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalogue := setupProviderCatalogueFn
-	setupProviderCatalogueFn = func(codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
-		return []codebox.CatalogueModel{{ID: "embedding-model", Type: "embedding"}, {ID: "rerank-model", Type: "rerank"}}, nil
-	}
-	t.Cleanup(func() { setupProviderCatalogueFn = catalogue })
 	model, err := firstRunDefaultModel(t.TempDir(), []codebox.InferenceProvider{provider})
-	if err == nil || model != "" || !strings.Contains(err.Error(), "modèle explicite") {
-		t.Fatalf("non-chat default = %q, %v; want explicit-model error", model, err)
+	if err != nil || model != "openai-compatible/example/chat-model" {
+		t.Fatalf("saved choice = %q, %v; want openai-compatible/example/chat-model", model, err)
 	}
 }
 
@@ -1636,6 +1721,38 @@ func TestCombinedFirstRunPrintsCheckedLinesAndKeepsKeyScreenInsideHuh(t *testing
 	}
 }
 
+// TestCombinedFirstRunSaysSavedKeyIsReused pins #771: a key already stored on
+// this machine is reused with one line naming the platform, never silently.
+func TestCombinedFirstRunSaysSavedKeyIsReused(t *testing.T) {
+	root := initTestProject(t)
+	_, forms, _ := stubCombinedRunEnvironment(t, false) // every key reads as stored
+	origChoose, origModels := firstRunChoosePlatformsFn, firstRunChooseModelsFn
+	t.Cleanup(func() { firstRunChoosePlatformsFn, firstRunChooseModelsFn = origChoose, origModels })
+	firstRunChoosePlatformsFn = func(current []codebox.SetupPlatform, _ *bufio.Reader, _ string) ([]codebox.SetupPlatform, error) {
+		return current, nil
+	}
+	firstRunChooseModelsFn = func(_ []codebox.InferenceProvider, _ []string, _ string) ([]string, string, error) {
+		return []string{"deepseek-ai/DeepSeek-V4-Flash-0731"}, "albert/deepseek-v4-flash", nil
+	}
+	var code int
+	var err error
+	stdout := captureStdout(t, func() {
+		code, err = combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	})
+	if code != 0 || err != nil {
+		t.Fatalf("combinedFirstRun = (%d, %v)", code, err)
+	}
+	const line = "Clé Albert API (État) déjà enregistrée sur ce poste : réutilisée."
+	if n := strings.Count(stdout, line); n != 1 {
+		t.Fatalf("want %q exactly once, got %d in:\n%s", line, n, stdout)
+	}
+	for _, view := range *forms {
+		if strings.Contains(view, "Clé Albert API") {
+			t.Fatalf("a stored key must not be asked again:\n%s", view)
+		}
+	}
+}
+
 func TestCombinedFirstRunSavesInitialModelsAndSkipsPickerOnNextProject(t *testing.T) {
 	project1 := initTestProject(t)
 	project2 := initTestProject(t)
@@ -1791,178 +1908,100 @@ func TestRunSuppressesDotenvWarningAcrossCommands(t *testing.T) {
 	}
 }
 
-func TestFirstRunWelcomeWarnsAndDefaultsToAbortInHomeDir(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-
-	origRun := huhRun
-	t.Cleanup(func() { huhRun = origRun })
-
-	var rendered string
-	huhRun = func(form *huh.Form) error {
-		form.Init()
-		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-		rendered = ansi.Strip(form.View())
-		// Leave the confirm field at its default value (false / Non).
-		return nil
+// stubProviderCatalogueJSON serves a platform's raw /models answer and routes
+// the setup catalogue loader through the real parser (no key involved).
+func stubProviderCatalogueJSON(t *testing.T, body string) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+	catalogue := setupProviderCatalogueFn
+	setupProviderCatalogueFn = func(provider codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
+		provider.CatalogueURL = server.URL + "/models"
+		return codebox.FetchProviderModels(context.Background(), server.Client(), provider, "")
 	}
-
-	err := firstRunWelcome(home)
-	if err == nil {
-		t.Fatalf("firstRunWelcome(HOME) must abort when the user keeps the default Non; rendered:\n%s", rendered)
-	}
-	if !strings.Contains(rendered, "codebox : dossier personnel (~)") || strings.Contains(rendered, "/3]") {
-		t.Fatalf("firstRunWelcome(HOME) must show the home guard title without a counter:\n%s", rendered)
-	}
-	if !strings.Contains(rendered, "dossier personnel") || !strings.Contains(rendered, "cd ") {
-		t.Fatalf("firstRunWelcome(HOME) must warn about home directory and suggest cd into a project:\n%s", rendered)
-	}
-	if !strings.Contains(err.Error(), "dossier de projet") {
-		t.Fatalf("abort error = %q, want French project-directory guidance", err.Error())
-	}
+	t.Cleanup(func() { setupProviderCatalogueFn = catalogue })
 }
 
-func TestFirstRunWelcomeAllowsExplicitConfirmInHomeDir(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-
-	origRun := huhRun
-	t.Cleanup(func() { huhRun = origRun })
-
-	huhRun = func(form *huh.Form) error {
-		form.Init()
-		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-		// Toggle confirm from default Non to Oui and submit.
-		_, _ = form.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
-		return nil
+// stubOfferedModels records the refs the model list offers and confirms the
+// picker's initial state.
+func stubOfferedModels(t *testing.T) *[]string {
+	t.Helper()
+	offered := &[]string{}
+	picker := setupModelPickerRun
+	setupModelPickerRun = func(initial setupModelPicker) (setupModelPicker, error) {
+		for _, choice := range initial.choices {
+			*offered = append(*offered, choice.Ref())
+		}
+		initial.done = true
+		return initial, nil
 	}
-
-	if err := firstRunWelcome(home); err != nil {
-		t.Fatalf("firstRunWelcome(HOME) with explicit Oui confirmation = %v, want nil", err)
-	}
+	t.Cleanup(func() { setupModelPickerRun = picker })
+	return offered
 }
 
-func TestFirstRunWelcomeDoesNotWarnInProjectSubdirOfHome(t *testing.T) {
-	home := t.TempDir()
-	project := filepath.Join(home, "mon-projet")
-	if err := os.MkdirAll(project, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-
-	origRun := huhRun
-	t.Cleanup(func() { huhRun = origRun })
-
-	var forms int
-	huhRun = func(form *huh.Form) error {
-		forms++
-		return nil
-	}
-
-	if err := firstRunWelcome(project); err != nil {
-		t.Fatalf("firstRunWelcome(~/mon-projet) = %v, want nil", err)
-	}
-	if forms != 0 {
-		t.Fatalf("project subdirectory under HOME must show no form, got %d", forms)
-	}
-}
-
-func TestFirstRunWelcomeShowsNothingInProjectFolder(t *testing.T) {
-	home := t.TempDir()
-	project := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-
-	origRun := huhRun
-	t.Cleanup(func() { huhRun = origRun })
-
-	var forms int
-	huhRun = func(form *huh.Form) error {
-		forms++
-		return nil
-	}
-
-	if err := firstRunWelcome(project); err != nil {
-		t.Fatalf("firstRunWelcome(project) = %v, want nil", err)
-	}
-	if forms != 0 {
-		t.Fatalf("firstRunWelcome(project) must show no form, got %d", forms)
-	}
-}
-
-func TestFirstRunWelcomeWarnsOnRelativeRootInHomeDir(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-
-	wd, err := os.Getwd()
+// #760: Mistral labels every model "type": "base" and flags chat models with
+// capabilities.completion_chat.
+func TestPromptSetupModelsListsMistralChatModels(t *testing.T) {
+	setupTestEnv(t)
+	stubProviderCatalogueJSON(t, `{"object":"list","data":[
+		{"id":"mistral-medium-latest","type":"base","capabilities":{"completion_chat":true}},
+		{"id":"mistral-embed","type":"base","capabilities":{"completion_chat":false}}
+	]}`)
+	offered := stubOfferedModels(t)
+	provider, err := codebox.ResolveProvider(codebox.ProviderSettings{Kind: codebox.ProviderMistral, Name: "Mistral AI"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chdir(home); err != nil {
-		t.Fatal(err)
+	if _, _, _, err := promptSetupModelsWithPrefix([]codebox.InferenceProvider{provider}, nil, "", "[2/3]", true); err != nil {
+		t.Fatalf("Mistral model list: %v", err)
 	}
-	t.Cleanup(func() { _ = os.Chdir(wd) })
-
-	origRun := huhRun
-	t.Cleanup(func() { huhRun = origRun })
-
-	var rendered string
-	huhRun = func(form *huh.Form) error {
-		form.Init()
-		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-		rendered = ansi.Strip(form.View())
-		return nil
+	if !containsString(*offered, "mistral/mistral-medium-latest") {
+		t.Fatalf("offered = %v, want the chat model mistral/mistral-medium-latest", *offered)
 	}
-
-	if err := firstRunWelcome("."); err == nil {
-		t.Fatalf("firstRunWelcome(\".\") in HOME must abort on default Non; rendered:\n%s", rendered)
-	}
-	if !strings.Contains(rendered, "codebox : dossier personnel (~)") || !strings.Contains(rendered, "Dossier : ~") {
-		t.Fatalf("firstRunWelcome(\".\") in HOME must display ~ and warn:\n%s", rendered)
+	if containsString(*offered, "mistral/mistral-embed") {
+		t.Fatalf("offered = %v, the embedding model must not be offered", *offered)
 	}
 }
 
-func TestFirstRunWelcomeDisplaysTildeWhenHomeIsSymlinked(t *testing.T) {
-	base := t.TempDir()
-	realHome := filepath.Join(base, "real-home")
-	if err := os.MkdirAll(realHome, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	symHome := filepath.Join(base, "sym-home")
-	if err := os.Symlink(realHome, symHome); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
-	}
-	t.Setenv("HOME", symHome)
-	t.Setenv("USERPROFILE", symHome)
-
-	wd, err := os.Getwd()
+// #760: EdenAI sends no "type" and marks chat models with "mode": "chat"; the
+// first run shows the list instead of stopping before it.
+func TestCombinedFirstRunShowsEdenAIModelList(t *testing.T) {
+	root := initTestProject(t)
+	stateDir, _, initOpts := stubCombinedRunEnvironment(t, false)
+	j, err := codebox.ReadSetupJournal(codebox.DefaultFS, stateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chdir(realHome); err != nil {
+	j.CredentialKinds = []string{"openai-compatible:api.edenai.run"}
+	if err := codebox.WriteSetupJournal(codebox.DefaultFS, stateDir, j); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chdir(wd) })
-
-	origRun := huhRun
-	t.Cleanup(func() { huhRun = origRun })
-
-	var rendered string
-	huhRun = func(form *huh.Form) error {
-		form.Init()
-		_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-		rendered = ansi.Strip(form.View())
-		return nil
+	stubProviderCatalogueJSON(t, `{"object":"list","data":[
+		{"id":"openai/gpt-4o","mode":"chat"},
+		{"id":"openai/text-embedding-3-small","mode":"embedding"}
+	]}`)
+	offered := stubOfferedModels(t)
+	choose := firstRunChoosePlatformsFn
+	firstRunChoosePlatformsFn = func([]codebox.SetupPlatform, *bufio.Reader, string) ([]codebox.SetupPlatform, error) {
+		return []codebox.SetupPlatform{{
+			Kind:          string(codebox.ProviderOpenAICompatible),
+			Name:          "EdenAI",
+			BaseURL:       "https://api.edenai.run/v3",
+			CredentialRef: "openai-compatible:api.edenai.run",
+		}}, nil
 	}
-
-	if err := firstRunWelcome("."); err == nil {
-		t.Fatalf("firstRunWelcome(\".\") in symlinked HOME must abort on default Non; rendered:\n%s", rendered)
+	t.Cleanup(func() { firstRunChoosePlatformsFn = choose })
+	code, err := combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	if err != nil || code != 0 {
+		t.Fatalf("EdenAI first run = %d, %v; want the model list", code, err)
 	}
-	if !strings.Contains(rendered, "Dossier : ~") || !strings.Contains(rendered, "codebox : dossier personnel (~)") {
-		t.Fatalf("firstRunWelcome(\".\") in symlinked HOME must display Dossier : ~ and warn:\n%s", rendered)
+	if strings.Join(*offered, ",") != "openai-compatible/openai/gpt-4o" {
+		t.Fatalf("offered = %v, want only the chat model", *offered)
+	}
+	if initOpts.DefaultModel != "openai-compatible/openai/gpt-4o" {
+		t.Fatalf("project default = %q, want the picked model", initOpts.DefaultModel)
 	}
 }

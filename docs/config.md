@@ -84,7 +84,11 @@ un écran d'accueil puis trois étapes : `[1/3]` provider et clé, `[2/3]` modè
 `[3/3]` skills. Le choix du provider et des modèles est fait pour chaque projet
 (les cinq modèles Albert recommandés sont cochés par défaut, avec DeepSeek V4
 Flash comme modèle principal) ; les clés déjà enregistrées sur le poste sont
-réutilisables sans être resaisies. Aucune skill ni aucun MCP n'est
+réutilisées sans être resaisies, et une ligne le signale (« Clé Mistral AI déjà
+enregistrée sur ce poste : réutilisée. »). Sur un poste déjà configuré, un
+nouveau projet propose d'abord « Reprendre la configuration de ce poste ? »
+(plateformes connues sur ce poste, skills du dernier projet) ; « Non » ouvre
+les trois étapes. Aucune skill ni aucun MCP n'est
 présélectionné et une sélection vide est validée directement. L'agent
 (OpenCode) et la sandbox (Microsandbox) ne sont pas demandés ; GitHub s'active
 avec `codebox init --github` et le navigateur de test avec
@@ -490,9 +494,11 @@ Configuration et retrait :
   automatiquement, et ses modèles sont listés juste après. Le récapitulatif
   affiche le serveur configuré et le port du poste ouvert.
 - **En ligne de commande** : `codebox init --replace --local-server auto --model local/<modèle> --yes`
-  (ou un port/URL) pour l'activer ; `codebox init --replace --local-server none --yes`
+  (ou un port/URL) pour l'activer ; `codebox init --replace --local-server none --model <plateforme>/<modèle> --yes`
   pour le retirer à la fois de `.codebox/project.json` et de l'approbation locale
-  `~/.config/codebox/settings.json`.
+  `~/.config/codebox/settings.json`. `--model` peut être omis si Albert reste
+  connecté ou si un modèle d'une plateforme restante est déjà enregistré ; sinon
+  la commande le demande, car codebox ne choisit pas de modèle à votre place.
 - **Vérification de disponibilité** : au lancement et dans `codebox doctor`, un
   avertissement non bloquant signale si le serveur local configuré ne répond pas.
   Ajouter, modifier ou retirer le port du serveur local sur une sandbox
