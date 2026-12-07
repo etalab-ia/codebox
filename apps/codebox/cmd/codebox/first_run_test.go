@@ -105,7 +105,7 @@ func TestCombinedFirstRunAsksThreeSteps(t *testing.T) {
 			t.Errorf("form titles missing %q, forms=%v", want, *forms)
 		}
 	}
-	for _, want := range []string{"[2/3] Modèles :", "[3/3] Skills :"} {
+	for _, want := range []string{"[1/3] Providers :", "[2/3] Modèles :", "[3/3] Skills :"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("stdout missing %q:\n%s", want, stdout)
 		}
@@ -243,9 +243,19 @@ func TestCombinedFirstRunMistralResolvesUsableProjectModel(t *testing.T) {
 		return []codebox.SetupPlatform{{Kind: string(codebox.ProviderMistral), CredentialRef: "mistral:api.mistral.ai"}}, nil
 	}
 	t.Cleanup(func() { firstRunChoosePlatformsFn = choose })
-	code, err := combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
-	if err != nil || code != 0 {
-		t.Fatalf("Mistral-only first run = %d, %v", code, err)
+	var code int
+	stdout := captureStdout(t, func() {
+		var runErr error
+		code, runErr = combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+		if runErr != nil {
+			t.Errorf("combinedFirstRun: %v", runErr)
+		}
+	})
+	if code != 0 {
+		t.Fatalf("Mistral-only first run code = %d", code)
+	}
+	if !strings.Contains(stdout, "[1/3] Providers : Mistral AI ✅") {
+		t.Fatalf("step [1/3] summary missing Mistral AI:\n%s", stdout)
 	}
 	if initOpts.DefaultModel != "mistral/mistral-large-latest" {
 		t.Fatalf("project default model = %q", initOpts.DefaultModel)
@@ -272,6 +282,81 @@ func TestCombinedFirstRunMistralResolvesUsableProjectModel(t *testing.T) {
 	}
 	if us.DefaultModel != "mistral/mistral-large-latest" || len(us.Models) != 1 || us.Models[0] != "mistral/mistral-large-latest" {
 		t.Fatalf("fresh-machine model choice must be saved as initial default for reuse (#561): %+v", us)
+	}
+}
+
+func TestCombinedFirstRunPrintsStep1SummaryBeforeStep2ForAlbertAndLocal(t *testing.T) {
+	root := initTestProject(t)
+	stateDir, _, initOpts := stubCombinedRunEnvironment(t, false)
+	j, err := codebox.ReadSetupJournal(codebox.DefaultFS, stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A host-bound reference lets the existing stage reuse the saved key, so no
+	// key prompt opens. No credential value is involved in this test.
+	j.CredentialKinds = []string{"albert:albert.api.etalab.gouv.fr"}
+	if err := codebox.WriteSetupJournal(codebox.DefaultFS, stateDir, j); err != nil {
+		t.Fatal(err)
+	}
+	origDetect, origProbe := detectLocalModelServersFn, probeLocalModelServerFn
+	t.Cleanup(func() {
+		detectLocalModelServersFn = origDetect
+		probeLocalModelServerFn = origProbe
+	})
+	detectLocalModelServersFn = func(context.Context, *http.Client) []codebox.LocalServerCandidate {
+		return []codebox.LocalServerCandidate{{Name: "Ollama", Port: 11434, BaseURL: "http://localhost:11434/v1", Models: []string{"qwen2.5:3b"}}}
+	}
+	probeLocalModelServerFn = func(context.Context, string) ([]string, error) {
+		return []string{"qwen2.5:3b"}, nil
+	}
+	choose := firstRunChoosePlatformsFn
+	firstRunChoosePlatformsFn = func([]codebox.SetupPlatform, *bufio.Reader, string) ([]codebox.SetupPlatform, error) {
+		return []codebox.SetupPlatform{
+			{Kind: string(codebox.ProviderAlbert), CredentialRef: "albert:albert.api.etalab.gouv.fr"},
+			{Kind: string(codebox.ProviderLocal)},
+		}, nil
+	}
+	t.Cleanup(func() { firstRunChoosePlatformsFn = choose })
+	chooseModels := firstRunChooseModelsFn
+	firstRunChooseModelsFn = func([]codebox.InferenceProvider, []string, string) ([]string, string, error) {
+		return []string{"albert/deepseek-v4-flash"}, "albert/deepseek-v4-flash", nil
+	}
+	t.Cleanup(func() { firstRunChooseModelsFn = chooseModels })
+
+	var code int
+	var runErr error
+	stdout := captureStdout(t, func() {
+		code, runErr = combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	})
+	if runErr != nil || code != 0 {
+		t.Fatalf("Albert + local first run = %d, %v", code, runErr)
+	}
+	const step1 = "[1/3] Providers : Albert API (État), Ollama ✅"
+	i1, i2 := strings.Index(stdout, step1), strings.Index(stdout, "[2/3] Modèles :")
+	if i1 < 0 || i2 < 0 || i1 > i2 {
+		t.Fatalf("want %q before [2/3] summary, stdout:\n%s", step1, stdout)
+	}
+	if len(initOpts.Providers) != 2 {
+		t.Fatalf("project providers = %+v", initOpts.Providers)
+	}
+}
+
+func TestFormatFirstRunStep1Summary(t *testing.T) {
+	tests := []struct {
+		name      string
+		providers []codebox.InferenceProvider
+		want      string
+	}{
+		{"named provider", []codebox.InferenceProvider{{Kind: codebox.ProviderOpenAICompatible, Name: "Plateforme test"}}, "Plateforme test"},
+		{"unnamed falls back to kind", []codebox.InferenceProvider{{Kind: codebox.ProviderMistral}}, string(codebox.ProviderMistral)},
+		{"empty list", nil, "configuré"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := formatFirstRunStep1Summary(tt.providers); got != tt.want {
+				t.Fatalf("formatFirstRunStep1Summary() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -621,8 +706,8 @@ func TestCombinedFirstRunStep2SelectsLocalServerWithoutKeyAndExposesModels(t *te
 	if !sawLocalPicker {
 		t.Fatalf("expected Ollama models in [2/3] model picker, forms=%v", *forms)
 	}
-	if !strings.Contains(stdout, "[2/3] Modèles : Ollama · local/qwen2.5:3b ✅") {
-		t.Fatalf("step [2/3] summary missing local server:\n%s", stdout)
+	if !strings.Contains(stdout, "[1/3] Providers : Ollama ✅") || !strings.Contains(stdout, "[2/3] Modèles : Ollama · local/qwen2.5:3b ✅") {
+		t.Fatalf("step [1/3] or [2/3] summary missing local server:\n%s", stdout)
 	}
 	settingsPath, err := codebox.UserSettingsPath()
 	if err != nil {
