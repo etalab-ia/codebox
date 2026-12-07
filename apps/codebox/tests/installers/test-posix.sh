@@ -24,6 +24,7 @@ cat > "$fake_bin/curl" <<'EOF'
 set -eu
 output=''
 url=''
+[ -z "${FAKE_ARGS_LOG:-}" ] || printf '%s\n' "$*" >> "$FAKE_ARGS_LOG"
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 		-o|--output) output=$2; shift 2 ;;
@@ -112,6 +113,7 @@ run_installer() {
 	FAKE_BINARY="$fake_binary" \
 	FAKE_SUMS="$sums_file" \
 	FAKE_URL_LOG="$temp_root/urls" \
+	FAKE_ARGS_LOG="$temp_root/args" \
 	FAKE_SETUP_LOG="$temp_root/setup-called" \
 	FAKE_RELEASE_URL="$release_url" \
 	FAKE_FAIL_DOWNLOAD=$fail_download \
@@ -131,7 +133,14 @@ home="$temp_root/home with spaces"
 mkdir -p "$home/.local/bin"
 printf 'old version\n' > "$home/.local/bin/codebox"
 rm -f "$temp_root/setup-called"
-run_installer "$home" "$good_sums" 0 0 0 > "$temp_root/success.out"
+: > "$temp_root/args"
+# stderr redirigé vers un fichier : pas de terminal, donc pas de barre de progression.
+run_installer "$home" "$good_sums" 0 0 0 > "$temp_root/success.out" 2> "$temp_root/success.err" || { cat "$temp_root/success.err" >&2; exit 1; }
+if grep -F -- '--progress-bar' "$temp_root/args" >/dev/null; then printf 'progress bar shown without a terminal\n' >&2; exit 1; fi
+asset_args=$(grep -F "/$asset" "$temp_root/args" || true)
+for flag in --silent --fail --show-error; do
+	printf '%s\n' "$asset_args" | grep -F -- "$flag" >/dev/null || { printf 'binary download lacks %s\n' "$flag" >&2; exit 1; }
+done
 cmp -s "$home/.local/bin/codebox" "$fake_binary" || { printf 'new binary was not installed\n' >&2; exit 1; }
 [ "$(cat "$home/.local/bin/codebox.previous")" = 'old version' ] || {
 	printf 'prior binary was not retained\n' >&2
@@ -208,6 +217,7 @@ env = {
     "HOME": home, "PATH": f"{fake_bin}:{home}/.local/bin:/usr/bin:/bin", "SHELL": "/bin/zsh", "TERM": "xterm",
     "FAKE_OS": "Linux", "FAKE_ARCH": "x86_64", "FAKE_ASSET": asset, "FAKE_BINARY": binary,
     "FAKE_SUMS": sums, "FAKE_URL_LOG": os.path.join(home, "urls"),
+    "FAKE_ARGS_LOG": os.path.join(home, "args"),
     "FAKE_RELEASE_URL": relurl, "FAKE_SETUP_LOG": setup_log, "FAKE_TTY_LOG": tty_log,
     "FAKE_TARGET": os.path.join(home, ".local/bin/codebox"), "REAL_MV": real_mv,
 }
@@ -254,6 +264,15 @@ except ChildProcessError:
 sys.stdout.write(out.decode("utf-8", "replace"))
 PY
 [ -f "$pipe_tty_home/launch-called" ] || { printf 'curl|sh interactive install did not invoke bare codebox with a real PTY device\n' >&2; cat "$temp_root/pipe-tty.out" >&2; exit 1; }
+# stderr est le PTY : la barre de progression doit être demandée pour le binaire seulement.
+pipe_tty_asset_args=$(grep -F "/$asset" "$pipe_tty_home/args" || true)
+printf '%s\n' "$pipe_tty_asset_args" | grep -F -- '--progress-bar' >/dev/null || { printf 'binary download has no progress bar on a terminal\n' >&2; exit 1; }
+for flag in --fail --show-error; do
+	printf '%s\n' "$pipe_tty_asset_args" | grep -F -- "$flag" >/dev/null || { printf 'binary download lacks %s on a terminal\n' "$flag" >&2; exit 1; }
+done
+pipe_tty_sums_args=$(grep -F '/SHA256SUMS' "$pipe_tty_home/args" || true)
+printf '%s\n' "$pipe_tty_sums_args" | grep -F -- '--silent' >/dev/null || { printf 'SHA256SUMS download is not silent\n' >&2; exit 1; }
+if printf '%s\n' "$pipe_tty_sums_args" | grep -F -- '--progress-bar' >/dev/null; then printf 'SHA256SUMS download shows a progress bar\n' >&2; exit 1; fi
 [ -s "$pipe_tty_home/stdin-tty" ] || { printf 'curl|sh did not record stdin tty device\n' >&2; cat "$temp_root/pipe-tty.out" >&2; exit 1; }
 [ "$(cat "$pipe_tty_home/stdin-tty")" != '/dev/tty' ] || { printf 'curl|sh passed /dev/tty instead of the real PTY device\n' >&2; exit 1; }
 grep -F 'Lancement de la configuration' "$temp_root/pipe-tty.out" >/dev/null || { printf 'interactive launch banner missing\n' >&2; exit 1; }

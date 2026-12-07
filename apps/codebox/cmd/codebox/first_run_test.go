@@ -98,9 +98,9 @@ func TestCombinedFirstRunAsksThreeSteps(t *testing.T) {
 	}
 	all := strings.Join(*forms, "\n---\n")
 	// The skills field title is cropped out of the 30-row test frame, so the
-	// skills screen is identified by its description; its [3/3] counter is
+	// skills screen is identified by its source URL; its [3/3] counter is
 	// asserted on the printed summary and in TestInitStepPrefixCounters.
-	for _, want := range []string{"[1/3] Provider et clé", "[2/3] Sélection des modèles à utiliser", "Savoir-faire de l'État pour l'agent"} {
+	for _, want := range []string{"[1/3] Provider et clé", "[2/3] Sélection des modèles à utiliser", "etalab-ia/skills"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("form titles missing %q, forms=%v", want, *forms)
 		}

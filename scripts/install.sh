@@ -116,7 +116,14 @@ printf 'Installation de codebox\n\n'
 download() {
 	url=$1
 	destination=$2
-	if ! curl --fail --silent --show-error --location --output "$destination" "$url"; then
+	progress=${3:-0}
+	# Barre de progression seulement si stderr est un terminal (curl y écrit).
+	if [ "$progress" = 1 ] && [ -t 2 ]; then
+		set -- --progress-bar
+	else
+		set -- --silent
+	fi
+	if ! curl --fail --show-error "$@" --location --output "$destination" "$url"; then
 		# La release existe (l'étiquette vient d'être résolue) mais l'asset
 		# manque : cas typique d'une release dont les binaires ne sont pas
 		# encore publiés. Un dump d'URL brut n'apprend rien à l'utilisateur ;
@@ -129,7 +136,7 @@ Sinon, vérifiez les fichiers de la release : $RELEASE_PREFIX$tag"
 	[ -s "$destination" ] || die "téléchargement vide : $url"
 }
 
-download "$DOWNLOAD_PREFIX/$tag/$asset" "$tmp_dir/$asset"
+download "$DOWNLOAD_PREFIX/$tag/$asset" "$tmp_dir/$asset" 1
 download "$DOWNLOAD_PREFIX/$tag/SHA256SUMS" "$tmp_dir/SHA256SUMS"
 printf '  ✓ Version %s téléchargée (%s)\n' "$version" "$platform"
 
