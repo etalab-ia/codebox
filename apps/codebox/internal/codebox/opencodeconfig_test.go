@@ -222,6 +222,46 @@ func TestComposeConfigContentNeverEmitsPartialModelLimits(t *testing.T) {
 	}
 }
 
+// Mistral AI streams events the generic OpenAI-compatible parser rejects
+// ("Invalid mistral/openai-compatible-chat stream event", #761): it must go
+// through OpenCode's native Mistral provider, while the other platforms keep
+// the OpenAI-compatible package. The /v1 base URL and the key placeholder are
+// what OpenCode's Mistral provider expects and stay unchanged.
+func TestComposeConfigContentUsesNativeMistralPackage(t *testing.T) {
+	content, err := ComposeConfigContent(ManagedOverlay{
+		Model: "mistral/mistral-large-latest",
+		Providers: []ProviderOverlay{
+			{
+				Kind: "mistral", Name: "Mistral AI", BaseURL: "https://api.mistral.ai/v1", APIKeyEnv: MistralAPIKeyEnv,
+				Models: []ProviderModelConfig{{ID: "mistral-large-latest", Name: "Mistral Large"}},
+			},
+			{
+				Kind: "openai-compatible", Name: "Test", BaseURL: "https://api.example.com/v1", APIKeyEnv: OpenAICompatibleAPIKeyEnv,
+				Models: []ProviderModelConfig{{ID: "m", Name: "M"}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal([]byte(content), &config); err != nil {
+		t.Fatal(err)
+	}
+	providers := config["providers"].(map[string]any)
+	mistral := providers["mistral"].(map[string]any)
+	if mistral["package"] != "@opencode/ai/providers/mistral" {
+		t.Fatalf("mistral package = %v", mistral["package"])
+	}
+	settings := mistral["settings"].(map[string]any)
+	if settings["baseURL"] != "https://api.mistral.ai/v1" || settings["apiKey"] != "{env:"+MistralAPIKeyEnv+"}" {
+		t.Fatalf("mistral settings = %v", settings)
+	}
+	if got := providers["openai-compatible"].(map[string]any)["package"]; got != "@ai-sdk/openai-compatible" {
+		t.Fatalf("openai-compatible package = %v", got)
+	}
+}
+
 func TestComposeConfigContentHandlesPartialProviderLimits(t *testing.T) {
 	content, err := ComposeConfigContent(ManagedOverlay{
 		Model: "openai-compatible/complete",
