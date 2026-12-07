@@ -1749,11 +1749,18 @@ func TestMicrosandboxRecreateRebuildsAndDropsJournal(t *testing.T) {
 	m := newTestMicrosandbox(t, client)
 	m.cfg.PortsConfigured = true
 	m.cfg.Ports = []PortMapping{{Host: 8080, Guest: 80}}
-	if err := m.Recreate(context.Background()); err != nil {
+	var err error
+	out := captureStdout(t, func() { err = m.Recreate(context.Background()) })
+	if err != nil {
 		t.Fatalf("Recreate: %v", err)
 	}
 	if !hasCall(client, "remove") {
 		t.Fatalf("Recreate must remove the instance: %v", client.calls)
+	}
+	// The CLI confirm screen names the loss before the answer (#765); the
+	// rebuild itself must not print a second, louder warning after it.
+	if strings.Contains(out, "DÉTRUIT") || strings.Contains(out, "Recréation de") {
+		t.Fatalf("Recreate must not print its own destruction warning:\n%s", out)
 	}
 	state, err := ReadInstanceState(DefaultFS, instanceStatePath(DefaultStateDir(), m.InstanceName()))
 	if err != nil {

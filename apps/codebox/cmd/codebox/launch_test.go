@@ -37,9 +37,10 @@ func (b *lifecycleLaunchBackend) Restart(context.Context) error            { b.o
 func (b *lifecycleLaunchBackend) Recreate(context.Context) error           { b.operations++; return nil }
 
 func TestLifecycleLaunchWaitsForBackendReadiness(t *testing.T) {
-	oldConfirm := confirmRecreateFn
-	confirmRecreateFn = func(codebox.Runtime) (int, error) { return 0, nil }
-	t.Cleanup(func() { confirmRecreateFn = oldConfirm })
+	oldConfirm, oldTTY := confirmLaunchRecreateFn, recreateIsTTYFn
+	confirmLaunchRecreateFn = func(launchRecreateScreen) (bool, error) { return true, nil }
+	recreateIsTTYFn = func() bool { return true }
+	t.Cleanup(func() { confirmLaunchRecreateFn, recreateIsTTYFn = oldConfirm, oldTTY })
 	for _, action := range []string{"restart", "recreate"} {
 		for _, healthy := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/%v", action, healthy), func(t *testing.T) {
@@ -60,7 +61,11 @@ func TestLifecycleLaunchWaitsForBackendReadiness(t *testing.T) {
 				d.Launch = &codebox.LaunchUX{Terminal: true}
 				var err error
 				output := captureStderr(t, func() {
-					_, err = lifecycleCmd(d, codebox.RuntimeMicrosandbox, action, false)
+					if action == "recreate" {
+						_, err = recreateCmd(d, codebox.Config{}, codebox.RuntimeMicrosandbox, "", "")
+					} else {
+						_, err = lifecycleCmd(d, codebox.RuntimeMicrosandbox, action, false)
+					}
 				})
 				if b.operations != 1 {
 					t.Fatalf("runtime operation count = %d", b.operations)
@@ -227,7 +232,7 @@ func TestHandleInteractiveRecreateOnLaunchDeclinePreservesSandbox(t *testing.T) 
 		return 0
 	}
 	recreateCalled := false
-	launchRecreateRunFn = func(context.Context, *codebox.MicrosandboxRuntime) error {
+	launchRecreateRunFn = func(context.Context, codebox.Backend) error {
 		recreateCalled = true
 		return nil
 	}
@@ -352,7 +357,7 @@ func TestHandleInteractiveRecreateOnLaunchRevalidatesExecutionTrustAfterRecovery
 		return true, nil
 	}
 	recreateCalled := false
-	launchRecreateRunFn = func(context.Context, *codebox.MicrosandboxRuntime) error {
+	launchRecreateRunFn = func(context.Context, codebox.Backend) error {
 		recreateCalled = true
 		return nil
 	}
@@ -454,7 +459,7 @@ func TestHandleInteractiveRecreateOnLaunchChecksDesiredPortsBeforeDestroy(t *tes
 	launchRecreateRecoverFn = func(context.Context, *codebox.MicrosandboxRuntime, codebox.Config, string) int { return 0 }
 	confirmLaunchRecreateFn = func(launchRecreateScreen) (bool, error) { return true, nil }
 	recreateCalled := false
-	launchRecreateRunFn = func(context.Context, *codebox.MicrosandboxRuntime) error {
+	launchRecreateRunFn = func(context.Context, codebox.Backend) error {
 		recreateCalled = true
 		return nil
 	}
@@ -619,8 +624,8 @@ func TestHandleInteractiveRecreateOnLaunchPrintsReadyLinesOnce(t *testing.T) {
 
 	launchRecreateRecoverFn = func(context.Context, *codebox.MicrosandboxRuntime, codebox.Config, string) int { return 0 }
 	confirmLaunchRecreateFn = func(launchRecreateScreen) (bool, error) { return true, nil }
-	launchRecreateRunFn = func(context.Context, *codebox.MicrosandboxRuntime) error { return nil }
-	launchRecreateReadyFn = func(context.Context, *codebox.Dispatcher, *codebox.MicrosandboxRuntime) error { return nil }
+	launchRecreateRunFn = func(context.Context, codebox.Backend) error { return nil }
+	launchRecreateReadyFn = func(context.Context, *codebox.Dispatcher, codebox.Backend) error { return nil }
 
 	ws := t.TempDir()
 	cfg := codebox.Config{WorkspaceDir: ws, Isolation: codebox.IsolationFull}
@@ -649,4 +654,119 @@ func TestHandleInteractiveRecreateOnLaunchPrintsReadyLinesOnce(t *testing.T) {
 	if n := strings.Count(output, "Agent prêt"); n != 1 {
 		t.Fatalf("ready line printed %d times; want exactly once. Output:\n%s", n, output)
 	}
+}
+
+// TestRecreateCmdGoesThroughTheLaunchConfirmScreen pins #765: the explicit
+// 'codebox recreate' saves the work first and asks with the same screen as a
+// launch-time recreation; "Non" destroys nothing.
+func TestRecreateCmdGoesThroughTheLaunchConfirmScreen(t *testing.T) {
+	oldConfirm, oldRecover, oldRun, oldReady, oldTTY := confirmLaunchRecreateFn, launchRecreateRecoverFn, launchRecreateRunFn, launchRecreateReadyFn, recreateIsTTYFn
+	t.Cleanup(func() {
+		confirmLaunchRecreateFn, launchRecreateRecoverFn, launchRecreateRunFn, launchRecreateReadyFn, recreateIsTTYFn = oldConfirm, oldRecover, oldRun, oldReady, oldTTY
+	})
+	stateDir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", stateDir)
+	t.Setenv("LOCALAPPDATA", stateDir)
+	ws := t.TempDir()
+	cfg := codebox.Config{WorkspaceDir: ws}
+
+	var steps []string
+	launchRecreateRecoverFn = func(context.Context, *codebox.MicrosandboxRuntime, codebox.Config, string) int {
+		steps = append(steps, "backup")
+		return 2
+	}
+	launchRecreateRunFn = func(context.Context, codebox.Backend) error {
+		steps = append(steps, "recreate")
+		return nil
+	}
+	launchRecreateReadyFn = func(context.Context, *codebox.Dispatcher, codebox.Backend) error { return nil }
+	var screens []launchRecreateScreen
+	answer := false
+	confirmLaunchRecreateFn = func(s launchRecreateScreen) (bool, error) {
+		steps = append(steps, "ask")
+		screens = append(screens, s)
+		return answer, nil
+	}
+
+	t.Run("Non on Microsandbox", func(t *testing.T) {
+		steps, screens, answer = nil, nil, false
+		recreateIsTTYFn = func() bool { return true }
+		m := codebox.NewMicrosandboxRuntimeForInstance(cfg, "cb-recreate-cmd")
+		d := codebox.NewDispatcherWith(cfg, map[codebox.Runtime]codebox.Backend{codebox.RuntimeMicrosandbox: m})
+		var code int
+		var err error
+		out := captureStdout(t, func() {
+			code, err = recreateCmd(d, cfg, codebox.RuntimeMicrosandbox, "cb-recreate-cmd", ws)
+		})
+		if code != 1 || err == nil || !strings.Contains(err.Error(), "rien n'a été détruit") {
+			t.Fatalf("declined recreate = code %d, err %v; want a refusal that destroys nothing", code, err)
+		}
+		if strings.Join(steps, ",") != "backup,ask" {
+			t.Fatalf("steps = %v; want the automatic backup, then the question, and no recreation", steps)
+		}
+		s := screens[0]
+		if s.Title != "Recréer la sandbox maintenant ?" || !strings.Contains(s.Description, "codebox recreate") || !strings.Contains(s.Note, "2 fichier(s)") {
+			t.Fatalf("recreate must use the launch confirm screen with its cause and unapplied files, got %+v", s)
+		}
+		// The explicit command does not start the agent: the screen must not
+		// promise it.
+		if strings.Contains(s.Description, "relance l'agent") || s.Prompt != "Recréer la sandbox ?" {
+			t.Fatalf("recreate screen must not announce an agent start, got %+v", s)
+		}
+		if strings.Contains(out, "Lancez 'codebox'") {
+			t.Fatalf("a declined recreate must not print the next step:\n%s", out)
+		}
+	})
+
+	t.Run("Oui on another runtime", func(t *testing.T) {
+		steps, screens, answer = nil, nil, true
+		recreateIsTTYFn = func() bool { return true }
+		b := &fakeRecreateConflictBackend{id: codebox.RuntimeAgentVM, own: "opencode-cb"}
+		d := codebox.NewDispatcherWith(cfg, map[codebox.Runtime]codebox.Backend{
+			codebox.RuntimeAgentVM:      b,
+			codebox.RuntimeMicrosandbox: &fakeRecreateConflictBackend{id: codebox.RuntimeMicrosandbox, own: "cb"},
+		})
+		var code int
+		var err error
+		out := captureStdout(t, func() {
+			code, err = recreateCmd(d, cfg, codebox.RuntimeAgentVM, "opencode-cb", ws)
+		})
+		if code != 0 || err != nil {
+			t.Fatalf("confirmed recreate = code %d, err %v", code, err)
+		}
+		// No Microsandbox guest to back up: the question still comes first.
+		if strings.Join(steps, ",") != "ask,recreate" {
+			t.Fatalf("steps = %v; want the question before the recreation", steps)
+		}
+		if !strings.Contains(out, "Lancez 'codebox' pour démarrer l'agent.") {
+			t.Fatalf("missing next step after recreate:\n%s", out)
+		}
+	})
+
+	t.Run("no project folder skips the backup", func(t *testing.T) {
+		steps, screens, answer = nil, nil, false
+		recreateIsTTYFn = func() bool { return true }
+		m := codebox.NewMicrosandboxRuntimeForInstance(cfg, "cb-recreate-cmd")
+		d := codebox.NewDispatcherWith(cfg, map[codebox.Runtime]codebox.Backend{codebox.RuntimeMicrosandbox: m})
+		if _, err := recreateCmd(d, cfg, codebox.RuntimeMicrosandbox, "cb-recreate-cmd", ""); err == nil {
+			t.Fatal("declined recreate must return a refusal")
+		}
+		if strings.Join(steps, ",") != "ask" {
+			t.Fatalf("steps = %v; without a project folder recreate must ask without backing up", steps)
+		}
+	})
+
+	t.Run("no terminal refuses", func(t *testing.T) {
+		steps, screens, answer = nil, nil, true
+		recreateIsTTYFn = func() bool { return false }
+		m := codebox.NewMicrosandboxRuntimeForInstance(cfg, "cb-recreate-cmd")
+		d := codebox.NewDispatcherWith(cfg, map[codebox.Runtime]codebox.Backend{codebox.RuntimeMicrosandbox: m})
+		code, err := recreateCmd(d, cfg, codebox.RuntimeMicrosandbox, "cb-recreate-cmd", ws)
+		if code != 1 || err == nil || !strings.Contains(err.Error(), "exige une confirmation interactive") {
+			t.Fatalf("non-interactive recreate = code %d, err %v; want a refusal", code, err)
+		}
+		if len(steps) != 0 {
+			t.Fatalf("non-interactive recreate must neither back up, ask nor recreate: %v", steps)
+		}
+	})
 }

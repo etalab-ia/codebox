@@ -850,3 +850,50 @@ func TestMSBRestartAppliesProxyAndGuestReadableRevocationsBeforeNetworkRecreateE
 		t.Fatalf("persisted NetworkMode must remain %q until recreate, got %q", NetworkModeOpen, persisted.NetworkMode)
 	}
 }
+
+// TestReconcileProviderChangeRefusesWithoutRecreating pins the launch half
+// of #765: after 'codebox init' adds a provider, the next launch's reconcile
+// refuses with ErrRecreateNeeded (which the CLI turns into the confirm
+// screen) and never removes or rebuilds the sandbox by itself.
+func TestReconcileProviderChangeRefusesWithoutRecreating(t *testing.T) {
+	isolateHostState(t)
+
+	client := sealedFakeMSB()
+	client.status = "running"
+	m := newTestMicrosandbox(t, client)
+	m.cfg.NetworkMode = NetworkModeStrict
+	m.Probe = func(context.Context, string, string, string) HealthProbe {
+		return HealthProbe{Healthy: true}
+	}
+	albert, err := ProviderForKind(ProviderAlbert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mistral, err := ProviderForKind(ProviderMistral)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.cfg.Providers = []InferenceProvider{albert}
+	applied := m.desiredState(true, testBindings(m.cfg.APIKey), nil).toState()
+	if err := WriteInstanceState(DefaultFS, instanceStatePath(DefaultStateDir(), m.InstanceName()), applied); err != nil {
+		t.Fatal(err)
+	}
+
+	// init changed the provider; its connection is registered on the host.
+	m.cfg.Providers = []InferenceProvider{albert, mistral}
+	m.credentialRead = func(context.Context, CredentialKind, string) (string, string, error) {
+		return "fake-provider-key", "native", nil
+	}
+	out := captureStdout(t, func() { err = m.Reconcile(context.Background()) })
+
+	var need *ErrRecreateNeeded
+	if !errors.As(err, &need) || !strings.Contains(need.Reason, "nouvelle destination réseau") {
+		t.Fatalf("a provider change must be surfaced as ErrRecreateNeeded naming the new destination, got: %v", err)
+	}
+	if hasCall(client, "remove") || hasCall(client, "create") {
+		t.Fatalf("Reconcile must never recreate by itself: %v", client.calls)
+	}
+	if strings.Contains(out, "Recréation de") {
+		t.Fatalf("no recreation may be announced before the user answers:\n%s", out)
+	}
+}

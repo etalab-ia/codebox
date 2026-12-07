@@ -1115,13 +1115,12 @@ func joinOps(ops []ReconcileOp) string {
 	return fmt.Sprint(parts)
 }
 
-// Recreate is the explicit, destructive rebuild of the instance. It names
-// the loss before and after. It is the only path that may invoke the
-// destructive Clean, and no reconcile plan reaches it implicitly
-// (NeedsRecreate is surfaced as an error, never executed).
+// Recreate is the explicit, destructive rebuild of the instance. It is the
+// only path that may invoke the destructive Clean, and no reconcile plan
+// reaches it implicitly (NeedsRecreate is surfaced as an error, never
+// executed). The caller names the loss and asks first: the CLI routes every
+// recreation through one confirm screen (#765).
 func (m *MicrosandboxRuntime) Recreate(ctx context.Context) error {
-	lossSummary := "les sessions de la sandbox, les outils installés dans la sandbox et les fichiers propres à la sandbox"
-	fmt.Printf("Recréation de %s. Cela DÉTRUIT : %s.\n", m.InstanceName(), lossSummary)
 	if err := m.validateConfig(); err != nil {
 		return err
 	}
