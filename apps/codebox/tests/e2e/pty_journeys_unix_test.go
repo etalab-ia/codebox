@@ -137,7 +137,7 @@ func TestE2EPipedInstallFirstRunAndPostSetupFailure(t *testing.T) {
 	fakeBin := makeFakeCurlBin(t, env.root, builtCodeboxBin)
 
 	session := startPipedInstallerPTY(t, env, project, fakeBin)
-	driveCombinedThreeSteps(session, true)
+	driveCombinedThreeSteps(session, false)
 
 	// Launch proceeds after writing `.codebox/project.json` and completing
 	// machine setup, then exits non-zero because outbound network (runtime
