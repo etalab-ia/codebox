@@ -814,6 +814,22 @@ func appliedHarness(raw string) Harness {
 	return Harness(raw)
 }
 
+// guestProfileKind classifies a persisted GuestProfile so the recreate reason
+// can name the real change instead of an upgrade: "pi-prep:" is the Pi
+// harness prep script, "" a guest created before browser profiles existed,
+// and any other value (a hex browser profile revision) the browser test
+// profile.
+func guestProfileKind(p string) string {
+	switch {
+	case strings.HasPrefix(p, "pi-prep:"):
+		return "pi"
+	case p == "":
+		return ""
+	default:
+		return "browser"
+	}
+}
+
 // creationFixedReasons lists each creation-fixed attribute that differs from
 // what the instance was created with, so users see the exact cause instead of
 // a generic list (#507).
@@ -821,18 +837,28 @@ func creationFixedReasons(applied *InstanceState, desired DesiredState) []string
 	if applied == nil {
 		return nil
 	}
+	prevKind, nextKind := guestProfileKind(applied.GuestProfile), guestProfileKind(desired.GuestProfile)
+	harnessChanged := appliedHarness(applied.Harness) != desired.Harness
+	browserChanged := (prevKind == "browser") != (nextKind == "browser")
 	var reasons []string
 	if applied.Isolation != string(desired.Isolation) {
 		reasons = append(reasons, fmt.Sprintf("le mode d'isolation a changé (%s -> %s)", applied.Isolation, desired.Isolation))
 	}
-	if applied.Image != desired.Image {
+	if applied.Image != desired.Image && !browserChanged {
 		reasons = append(reasons, "l'image de la sandbox a changé (mise à jour de codebox ou du navigateur)")
 	}
-	if applied.GuestProfile != desired.GuestProfile {
+	if applied.GuestProfile != desired.GuestProfile && !harnessChanged && !browserChanged {
 		reasons = append(reasons, "le profil de la sandbox a changé (mise à jour de codebox, de Pi ou du navigateur)")
 	}
 	if prevHarness := appliedHarness(applied.Harness); prevHarness != desired.Harness {
 		reasons = append(reasons, fmt.Sprintf("l'agent a changé (%s -> %s)", prevHarness, desired.Harness))
+	}
+	if browserChanged && !harnessChanged {
+		if nextKind == "browser" {
+			reasons = append(reasons, "le navigateur de test a été activé")
+		} else {
+			reasons = append(reasons, "le navigateur de test a été retiré")
+		}
 	}
 	if applied.LocalModelPort != desired.LocalModelPort {
 		switch {

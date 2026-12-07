@@ -124,6 +124,7 @@ func workspaceCmd(args []string, cfg codebox.Config, instance string) (int, erro
 		if err := rt.Recover(context.Background()); err != nil {
 			return 1, err
 		}
+		fmt.Fprintln(os.Stderr, "Sandbox démarrée pour récupérer votre travail. Pour copier ses modifications dans votre dossier, lancez : codebox workspace apply")
 		return 0, nil
 	default:
 		return 2, fmt.Errorf("commande workspace inconnue : %s (attendu : status, sync, allow, deny, export, apply ou recover)", args[0])

@@ -113,6 +113,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	fmt.Printf("[1/3] Providers : %s ✅\n", formatFirstRunStep1Summary(defaultProviders))
 	modelsPicked := false
 	if !opts.Set["model"] {
 		defaultModel, defaultErr := firstRunDefaultModel(opts.Root, defaultProviders)
@@ -216,7 +217,9 @@ func providersHaveSavedModels(providers []codebox.InferenceProvider, saved []str
 	return true
 }
 
-func formatFirstRunStep2Summary(providers []codebox.InferenceProvider, defaultModel string) string {
+// firstRunProviderNames returns the display name of each provider, falling
+// back to its kind when the name is empty.
+func firstRunProviderNames(providers []codebox.InferenceProvider) []string {
 	names := make([]string, 0, len(providers))
 	for _, provider := range providers {
 		if strings.TrimSpace(provider.Name) != "" {
@@ -225,6 +228,20 @@ func formatFirstRunStep2Summary(providers []codebox.InferenceProvider, defaultMo
 			names = append(names, string(provider.Kind))
 		}
 	}
+	return names
+}
+
+// formatFirstRunStep1Summary is the body of the checked "[1/3]" summary line.
+func formatFirstRunStep1Summary(providers []codebox.InferenceProvider) string {
+	names := firstRunProviderNames(providers)
+	if len(names) == 0 {
+		return "configuré"
+	}
+	return strings.Join(names, ", ")
+}
+
+func formatFirstRunStep2Summary(providers []codebox.InferenceProvider, defaultModel string) string {
+	names := firstRunProviderNames(providers)
 	parts := make([]string, 0, 2)
 	if len(names) > 0 {
 		parts = append(parts, strings.Join(names, ", "))

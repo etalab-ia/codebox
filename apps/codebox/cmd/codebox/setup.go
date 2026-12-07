@@ -733,7 +733,7 @@ func setupPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Re
 
 // setupSelectedPlatformStage collects endpoints and missing keys for an already
 // chosen provider set. The combined first run uses setupSelectedPlatformStageWithOptions
-// so step [1/3] prints one checked summary line instead of leaving raw status lines on screen.
+// quietly; combinedFirstRun prints the checked "[1/3]" summary line itself.
 func setupSelectedPlatformStage(ctx context.Context, w codebox.SetupWizard, in *bufio.Reader, fallback bool, j *codebox.SetupJournal, fs codebox.FS, stateDir string, platforms []codebox.SetupPlatform, header func(codebox.InferenceProvider, bool) string) ([]codebox.InferenceProvider, error) {
 	providers, _, err := setupSelectedPlatformStageWithOptions(ctx, w, in, fallback, j, fs, stateDir, platforms, header, false)
 	return providers, err
@@ -1930,8 +1930,10 @@ func setupDefaultOptions(picker setupModelPicker) []huh.Option[string] {
 
 // setupModelPickerRun renders the model screen through the shared huh design
 // (#445): a multi-select of available models, then a single-select of the
-// default among the chosen ones. It is a var so tests can stub the whole
-// screen, the same seam the former Bubble Tea program exposed.
+// default among the chosen ones. When the preferred default (DeepSeek V4
+// Flash) is chosen, it is the default and the single-select is skipped (#738).
+// It is a var so tests can stub the whole screen, the same seam the former
+// Bubble Tea program exposed.
 var setupModelPickerRun = func(initial setupModelPicker) (setupModelPicker, error) {
 	picker := initial
 	available := setupModelOptions(picker)
@@ -1988,7 +1990,13 @@ var setupModelPickerRun = func(initial setupModelPicker) (setupModelPicker, erro
 	if !keepExternal && (!picker.selected[defaultRef] || !picker.isAvailable(defaultRef)) {
 		defaultRef = picker.firstSelectedRef()
 	}
-	if len(defaultOptions) > 1 || picker.externalDefault {
+	// #738: when the preferred default (DeepSeek V4 Flash) is ticked, it becomes
+	// the default without asking. An external default still gets the screen.
+	preferred := defaultSetupModel()
+	preferredTicked := preferred != "" && picker.selected[preferred] && picker.isAvailable(preferred)
+	if preferredTicked && !picker.externalDefault {
+		defaultRef = preferred
+	} else if len(defaultOptions) > 1 || picker.externalDefault {
 		err = huhRun(huh.NewForm(huh.NewGroup(
 			huh.NewSelect[string]().
 				Title(prefix + " Modèle par défaut").
