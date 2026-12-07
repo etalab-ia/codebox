@@ -1928,7 +1928,6 @@ func (m *MicrosandboxRuntime) Recover(ctx context.Context) error {
 	if err := m.waitForGuestShell(ctx); err != nil {
 		return err
 	}
-	fmt.Fprintln(os.Stderr, "État de la sandbox récupéré. Lancez 'codebox workspace apply' ou 'codebox workspace export' pour transmettre les modifications de la sandbox à la copie du poste avant 'codebox recreate --microsandbox' (qui supprime l'état propre à la sandbox).")
 	return nil
 }
 
