@@ -326,7 +326,7 @@ func TestSetupPlatformStageResumeModifyDeselectsMistral(t *testing.T) {
 	if len(j.Platforms) != 1 || j.Platforms[0].Kind != "albert" {
 		t.Fatalf("journal platforms = %+v", j.Platforms)
 	}
-	if !strings.Contains(out, "Clé Albert API (État) déjà enregistrée.") {
+	if !strings.Contains(out, "Clé Albert API (État) déjà enregistrée sur ce poste : réutilisée.") {
 		t.Errorf("the stored Albert key must be kept without re-asking; output:\n%s", out)
 	}
 }
