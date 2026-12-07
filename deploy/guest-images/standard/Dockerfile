@@ -12,7 +12,8 @@ ARG GH_AMD64_SHA256="e4d4bb4498e8d007abe545b6568926793ace1b6447da598294a610018cb
 ARG GH_ARM64_SHA256="ea4e7a581a32ccad6cc7923cb1576ac5859ba4b9a16ab22eb8f8a96e78e2e961"
 
 # 1. Base development toolchain (cached in image; no runtime apk add needed).
-RUN apk add --no-cache bash build-base ca-certificates curl git nodejs npm openssl procps python3 py3-pip
+RUN apk add --no-cache bash build-base ca-certificates curl fd git nodejs npm openssl procps python3 py3-pip ripgrep \
+    && fd --version >/dev/null && rg --version >/dev/null
 
 # 2. Pinned OpenCode CLI native musl binary verified by SHA-512 (zero npm postinstall scripts).
 RUN set -eu; \

@@ -120,8 +120,14 @@ dans le repo. Pour un projet déjà initialisé, utilise
 approbation locale, `gh` n'est pas installé par codebox. Pour désactiver un
 accès déjà approuvé : `codebox bindings revoke github`.
 
-L'étape GitHub de `init` vérifie sur son propre écran et affiche un écran
-distinct par situation :
+Avec `--github`, aucun écran ne s'affiche : le flag vaut accord. `init`
+vérifie le repo `origin`, le token et ses droits avant d'écrire quoi que ce
+soit, et échoue en nommant la cause si l'un manque. Sinon, il affiche
+seulement « Accord GitHub enregistré pour ce projet sur ce poste ». Le
+premier lancement de `codebox` ne pose jamais la question GitHub.
+
+Sans `--github`, `codebox init` en mode interactif pose la question GitHub
+sur un écran à part, selon la situation :
 
 - **repo et token avec les bons droits** : le repo détecté et le compte du
   token sont affichés, puis la question d'autorisation, qui répond **Oui** par
@@ -145,9 +151,7 @@ distinct par situation :
 
 `Revérifier` relance la vérification sans quitter l'assistant : une correction
 faite sur GitHub est prise en compte immédiatement, et aucune réponse déjà
-donnée n'est perdue. `--github` applique la même vérification avant d'écrire
-quoi que ce soit : sans `origin`, sans token, ou avec des droits insuffisants,
-la commande échoue en nommant la cause.
+donnée n'est perdue.
 
 Au premier lancement approuvé, codebox installe GitHub CLI 2.100.0 dans la
 microVM uniquement, vérifie son hash, puis teste l'authentification,

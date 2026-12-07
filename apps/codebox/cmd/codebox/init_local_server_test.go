@@ -322,15 +322,13 @@ func TestInitLocalServerNoneReconcilesMachineLocalDefaultModel(t *testing.T) {
 		}
 	})
 
-	t.Run("mistral remaining without saved mistral models resolves from catalogue", func(t *testing.T) {
+	t.Run("mistral remaining without saved mistral models asks for --model", func(t *testing.T) {
 		setupTestEnv(t)
 		root := t.TempDir()
 		origCat := setupProviderCatalogueFn
 		t.Cleanup(func() { setupProviderCatalogueFn = origCat })
-		setupProviderCatalogueFn = func(p codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
-			if p.Kind == codebox.ProviderMistral {
-				return []codebox.CatalogueModel{{ID: "mistral-large-latest", Type: "text-generation"}}, nil
-			}
+		setupProviderCatalogueFn = func(codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
+			t.Fatal("#760: no default is guessed from the catalogue")
 			return nil, nil
 		}
 		settingsPath, err := codebox.UserSettingsPath()
@@ -360,25 +358,18 @@ func TestInitLocalServerNoneReconcilesMachineLocalDefaultModel(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if code, err := initCmd([]string{"--root", root, "--replace", "--local-server", "none", "--yes"}); code != 0 || err != nil {
-			t.Fatalf("init --replace --local-server none: code=%d err=%v", code, err)
+		// #760: no Mistral model was ever chosen; a scripted run asks for
+		// --model instead of picking one, and leaves the manifest untouched.
+		code, err := initCmd([]string{"--root", root, "--replace", "--local-server", "none", "--yes"})
+		if code == 0 || err == nil || !strings.Contains(err.Error(), "choisissez un modèle avec --model") {
+			t.Fatalf("init --replace --local-server none: code=%d err=%v; want a --model request", code, err)
 		}
 		pm, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if pm.Model != "mistral/mistral-large-latest" {
-			t.Fatalf("manifest.Model = %q, want mistral/mistral-large-latest", pm.Model)
-		}
-		us, err := codebox.ReadUserSettings(codebox.DefaultFS, settingsPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if codebox.ModelRefProvider(us.DefaultModel) == codebox.ProviderLocal {
-			t.Fatalf("stale local DefaultModel remained: %q", us.DefaultModel)
-		}
-		if got := resolveModelSelection(root); got != "mistral/mistral-large-latest" {
-			t.Fatalf("resolveModelSelection = %q, want mistral/mistral-large-latest", got)
+		if pm.Model != "local/qwen2.5:3b" {
+			t.Fatalf("manifest.Model = %q, want unchanged local/qwen2.5:3b", pm.Model)
 		}
 	})
 }
