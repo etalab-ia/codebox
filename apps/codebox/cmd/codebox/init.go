@@ -461,6 +461,11 @@ func initRun(opts initOptions, in *bufio.Reader, tty bool) (code int, err error)
 				if err != nil {
 					return 1, err
 				}
+				if defaultModel == "" {
+					// #760: no guess among a platform's models; without a
+					// picker here the user names one.
+					return 1, fmt.Errorf("aucun modèle par défaut n'est connu pour la plateforme choisie ; choisissez un modèle avec --model")
+				}
 			}
 			if defaultModel != "" {
 				opts.DefaultModel = defaultModel

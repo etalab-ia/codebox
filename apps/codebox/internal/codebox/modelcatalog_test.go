@@ -2,6 +2,7 @@ package codebox
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 )
 
@@ -112,5 +113,25 @@ func TestCatalogueCacheFallsBackWhenNetworkFails(t *testing.T) {
 	}}
 	if _, _, err := empty.Load(context.Background()); err == nil {
 		t.Fatal("no cache and no network must be an error, not an empty catalogue")
+	}
+}
+
+func TestCatalogueModelCanChatOnlyExcludesExplicitRefusals(t *testing.T) {
+	var raw catalogueJSON
+	if err := json.Unmarshal([]byte(`{"data":[
+		{"id":"base-chat","type":"base","capabilities":{"completion_chat":true}},
+		{"id":"base-embed","type":"base","capabilities":{"completion_chat":false}},
+		{"id":"no-flags"},
+		{"id":"mode-chat","mode":"chat"},
+		{"id":"mode-embedding","mode":"embedding"},
+		{"id":"odd-capabilities","capabilities":["chat"]}
+	]}`), &raw); err != nil {
+		t.Fatalf("a non-object capabilities field must not break the catalogue: %v", err)
+	}
+	want := map[string]bool{"base-chat": true, "base-embed": false, "no-flags": true, "mode-chat": true, "mode-embedding": false, "odd-capabilities": true}
+	for _, m := range catalogueFromEntries(raw.Data).Models {
+		if m.CanChat() != want[m.ID] {
+			t.Errorf("%s: CanChat = %v, want %v", m.ID, m.CanChat(), want[m.ID])
+		}
 	}
 }
