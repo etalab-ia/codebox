@@ -128,13 +128,6 @@ func frenchKeyMap() *huh.KeyMap {
 	return keys
 }
 
-// The init wizard's MultiSelects carry their selection keys in the
-// description: huh toggles with space or x and Enter only confirms the list,
-// and nothing else on the screen says so. Testers completed init believing
-// Enter had selected the highlighted item, and the project was created with
-// nothing (#156).
-const multiSelectKeyHint = "Espace ou x pour cocher/décocher ; Entrée pour valider la liste ; / pour filtrer."
-
 // resizeCursorMultiSelect compensates for huh 2.0.3 resizing a MultiSelect's
 // viewport without bringing its current option back into view.
 type resizeCursorMultiSelect struct {
@@ -308,9 +301,12 @@ func initGitHubStepTitle(opts initOptions) string {
 }
 
 func newProjectSkillsMultiSelect(skillOptions []huh.Option[string], value *[]string, stepPrefix string) *huh.MultiSelect[string] {
+	// Title must precede TitleFunc: Title() clears the function. huh 2.0.3
+	// only fills a TitleFunc value after the first key press (#739).
 	return huh.NewMultiSelect[string]().
+		Title(initSkillsTitle(len(*value), stepPrefix)).
 		TitleFunc(func() string { return initSkillsTitle(len(*value), stepPrefix) }, value).
-		Description("Savoir-faire de l'État pour l'agent (https://github.com/etalab-ia/codebox#skills). " + multiSelectKeyHint).
+		Description("Choisissez des compétences à ajouter à l'agent de code. Modifiable ultérieurement. Source : https://github.com/etalab-ia/skills").
 		Height(len(skillOptions) + 10).
 		Filterable(true).
 		Options(skillOptions...).

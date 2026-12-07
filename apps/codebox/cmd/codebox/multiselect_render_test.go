@@ -291,7 +291,7 @@ func captureSetupPlatformsForm(t *testing.T) *huh.Form {
 func newResizeTestMultiSelect(options []huh.Option[string], value *[]string, title string) huh.Field {
 	return keepMultiSelectCursorOnResize(huh.NewMultiSelect[string]().
 		Title(title).
-		Description(multiSelectKeyHint).
+		Description("Espace ou x pour cocher/décocher ; Entrée pour valider la liste ; / pour filtrer.").
 		Height(len(options) + 10).
 		Filterable(true).
 		Options(options...).
