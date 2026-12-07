@@ -8,7 +8,7 @@ codebox --microsandbox             # démarre Microsandbox et attache le TUI
 codebox --agent-vm                 # démarre agent-vm et attache le TUI
 codebox --runtime agent-vm         # équivaut à --agent-vm (microsandbox ou agent-vm)
 codebox --harness pi               # lance l'agent Pi (opencode par défaut)
-codebox --browser                  # ajoute un navigateur de test (OpenCode, Microsandbox)
+codebox --browser                  # ajoute le MCP navigateur chrome-devtools (OpenCode, Microsandbox)
 codebox start --microsandbox       # démarre un backend sans attacher le TUI
 codebox stop                       # arrête l'instance du projet courant
 codebox stop --all                 # arrête toutes les instances codebox
@@ -25,6 +25,8 @@ codebox help                       # liste les commandes
 ```
 
 Lancer `codebox` sans commande utilise Microsandbox/full par défaut et lance le TUI OpenCode dans la sandbox. S'il existe déjà une session dans le projet, le TUI la reprend automatiquement (`opencode --continue`) ; au premier lancement, il s'ouvre normalement. `/new` démarre une nouvelle conversation. Si codebox ne peut pas vérifier l'existence de la session ou si le CLI OpenCode installé n'annonce pas `--continue`, il avertit et ouvre le TUI sans reprise plutôt que d'échouer. En mode backend explicite, le serveur de la sandbox écoute sur 4096 et le TUI du poste s'y attache ; ce port n'est pas transféré en mode full. Les previews Microsandbox sont publiées sur `127.0.0.1` pour les ports déclarés dans le champ `ports` de `.codebox/project.json` (aucun port n'est publié par défaut afin de laisser plusieurs projets tourner en parallèle ; un changement s'applique à la recréation de la sandbox ; voir [Configuration](config.md)). Les commandes et les flags de runtime peuvent être donnés dans n'importe quel ordre (`codebox --microsandbox start` et `codebox start --microsandbox` sont équivalents). La commande `code` n'existe pas : la taper renvoie une erreur explicite.
+
+`codebox --browser` ajoute le MCP chrome-devtools : l'agent ouvre l'application sur `localhost`, lit les erreurs de la console et les requêtes réseau, et prend des captures d'écran. C'est utile pour le travail front-end. Le premier lancement télécharge environ 2,6 Go ; l'option ne fonctionne qu'avec OpenCode sur Microsandbox. Voir [MCP navigateur](config.md#mcp-navigateur).
 
 Les environnements sont identifiés par projet (répertoire racine du worktree Git) : chaque projet a sa propre instance `cb-<nom>-<suffixe>`, et les commandes `stop`, `logs`, `shell`, `clean` et `check` ciblent le projet courant. `codebox stop` n'arrête que l'instance du projet courant ; `codebox stop --all` arrête toutes les instances codebox, tous runtimes confondus. Les instances legacy (singleton d'avant l'identification par projet) restent découvrables pour les opérations explicites et ne sont jamais renommées ni supprimées automatiquement.
 
