@@ -103,3 +103,36 @@ func TestGuestPrepMessagesAreFrench(t *testing.T) {
 		}
 	}
 }
+
+// TestPiGuestPrepInstallsPiSearchTools pins the Alpine packages Pi needs at
+// startup. Without them Pi tries to download fd and rg from GitHub releases,
+// which the strict guest egress policy (#552) blocks.
+func TestPiGuestPrepInstallsPiSearchTools(t *testing.T) {
+	data, err := Read("pi-guest-prep.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apkLine string
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.Contains(line, "apk add --no-cache") {
+			apkLine = line
+			break
+		}
+	}
+	if apkLine == "" {
+		t.Fatal("pi-guest-prep.sh has no `apk add --no-cache` line")
+	}
+	tokens := strings.Fields(apkLine)
+	for _, want := range []string{"fd", "ripgrep"} {
+		found := false
+		for _, token := range tokens {
+			if token == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("apk add line misses Alpine package %q: %s", want, apkLine)
+		}
+	}
+}
