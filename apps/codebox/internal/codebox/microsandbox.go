@@ -1931,6 +1931,28 @@ func (m *MicrosandboxRuntime) Recover(ctx context.Context) error {
 	return nil
 }
 
+// BootStoppedForDelivery lets 'codebox workspace apply' and 'workspace export'
+// reach the guest of a stopped sandbox (#762): it boots it through Recover and
+// returns a restore func that stops it again, so the command leaves the
+// sandbox as it found it. A running or missing sandbox is left untouched and
+// restore is a no-op. Restore also stops a sandbox whose boot failed after it
+// came up.
+func (m *MicrosandboxRuntime) BootStoppedForDelivery(ctx context.Context) (restore func() error, err error) {
+	restore = func() error { return nil }
+	sandbox, exists, err := m.Client.Lookup(ctx, m.InstanceName())
+	if err != nil || !exists || sandbox.Status != "stopped" {
+		return restore, err
+	}
+	restore = func() error {
+		running, err := m.IsRunning(ctx)
+		if err != nil || !running {
+			return err
+		}
+		return m.Stop(ctx)
+	}
+	return restore, m.Recover(ctx)
+}
+
 // resolveRecoveryBindings resolves the credentials the recovery boot will
 // publish. The persisted secret registrations on the stopped sandbox are the
 // authority: the sandbox's start script reads the host transport variables
