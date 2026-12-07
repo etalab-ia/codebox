@@ -102,7 +102,7 @@ codebox bindings approve github    # autorise la liaison github pour ce projet
 codebox bindings revoke github     # retire l'approbation et révoque l'instance du projet
 ```
 
-L'approbation est un enregistrement local au poste (`~/.local/state/codebox/instances/<instance>/bindings.json`) : elle n'est jamais versionnée et ne voyage pas avec un clone. Les hôtes autorisés sont disjoints entre liaisons, donc une liaison ne peut pas être substituée vers la destination d'une autre.
+L'approbation est un enregistrement local au poste (`~/.local/state/codebox/instances/<instance>/bindings.json`) : elle n'est jamais versionnée et ne voyage pas avec un clone. `codebox clean --microsandbox` la supprime avec le reste de l'état local de l'instance : un nouveau projet qui reçoit le même nom d'instance redemande l'approbation. Avec agent-vm, `codebox clean --agent-vm` ne supprime pas ce dossier, partagé avec Microsandbox : le consentement GitHub reste. Pour le retirer, lance `codebox bindings revoke github`. Les hôtes autorisés sont disjoints entre liaisons, donc une liaison ne peut pas être substituée vers la destination d'une autre.
 
 ## GitHub dans la sandbox
 

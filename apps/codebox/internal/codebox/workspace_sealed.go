@@ -655,7 +655,7 @@ func (m *MicrosandboxRuntime) ExportGuestChanges(ctx context.Context, outPath st
 		return "", nil
 	}
 	if outPath == "" {
-		outPath = filepath.Join(InstanceStateDir(DefaultStateDir(), m.InstanceName()), "guest-changes.patch")
+		outPath = filepath.Join(InstanceStateDir(DefaultStateDir(), m.InstanceName()), guestChangesPatch)
 	}
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return "", err

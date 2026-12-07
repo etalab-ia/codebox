@@ -1296,7 +1296,7 @@ func PreserveUnappliedPatches(stateDir, instance string, files []GuestChange) (s
 			buf.WriteByte('\n')
 		}
 	}
-	outPath := filepath.Join(InstanceStateDir(stateDir, instance), "unapplied-guest-changes.patch")
+	outPath := filepath.Join(InstanceStateDir(stateDir, instance), unappliedGuestChangesPatch)
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return "", err
 	}
@@ -1353,7 +1353,7 @@ func BackupGuestChangesForRecreate(ctx context.Context, m *MicrosandboxRuntime, 
 		return "", nil
 	}
 	if outPath == "" {
-		outPath = filepath.Join(InstanceStateDir(m.stateDirOrDefault(), m.InstanceName()), "guest-changes.patch")
+		outPath = filepath.Join(InstanceStateDir(m.stateDirOrDefault(), m.InstanceName()), guestChangesPatch)
 	}
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return "", err
