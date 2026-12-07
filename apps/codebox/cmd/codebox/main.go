@@ -220,6 +220,13 @@ func run(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	// --no-browser retires the browser for this launch too; the stored value
+	// is cleared from the manifest by rememberLaunchOptions below (#737).
+	if parsed.noBrowser {
+		mcpSelection = slices.DeleteFunc(mcpSelection, func(id string) bool {
+			return id == "chrome-devtools"
+		})
+	}
 	modelSelection := resolveModelSelection(projectRoot)
 	providerSettings, providerErr := resolveProviderSettingsAt(projectRoot)
 	if providerErr != nil {
@@ -396,6 +403,16 @@ func run(args []string) (int, error) {
 	// validated only here, where the level is actually consumed.
 	if isoErr != nil {
 		return 2, isoErr
+	}
+	// Remember the explicit launch flags in the project manifest (#737) so a
+	// plain `codebox` reuses them and does not recreate the sandbox. All the
+	// harness, isolation, browser, runtime and project-skills checks have
+	// passed by now, so a refused flag is never stored. The write happens
+	// before the backend starts; a write failure never blocks the launch.
+	if projErr == nil && isLaunchAction(parsed.action) {
+		if _, err := rememberLaunchOptions(projectRoot, parsed, rt); err != nil {
+			fmt.Fprintf(os.Stderr, "Attention : impossible de mémoriser les options de lancement (%v) ; elles s'appliquent à ce lancement seulement\n", err)
+		}
 	}
 
 	switch parsed.action {
@@ -576,7 +593,10 @@ type parsedArgs struct {
 	// browser records --browser (#662): add the chrome-devtools MCP to the
 	// managed selection for this launch (OpenCode on Microsandbox only).
 	browser bool
-	version bool
+	// noBrowser records --no-browser (#737): remove the stored chrome-devtools
+	// MCP from the project manifest, going back to the default.
+	noBrowser bool
+	version   bool
 	// configArgs holds the words after the config command.
 	configArgs []string
 	// authArgs holds the words after the auth command.
@@ -727,6 +747,8 @@ func parseArgs(args []string) (parsedArgs, error) {
 			p.ackGuestCreds = true
 		case a == "--browser":
 			p.browser = true
+		case a == "--no-browser":
+			p.noBrowser = true
 		case a == "config" && !actionSet:
 			p.action = "config"
 			actionSet = true
@@ -783,6 +805,9 @@ func parseArgs(args []string) (parsedArgs, error) {
 	}
 	if p.follow && p.action != "logs" {
 		return p, fmt.Errorf("--follow est réservé à la commande logs")
+	}
+	if p.browser && p.noBrowser {
+		return p, fmt.Errorf("Sélectionnez --browser ou --no-browser, pas les deux.")
 	}
 	return p, nil
 }
@@ -1778,6 +1803,9 @@ Options de lancement :
   --runtime <microsandbox|agent-vm>  équivaut à --microsandbox ou --agent-vm
   --harness <opencode|pi>            agent lancé : opencode (défaut) ou pi
   --browser                          navigateur de test (OpenCode, Microsandbox)
+  --no-browser                       retire le navigateur de test mémorisé
+
+Ces options sont mémorisées pour le projet ; un simple codebox les réutilise.
 
 Sélection du runtime :
   Microsandbox en isolation full est la valeur par défaut : l'agent tourne dans
