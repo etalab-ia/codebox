@@ -2636,6 +2636,12 @@ func (m *MicrosandboxRuntime) Status(ctx context.Context) (string, error) {
 	return fmt.Sprintf("%s : %s", m.InstanceName(), sandbox.Status), nil
 }
 
+// Exists reports whether the instance exists, running or not.
+func (m *MicrosandboxRuntime) Exists(ctx context.Context) (bool, error) {
+	_, exists, err := m.Client.Lookup(ctx, m.InstanceName())
+	return exists, err
+}
+
 func (m *MicrosandboxRuntime) IsRunning(ctx context.Context) (bool, error) {
 	sandbox, exists, err := m.Client.Lookup(ctx, m.InstanceName())
 	if err != nil {
