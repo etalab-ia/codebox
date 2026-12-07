@@ -1097,7 +1097,18 @@ func confirmResumePlatforms(platforms []codebox.SetupPlatform, in *bufio.Reader,
 	}
 	names := make([]string, 0, len(platforms))
 	for _, p := range platforms {
-		names = append(names, setupPlatformDisplayName(p.Kind))
+		label := setupPlatformDisplayName(p.Kind)
+		// #763: show the name and URL the user typed, so a typo can be seen.
+		// Albert API and Mistral AI have fixed endpoints.
+		userEndpoint := p.Kind == string(codebox.ProviderOpenAICompatible) || p.Kind == string(codebox.ProviderLocal)
+		if url := strings.TrimSpace(p.BaseURL); userEndpoint && url != "" {
+			if name := strings.TrimSpace(p.Name); name != "" && name != label {
+				label = fmt.Sprintf("%s (%s, %s)", label, name, url)
+			} else {
+				label = fmt.Sprintf("%s (%s)", label, url)
+			}
+		}
+		names = append(names, label)
 	}
 	selection := strings.Join(names, ", ")
 	if !wizardHuhFn() {
@@ -1145,8 +1156,8 @@ func promptProviderEndpoint(in *bufio.Reader, provider codebox.InferenceProvider
 	for {
 		if wizardHuhFn() {
 			if err := huhRun(huh.NewForm(huh.NewGroup(
-				huh.NewInput().Title("Nom de la plateforme (ex. Scaleway)").Value(&name),
-				huh.NewInput().Title("URL de base (ex. https://api.scaleway.ai/v1)").Value(&baseURL),
+				huh.NewInput().Key("name").Title("Nom de la plateforme (ex. Scaleway)").Value(&name),
+				&escBackInput{huh.NewInput().Key("baseURL").Title("URL de base (ex. https://api.scaleway.ai/v1)").Description("Échap : revenir au nom.").Value(&baseURL)},
 			))); err != nil {
 				if errors.Is(err, huh.ErrUserAborted) {
 					return provider, errSetupCancelled
@@ -1457,9 +1468,26 @@ func providerKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in 
 				descParts = append(descParts, notice)
 			}
 			descParts = append(descParts, "L'entrée est masquée. Laissez vide pour annuler.")
-			value, err := huhSecret(title, strings.Join(descParts, "\n\n"))
+			// #763: Esc on an OpenAI-compatible key goes back to its URL.
+			var back *bool
+			if provider.Kind == codebox.ProviderOpenAICompatible {
+				back = new(bool)
+				descParts[len(descParts)-1] += "\nÉchap : revenir à l'URL."
+			}
+			value, err := huhSecretOrBack(title, strings.Join(descParts, "\n\n"), back)
 			if err != nil && !errors.Is(err, huh.ErrUserAborted) {
 				return provider, false, err
+			}
+			if back != nil && *back {
+				updated, uerr := promptProviderEndpoint(in, provider)
+				if uerr != nil {
+					return provider, false, uerr
+				}
+				provider = updated
+				// The key is bound to the host of the corrected URL.
+				provider.CredentialRef = codebox.ProviderCredentialRef(provider)
+				notice = ""
+				continue
 			}
 			key = value
 			notice = ""
