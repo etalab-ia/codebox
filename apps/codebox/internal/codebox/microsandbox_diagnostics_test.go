@@ -29,6 +29,18 @@ func TestMicrosandboxLogsReadGuestPrepLog(t *testing.T) {
 	}
 }
 
+func TestMicrosandboxLogTailReturnsLastLinesOfLogsFile(t *testing.T) {
+	client := &fakeMSBClient{execCaptureDefault: &fakeMSBExecCaptureResult{stdout: "un\ndeux\ntrois\nquatre\n"}}
+	m := newTestMicrosandbox(t, client)
+	tail, err := m.LogTail(context.Background(), 2)
+	if err != nil || tail != "trois\nquatre" {
+		t.Fatalf("LogTail = %q, %v; want the last two lines", tail, err)
+	}
+	if !hasCall(client, "execcapture "+msbSandbox+" cat "+msbGuestLog) {
+		t.Fatalf("LogTail must read the file 'codebox logs' reads: %v", client.calls)
+	}
+}
+
 func TestMicrosandboxPiLogsUsePiPath(t *testing.T) {
 	client := &fakeMSBClient{execCaptureDefault: &fakeMSBExecCaptureResult{stdout: "codebox : écriture de la configuration Pi…\n"}}
 	m := newTestMicrosandbox(t, client)

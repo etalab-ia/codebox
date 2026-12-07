@@ -2964,3 +2964,41 @@ func TestOfferProjectInitReusesPreviousSetup(t *testing.T) {
 		}
 	})
 }
+
+// TestInitRefusesModelFromUnconfiguredProvider is the #764 regression: a
+// --model whose platform is not configured was accepted, and the agent then
+// exited at once with no message.
+func TestInitRefusesModelFromUnconfiguredProvider(t *testing.T) {
+	setupTestEnv(t)
+	settingsPath, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion: 2,
+		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderMistral, CredentialRef: "mistral:api.mistral.ai"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	originalCatalogue := catalogueModelWarningFn
+	catalogueModelWarningFn = func(string, string) (string, error) { return "", nil }
+	t.Cleanup(func() { catalogueModelWarningFn = originalCatalogue })
+	root := initTestProject(t)
+	opts := initOptions{
+		Root: root, Model: "openai-compatible/x", Yes: true,
+		Set: map[string]bool{"root": true, "model": true},
+	}
+	code, err := initRun(opts, bufio.NewReader(strings.NewReader("")), false)
+	if code == 0 || err == nil || !strings.Contains(err.Error(), "Mistral AI") || !strings.Contains(err.Error(), "openai-compatible") {
+		t.Fatalf("initRun --model openai-compatible/x with only Mistral = %d, %v; want an error naming Mistral AI", code, err)
+	}
+	if _, statErr := os.Stat(codebox.ProjectManifestPath(root)); !os.IsNotExist(statErr) {
+		t.Fatalf("a refused model must not write the project (stat error: %v)", statErr)
+	}
+
+	// The same plumbing accepts a model of the configured platform.
+	opts.Model = "mistral/mistral-large-latest"
+	if code, err := initRun(opts, bufio.NewReader(strings.NewReader("")), false); code != 0 || err != nil {
+		t.Fatalf("initRun --model mistral/… = %d, %v; want success", code, err)
+	}
+}
