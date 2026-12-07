@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.1.0](https://github.com/etalab-ia/codebox/compare/codebox-v1.0.0...codebox-v1.1.0) (2026-12-07)
+
+
+### Features
+
+* **cli:** remember launch options per project ([9e72b7d](https://github.com/etalab-ia/codebox/commit/9e72b7dada8da2150a5a01e1718c86008ad27e6f))
+* **cli:** remember launch options per project ([0811b15](https://github.com/etalab-ia/codebox/commit/0811b15f1480c777c34f48f9b3cb608448c0b227))
+* **install:** show download progress in install.sh ([fcf8ce7](https://github.com/etalab-ia/codebox/commit/fcf8ce7838f47e865f65125f9f33fa50fa2e10e7))
+* **install:** show download progress in install.sh ([4250318](https://github.com/etalab-ia/codebox/commit/42503182ed1691fb69b190762caae6df05190062))
+* **wizard:** default to DeepSeek V4 Flash and skip the default model screen ([de832e4](https://github.com/etalab-ia/codebox/commit/de832e4b0bbaefc76374ea3b420dba808b2d294a))
+* **wizard:** default to DeepSeek V4 Flash and skip the default model screen ([f2b6994](https://github.com/etalab-ia/codebox/commit/f2b6994080a2abd37e34f8b7720745274e7e9c8a))
+
+
+### Bug Fixes
+
+* **cli:** show the sandbox recreate prompt once, in plain words ([826ea50](https://github.com/etalab-ia/codebox/commit/826ea5095b956729d60d049d04e0d76885ca53b1))
+* **cli:** show the sandbox recreate prompt once, in plain words ([fc8638b](https://github.com/etalab-ia/codebox/commit/fc8638b97d51e23f29d632239e5b6c74c4a19b44))
+* review round 1 ([ad9504a](https://github.com/etalab-ia/codebox/commit/ad9504a70d9123e3b12f4aacd8ef7450a7f0b377))
+* **wizard:** print the [1/3] summary line after the first run ([7ae035d](https://github.com/etalab-ia/codebox/commit/7ae035d54a54962ad161283cc11f535ec60b4917))
+* **wizard:** print the [1/3] summary line after the first run ([f23e6be](https://github.com/etalab-ia/codebox/commit/f23e6be46ced2ac1a0d606bb68e4cd4a8053cd7d))
+* **wizard:** show the skills step title at once and rewrite its intro ([4a678f6](https://github.com/etalab-ia/codebox/commit/4a678f69a378d2b0940d8ba0abbc167342b75e3e))
+* **wizard:** show the skills step title at once and rewrite its intro ([5628aed](https://github.com/etalab-ia/codebox/commit/5628aedc30445f3a72b4352aa382c810f3f96964))
+
 ## [1.0.0](https://github.com/etalab-ia/codebox/compare/codebox-v0.27.0...codebox-v1.0.0) (2026-12-06)
 
 
