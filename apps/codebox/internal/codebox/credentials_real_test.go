@@ -5,12 +5,18 @@ package codebox
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"testing"
 )
 
-// Real-store tests (P08 acceptance: put/get/remove on each supported OS
-// family). They run only when the native store is actually available on
+// Real-store tests are opt-in: they run only when CODEBOX_REAL_STORE_TESTS=1
+// is set (ticket 744). Under the temporary HOME that the test binaries use,
+// macOS `security` finds no keychain and can open a blocking dialog whose
+// default button resets the user's keychain, so the gate must stay closed
+// unless a developer opts in from a real session.
+//
+// They run only when the native store is actually available on
 // the machine: a developer Mac exercises the Keychain, a desktop Linux
 // with a session Secret Service exercises secret-tool, and Windows
 // exercises Credential Manager through PowerShell. CI containers have no
@@ -29,6 +35,9 @@ import (
 // StoreError states.
 func realStoreAvailable(t *testing.T) CredentialStore {
 	t.Helper()
+	if os.Getenv("CODEBOX_REAL_STORE_TESTS") != "1" {
+		t.Skip("tests du magasin réel désactivés ; définir CODEBOX_REAL_STORE_TESTS=1")
+	}
 	s := DefaultCredentialStore()
 	if s == nil {
 		t.Skip("no native credential store adapter on this platform")

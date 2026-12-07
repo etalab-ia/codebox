@@ -45,6 +45,18 @@ go -C apps/codebox test -race ./...
 CGO_ENABLED=1 go -C apps/codebox build -trimpath -ldflags="-s -w" -o ../../codebox ./cmd/codebox
 ```
 
+Les binaires de test de `cmd/codebox` et `internal/codebox` pointent `HOME`
+vers un répertoire temporaire pendant toute l'exécution : aucun test n'écrit
+dans le `~/.local/state/codebox` réel (ticket 744).
+
+Les tests du magasin de secrets natif (`TestRealStore*`) sont désactivés par
+défaut, car sous ce `HOME` temporaire macOS peut ouvrir la boîte « Trousseau
+introuvable ». Pour les lancer depuis une session ouverte, avec le `HOME` réel :
+
+```bash
+CODEBOX_REAL_STORE_TESTS=1 go -C apps/codebox test ./internal/codebox/ -run TestRealStore -v -count=1
+```
+
 ## Hooks pre-commit
 
 Le dépôt embarque des hooks pre-commit. Prérequis : [pre-commit](https://pre-commit.com/#install) et [Go](https://go.dev/dl/) sur le `PATH` (pre-commit compile gitleaks depuis la version épinglée au premier commit ; gitleaks lui-même n'a pas besoin d'être installé). Après un clone :

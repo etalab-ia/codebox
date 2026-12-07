@@ -75,8 +75,10 @@ transcript to a source revision through its `META` line.
 On a machine where the platform's store service actually answers:
 
 ```sh
-go test ./internal/codebox/ -run TestRealStore -v -count=1 2>&1 | tee tests/integration/credentials/evidence/$(go env GOOS)-$(go env GOARCH)-run-1.txt
+CODEBOX_REAL_STORE_TESTS=1 go test ./internal/codebox/ -run TestRealStore -v -count=1 2>&1 | tee tests/integration/credentials/evidence/$(go env GOOS)-$(go env GOARCH)-run-1.txt
 ```
+
+Without `CODEBOX_REAL_STORE_TESTS=1` the tests skip, which is not evidence.
 
 The command is the same on each platform — macOS needs `security`, Linux
 needs a session `secret-tool`, and Windows needs PowerShell, which is the
