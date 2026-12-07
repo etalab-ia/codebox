@@ -43,6 +43,19 @@ func TestManagedGuestOpenCodeUsesPrivateNPMPrefix(t *testing.T) {
 	}
 }
 
+// TestBrowserGuestPrepInstallsPython3 pins python3 on the browser guest apt
+// line: agents expect it (e.g. python3 -m http.server) as in the standard image.
+func TestBrowserGuestPrepInstallsPython3(t *testing.T) {
+	data, err := Read("browser-guest-prep.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "ca-certificates curl git libnss3-tools python3 xz-utils"
+	if !strings.Contains(string(data), want) {
+		t.Fatalf("browser-guest-prep.sh apt install line missing python3: want %q", want)
+	}
+}
+
 func TestReadRejectsUnknownAsset(t *testing.T) {
 	if _, err := Read("unknown"); err == nil {
 		t.Fatal("expected an error for an unknown asset")
