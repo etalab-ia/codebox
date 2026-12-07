@@ -307,11 +307,12 @@ func TestSetupPlatformStageReasksAMissingCredential(t *testing.T) {
 // the two forms in order, so the decision logic — not a terminal — is tested.
 func TestSetupModelPickerAcceptsDefaultsAndChangesDefault(t *testing.T) {
 	choices := albertSetupChoices()
+	// DeepSeek (choices[1]) is not ticked, so the default screen must still show.
 	initial := setupModelPicker{
 		choices: choices,
 		selected: map[string]bool{
 			choices[0].Ref(): true,
-			choices[1].Ref(): true,
+			choices[2].Ref(): true,
 		},
 		unavailable:  map[string]bool{},
 		defaultModel: choices[0].Ref(),
@@ -323,15 +324,15 @@ func TestSetupModelPickerAcceptsDefaultsAndChangesDefault(t *testing.T) {
 		formIndex++
 		switch formIndex {
 		case 1:
-			// Keep the two preselected models and add a third.
+			// Keep the two preselected models and add Gemma (choices[3]).
 			return form.WithAccessible(true).
-				WithInput(strings.NewReader("3\n0\n")).
+				WithInput(strings.NewReader("4\n0\n")).
 				WithOutput(io.Discard).Run()
 		case 2:
-			// Default screen: pick the third model (index 3 in the options:
-			// the two kept models come first in choice order, then the new one).
+			// Default screen: options are [choices[0], choices[2], choices[3]]
+			// in choice order, so option 2 is choices[2] (gpt-oss 120b).
 			return form.WithAccessible(true).
-				WithInput(strings.NewReader("3\n")).
+				WithInput(strings.NewReader("2\n")).
 				WithOutput(io.Discard).Run()
 		default:
 			t.Fatalf("unexpected third form in the model screen")
@@ -342,8 +343,8 @@ func TestSetupModelPickerAcceptsDefaultsAndChangesDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("model screen: %v", err)
 	}
-	if !picked.done || !picked.selected[choices[2].Ref()] {
-		t.Fatalf("the third model must be selected: %+v", picked)
+	if !picked.done || !picked.selected[choices[3].Ref()] {
+		t.Fatalf("the added model must be selected: %+v", picked)
 	}
 	if picked.defaultModel != choices[2].Ref() {
 		t.Fatalf("the default must move to the chosen model: %q", picked.defaultModel)
@@ -359,7 +360,7 @@ func TestSetupModelPickerKeepsPreselectedDefaults(t *testing.T) {
 		choices: choices,
 		selected: map[string]bool{
 			choices[0].Ref(): true,
-			choices[1].Ref(): true,
+			choices[2].Ref(): true,
 		},
 		unavailable:  map[string]bool{},
 		defaultModel: choices[0].Ref(),
@@ -2020,5 +2021,143 @@ func TestSetupPlatformStageRejectsACorrectedEndpointSharingAHost(t *testing.T) {
 	_, err := setupPlatformStage(context.Background(), w, bufio.NewReader(strings.NewReader(input)), true, &j, fs, stateDir)
 	if err == nil || !strings.Contains(err.Error(), "partagent l'hôte") {
 		t.Fatalf("a corrected endpoint sharing a host must be refused: %v", err)
+	}
+}
+
+// setupChoiceByOpenCodeID finds a curated Albert choice by its OpenCode ID,
+// so the new tests do not depend on the curated order.
+func setupChoiceByOpenCodeID(t *testing.T, choices []setupModelChoice, openCodeID string) setupModelChoice {
+	t.Helper()
+	for _, choice := range choices {
+		if choice.RefID == openCodeID {
+			return choice
+		}
+	}
+	t.Fatalf("curated model %q not found", openCodeID)
+	return setupModelChoice{}
+}
+
+// TestPromptSetupModelsAlbertDefaultsToDeepSeekWithoutPrompt pins #738: with
+// the Albert pre-ticked models, DeepSeek V4 Flash becomes the default and the
+// "Modèle par défaut" screen is skipped. Only the multi-select form may run.
+func TestPromptSetupModelsAlbertDefaultsToDeepSeekWithoutPrompt(t *testing.T) {
+	previousCatalogue := setupModelCatalogueFn
+	t.Cleanup(func() { setupModelCatalogueFn = previousCatalogue })
+	setupModelCatalogueFn = func() (codebox.Catalogue, bool, error) {
+		catalogue := codebox.Catalogue{}
+		for _, choice := range codebox.CuratedAlbertModels() {
+			catalogue.Models = append(catalogue.Models, codebox.CatalogueModel{ID: choice.ID, Type: "text-generation"})
+		}
+		return catalogue, true, nil
+	}
+
+	originalRun := huhRun
+	t.Cleanup(func() { huhRun = originalRun })
+	forms := 0
+	huhRun = func(form *huh.Form) error {
+		forms++
+		if forms > 1 {
+			t.Fatalf("unexpected default-model prompt")
+		}
+		// Confirm the pre-ticked list without toggling anything.
+		return form.WithAccessible(true).
+			WithInput(strings.NewReader("0\n")).
+			WithOutput(io.Discard).Run()
+	}
+
+	selected, defaultModel, ok, err := promptSetupModelsWithPrefix(albertProvidersForSetup(), nil, defaultSetupModel(), "[2/3]", true)
+	if err != nil || !ok {
+		t.Fatalf("prompt result: ok=%v err=%v", ok, err)
+	}
+	if forms != 1 {
+		t.Fatalf("expected one form, got %d", forms)
+	}
+	if len(selected) <= 1 {
+		t.Fatalf("expected the pre-ticked Albert models, got %v", selected)
+	}
+	if defaultModel != "albert/deepseek-v4-flash" {
+		t.Fatalf("default must be DeepSeek V4 Flash, got %q", defaultModel)
+	}
+	if summary := formatFirstRunStep2Summary(albertProvidersForSetup(), defaultModel); !strings.Contains(summary, "DeepSeek V4 Flash") {
+		t.Fatalf("[2/3] summary must show the default model: %q", summary)
+	}
+}
+
+// TestSetupModelPickerAsksDefaultWithoutDeepSeek pins #738 criterion 2: with
+// DeepSeek not ticked and two or more models chosen, the default screen shows.
+func TestSetupModelPickerAsksDefaultWithoutDeepSeek(t *testing.T) {
+	choices := albertSetupChoices()
+	qwen := setupChoiceByOpenCodeID(t, choices, "qwen3-coder")
+	gptOSS := setupChoiceByOpenCodeID(t, choices, "gpt-oss-120b")
+	initial := setupModelPicker{
+		choices:      choices,
+		selected:     map[string]bool{qwen.Ref(): true, gptOSS.Ref(): true},
+		unavailable:  map[string]bool{},
+		defaultModel: qwen.Ref(),
+	}
+	originalRun := huhRun
+	t.Cleanup(func() { huhRun = originalRun })
+	forms := 0
+	huhRun = func(form *huh.Form) error {
+		forms++
+		input := "0\n"
+		if forms == 2 {
+			// Options are [qwen3-coder, gpt-oss-120b] in choice order.
+			input = "2\n"
+		} else if forms > 2 {
+			t.Fatalf("unexpected third form in the model screen")
+		}
+		return form.WithAccessible(true).
+			WithInput(strings.NewReader(input)).
+			WithOutput(io.Discard).Run()
+	}
+	picked, err := setupModelPickerRun(initial)
+	if err != nil {
+		t.Fatalf("model screen: %v", err)
+	}
+	if forms != 2 {
+		t.Fatalf("expected the default screen to show, got %d forms", forms)
+	}
+	if picked.defaultModel != gptOSS.Ref() {
+		t.Fatalf("the chosen default must be kept: %q", picked.defaultModel)
+	}
+}
+
+// TestSetupModelPickerKeepsPromptWithExternalDefault pins #738: an unmanaged
+// external default still shows the default screen, and it stays the default.
+func TestSetupModelPickerKeepsPromptWithExternalDefault(t *testing.T) {
+	choices := albertSetupChoices()
+	deepSeek := setupChoiceByOpenCodeID(t, choices, "deepseek-v4-flash")
+	initial := setupModelPicker{
+		choices:         choices,
+		selected:        map[string]bool{deepSeek.Ref(): true},
+		unavailable:     map[string]bool{},
+		defaultModel:    "other/model",
+		externalDefault: true,
+	}
+	originalRun := huhRun
+	t.Cleanup(func() { huhRun = originalRun })
+	forms := 0
+	huhRun = func(form *huh.Form) error {
+		forms++
+		input := "0\n"
+		if forms == 2 {
+			input = "\n"
+		} else if forms > 2 {
+			t.Fatalf("unexpected third form in the model screen")
+		}
+		return form.WithAccessible(true).
+			WithInput(strings.NewReader(input)).
+			WithOutput(io.Discard).Run()
+	}
+	picked, err := setupModelPickerRun(initial)
+	if err != nil {
+		t.Fatalf("model screen: %v", err)
+	}
+	if forms != 2 {
+		t.Fatalf("the default screen must still show with an external default, got %d forms", forms)
+	}
+	if picked.defaultModel != "other/model" || !picked.externalDefault {
+		t.Fatalf("the external default must be kept: default=%q external=%v", picked.defaultModel, picked.externalDefault)
 	}
 }
