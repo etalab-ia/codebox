@@ -1807,76 +1807,65 @@ func exitCodeOf(err error) int {
 }
 
 func usage() {
-	fmt.Println(`codebox — gérer la sandbox OpenCode
+	fmt.Println(`codebox — un agent de code IA dans une sandbox isolée, sur votre poste
+
+codebox fait travailler un agent de code IA, OpenCode ou Pi, dans une machine
+virtuelle isolée (la sandbox). L'agent travaille sur une copie de votre projet,
+sans vos secrets, et rien ne change dans votre dossier sans votre accord.
 
 Usage :
-  codebox [commande] [--microsandbox | --agent-vm] [--isolation backend | full] [--network strict | registries | open]
+  codebox [commande] [options]
 
-Lancez codebox sans commande pour démarrer le runtime sélectionné. Sur un
-poste non configuré, la valeur par défaut est Microsandbox/full : l'agent et
-l'interface OpenCode native tournent dans la sandbox. L'isolation
-backend est une option explicite qui exécute le backend dans la sandbox
-et attache l'interface du poste.
-
-Commandes :
-  start      Démarrer un backend sans attacher l'interface
-  acp        Exposer l'agent de la sandbox via Agent Client Protocol (Microsandbox/full)
-  stop       Arrêter l'instance du projet courant (stop --all pour toutes les
-             instances codebox)
-  check      Vérifier le backend actif et le provider Albert
-  restart    Arrêter puis démarrer l'instance du projet courant (non destructif)
-  recreate   Reconstruire de zéro la sandbox sélectionnée (destructif ;
-             demande confirmation)
-  logs       Afficher les journaux du runtime sélectionné et quitter
-             (logs --follow pour les suivre)
-  shell      Ouvrir un shell dans le runtime sélectionné
-  clean      Supprimer la sandbox sélectionnée et son état local
-  doctor     Vérifier l'installation du runtime sélectionné
-  config     Afficher la configuration gérée (explain)
-  auth       Gérer les identifiants globaux (add, status, remove)
-  bindings   Approuver ou révoquer les liaisons d'identifiants optionnelles de
-             ce projet (list, approve, revoke)
-  trust      Approuver les entrées de projet liées à l'exécution (status,
-             approve)
-  init       Configurer ce projet : mode de partage, modèle, ressources de la
-             sandbox, MCP géré (navigateur de test) et référence d'identifiant.
-             Interactif par défaut ; voir 'codebox init --help' pour les options.
-  workspace  Gérer le workspace de la sandbox : ce qui
-             franchit la frontière, les ré-inclusions par fichier, le
-             rafraîchissement et le retour relu des changements (status,
-             sync, allow, deny, export, apply, recover). Le dossier du
-             projet sur le poste n'est jamais monté.
-  version    Afficher l'identité de compilation
+Au quotidien :
+  codebox    Démarrer la sandbox et ouvrir l'agent dans le terminal. Au
+             premier lancement, codebox configure d'abord le projet.
+  init       Configurer le projet en trois étapes : provider et clé, modèles,
+             skills. Voir 'codebox init --help'.
+  workspace  Récupérer le travail de l'agent : 'workspace apply' montre les
+             fichiers modifiés et les copie dans votre dossier après relecture ;
+             'workspace export' les fournit sous forme de patch à relire.
+             Autres sous-commandes : status, sync, allow, deny, recover.
+  logs       Afficher les journaux de la sandbox (logs --follow pour les suivre)
+  stop       Arrêter la sandbox du projet (stop --all pour toutes les sandbox)
+  start      Démarrer la sandbox sans ouvrir l'agent
+  restart    Redémarrer la sandbox du projet, sans rien effacer
+  doctor     Vérifier que l'installation fonctionne
+  check      Vérifier que la sandbox répond et que la connexion à Albert API marche
+  auth       Gérer les clés d'API du poste (add, status, remove)
+  version    Afficher la version
   help       Afficher cette aide
 
 Options de lancement :
-  --runtime <microsandbox|agent-vm>  équivaut à --microsandbox ou --agent-vm
-  --harness <opencode|pi>            agent lancé : opencode (défaut) ou pi
-  --browser                          navigateur de test (OpenCode, Microsandbox)
-  --no-browser                       retire le navigateur de test mémorisé
+  --harness <opencode|pi>  agent à lancer : OpenCode (par défaut) ou Pi
+  --browser                ajouter un navigateur de test que l'agent pilote pour
+                           vérifier une application web (OpenCode, sandbox
+                           Microsandbox)
+  --no-browser             retirer le navigateur de test
 
-Ces options sont mémorisées pour le projet ; un simple codebox les réutilise.
+Ces options sont mémorisées pour le projet : un simple codebox les réutilise.
 
-Sélection du runtime :
-  Microsandbox en isolation full est la valeur par défaut : l'agent tourne dans
-  la microVM et son workspace est isolé (aucun fichier du poste n'est
-  monté). Passez --microsandbox ou --agent-vm, ou définissez RUNTIME, pour la
-  remplacer ; un flag explicite l'emporte toujours. --isolation backend
-  sélectionne le mode historique où l'interface tourne sur le poste. agent-vm
-  monte le dossier, transmet l'identifiant à la sandbox en clair et exige
-  --acknowledge-guest-credentials pour démarrer.
-
-  Un .env du dossier de travail n'est pas chargé implicitement ; les variables
-  exportées le sont toujours. La clé d'API se stocke dans le trousseau avec
-  'codebox auth add albert'.
-
-Isolation :
-  --isolation full (défaut) : tout l'agent, interface comprise, tourne dans la
-  sandbox ; le poste n'est qu'un terminal de passage.
-  --isolation backend : l'agent tourne comme serveur dans la sandbox et
-  l'interface s'y attache depuis le poste. ISOLATION est utilisée quand aucun
-  flag n'est fourni ; le flag l'emporte toujours. La façon dont chaque runtime
-  gère l'identifiant dans chaque mode est décrite ci-dessus.`)
+Options avancées :
+  recreate   Reconstruire la sandbox de zéro (efface son contenu ; demande
+             confirmation)
+  clean      Supprimer la sandbox et son état local
+  shell      Ouvrir un shell dans la sandbox
+  config     Afficher la configuration gérée (config explain)
+  bindings   Approuver ou révoquer les accès optionnels de ce projet à des
+             identifiants (list, approve, revoke)
+  trust      Approuver les fichiers du projet exécutés au lancement (status,
+             approve)
+  acp        Relier un éditeur, comme VS Code, à l'agent de la sandbox
+  --runtime <microsandbox|agent-vm>  sandbox utilisée : Microsandbox (par
+             défaut) ou agent-vm ; raccourcis : --microsandbox, --agent-vm.
+             agent-vm partage le dossier et la clé d'API avec la sandbox et
+             demande une confirmation explicite (docs/runtime-agent-vm.md).
+  --isolation <full|backend>  full (par défaut) : tout l'agent tourne dans la
+             sandbox ; backend : l'interface de l'agent tourne sur le poste.
+  --network <strict|registries|open>  accès réseau de la sandbox pour cette
+             session : strict (par défaut), registries (registres de paquets
+             en plus) ou open (Internet public).
+  Variables RUNTIME et ISOLATION : mêmes choix que --runtime et --isolation
+  quand l'option n'est pas fournie. Un .env du projet n'est jamais chargé.`)
 }
 
 // applyProjectSandboxResources applies the project manifest's guest sizing.
