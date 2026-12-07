@@ -45,6 +45,8 @@ codebox workspace export [--out <fichier>]
 
 produit un patch (fichiers suivis et nouveaux) écrit dans l'état du poste, à relire puis appliquer avec `git apply`. Avec le grant GitHub activé, la sandbox peut aussi livrer ses changements par branche/PR après revue ; aucun push n'est automatique.
 
+**Hook `pre-push` :** il refuse un push quand un jeton de forge en clair est détecté (voir [Utilisation](usage.md)). Il bloque le push, pas l'envoi du jeton : Git contacte le remote, avec les identifiants présents dans l'URL, avant de lancer le hook. Les vraies protections sont ailleurs : aucun jeton de forge dans la sandbox, et un filtrage strict des sorties réseau.
+
 **Non destructif :** `workspace sync` refuse de rafraîchir si la sandbox contient du travail non commité ; il nomme les fichiers et n'écrase qu'avec `--force`.
 
 ## Instances héritées et scan d'hygiène
