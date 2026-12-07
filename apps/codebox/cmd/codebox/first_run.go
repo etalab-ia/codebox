@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
-	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 )
 
@@ -34,9 +32,6 @@ var firstRunChooseModelsFn = func(providers []codebox.InferenceProvider, current
 func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	if !wizardHuhFn() {
 		return 1, fmt.Errorf("le premier parcours interactif utilise un terminal ; en script, fournissez les options nécessaires et --yes, sans réponses sur stdin")
-	}
-	if err := firstRunWelcome(opts.Root); err != nil {
-		return 1, err
 	}
 
 	ctx := context.Background()
@@ -280,88 +275,6 @@ func formatFirstRunStep2Summary(providers []codebox.InferenceProvider, defaultMo
 		return "configuré"
 	}
 	return strings.Join(parts, " · ")
-}
-
-func firstRunWelcome(root string) error {
-	if root == "" {
-		root, _ = os.Getwd()
-	} else if abs, err := filepath.Abs(root); err == nil {
-		root = abs
-	}
-	project := filepath.Base(filepath.Clean(root))
-	if project == "." || project == string(filepath.Separator) || project == "" {
-		project = root
-	}
-	displayRoot := root
-	home, _ := os.UserHomeDir()
-	inHome := home != "" && isSameDir(root, home)
-	if inHome {
-		displayRoot = "~"
-	} else if home != "" {
-		if rel, ok := relWithinDir(home, root); ok {
-			displayRoot = filepath.Join("~", rel)
-		}
-	}
-	if inHome {
-		proceed := false
-		err := huhRun(huh.NewForm(huh.NewGroup(
-			huh.NewConfirm().
-				Title("codebox : dossier personnel (~)").
-				Description(fmt.Sprintf("Projet : %s\nDossier : %s\n\nAttention : vous êtes dans votre dossier personnel (~), pas dans un dossier de projet.\nPlacez-vous plutôt dans un dossier de projet ('cd mon-projet && codebox').\n\nContinuer quand même dans %s ?", project, displayRoot, displayRoot)).
-				Affirmative("Oui").
-				Negative("Non").
-				Value(&proceed),
-		)))
-		if err != nil {
-			return err
-		}
-		if !proceed {
-			return fmt.Errorf("configuration annulée : placez-vous dans un dossier de projet (par exemple 'cd mon-projet') puis relancez 'codebox'")
-		}
-		return nil
-	}
-	return nil
-}
-
-func relWithinDir(base, target string) (string, bool) {
-	if rel, err := filepath.Rel(base, target); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return rel, true
-	}
-	realBase, errBase := filepath.EvalSymlinks(base)
-	realTarget, errTarget := filepath.EvalSymlinks(target)
-	if errBase != nil || errTarget != nil {
-		return "", false
-	}
-	rel, err := filepath.Rel(realBase, realTarget)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	return rel, true
-}
-
-func isSameDir(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	if absA, err := filepath.Abs(a); err == nil {
-		a = absA
-	}
-	if absB, err := filepath.Abs(b); err == nil {
-		b = absB
-	}
-	cleanA := filepath.Clean(a)
-	cleanB := filepath.Clean(b)
-	if cleanA == cleanB {
-		return true
-	}
-	if infoA, errA := os.Stat(cleanA); errA == nil {
-		if infoB, errB := os.Stat(cleanB); errB == nil {
-			return os.SameFile(infoA, infoB)
-		}
-	}
-	realA, errA := filepath.EvalSymlinks(cleanA)
-	realB, errB := filepath.EvalSymlinks(cleanB)
-	return errA == nil && errB == nil && filepath.Clean(realA) == filepath.Clean(realB)
 }
 
 // firstRunProviderDefaults seeds a project choice from an interrupted journal,
