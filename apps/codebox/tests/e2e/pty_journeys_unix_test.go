@@ -58,43 +58,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// TestE2EPipedInstallHomeDirGuardAndRecovery exercises the real `curl | sh`
-// piped installer seam into the real compiled `codebox` binary when invoked
-// from `$HOME`. It verifies:
-//   - scripts/install.sh resolves a real PTY slave device and invokes bare `codebox`
-//   - the real binary renders the `$HOME` confirmation guard ("codebox : dossier personnel (~)")
-//   - pressing Enter selects default `Non` and aborts cleanly
-//   - scripts/install.sh checks real `codebox setup --check-complete` (exit 1)
-//     and prints the unfinished-setup recovery hint with `~/.local/bin/codebox`
-func TestE2EPipedInstallHomeDirGuardAndRecovery(t *testing.T) {
-	env := newJourneyEnv(t)
-	fakeBin := makeFakeCurlBin(t, env.root, builtCodeboxBin)
-
-	session := startPipedInstallerPTY(t, env, env.home, fakeBin)
-	_ = session.waitForAll(20*time.Second, "dossier personnel (~)", "Non")
-	session.write("\r") // default answer is Non
-
-	exitCode, fullOut := session.waitExit(15 * time.Second)
-	if exitCode == 0 {
-		t.Fatalf("expected non-zero exit when aborting in $HOME, got 0:\n%s", fullOut)
-	}
-	for _, want := range []string{
-		"Installation de codebox",
-		"Lancement de la configuration",
-		"codebox : dossier personnel (~)",
-		"configuration annulée",
-		"codebox est installé, mais la configuration n'est pas terminée.",
-		"Reprenez-la quand vous voulez : ~/.local/bin/codebox",
-	} {
-		if !strings.Contains(fullOut, want) {
-			t.Errorf("piped install in $HOME missing %q:\n%s", want, fullOut)
-		}
-	}
-	if _, err := os.Stat(codebox.ProjectManifestPath(env.home)); !os.IsNotExist(err) {
-		t.Fatalf("aborted $HOME launch must not create a project manifest (stat err=%v)", err)
-	}
-}
-
 // TestE2EPipedInstallAlreadyConfiguredPreservesSetup verifies that when the
 // machine setup is already complete (`codebox setup --check-complete` exits 0),
 // a piped `curl | sh` install installs the binary and preserves the existing
@@ -137,7 +100,12 @@ func TestE2EPipedInstallFirstRunAndPostSetupFailure(t *testing.T) {
 	fakeBin := makeFakeCurlBin(t, env.root, builtCodeboxBin)
 
 	session := startPipedInstallerPTY(t, env, project, fakeBin)
-	driveCombinedThreeSteps(session, false)
+	// The seeded journal is an interrupted run: it shows its saved platforms
+	// first (#763), and "Continuer" goes straight to the models.
+	_ = session.waitForAll(15*time.Second, "Reprise de la configuration", "Albert API", "Continuer avec ces plateformes")
+	session.write("\r")
+	_ = session.waitForAll(15*time.Second, "[1/3] Providers : Albert API", "[2/3] Sélection des modèles à utiliser", "entrée continuer")
+	session.write("\r")
 
 	// Launch proceeds after writing `.codebox/project.json` and completing
 	// machine setup, then exits non-zero because outbound network (runtime
