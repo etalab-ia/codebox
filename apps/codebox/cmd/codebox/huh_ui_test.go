@@ -48,18 +48,37 @@ func TestShouldSkipSkillsField(t *testing.T) {
 // highlighted item. The assertion runs against the rendered group content —
 // the text the user sees — not the source constants.
 func TestInitMultiSelectsAnnounceSelectionKeys(t *testing.T) {
-	assertHint := func(name string, field huh.Field) {
-		t.Helper()
-		content := huh.NewGroup(field).Content()
-		for _, want := range []string{"Espace ou x pour cocher/décocher", "Entrée pour valider la liste"} {
-			if !strings.Contains(content, want) {
-				t.Fatalf("%s must announce %q in its description, got:\n%s", name, want, content)
-			}
+	// The keys live in huh's help bar, not in the description, so the test
+	// renders the form and checks what the user sees.
+	skillsValue := []string{}
+	form := huh.NewForm(huh.NewGroup(newProjectSkillsMultiSelect(
+		[]huh.Option[string]{huh.NewOption("pdf", "pdf")}, &skillsValue, "[1/3] "))).
+		WithTheme(codeboxTheme{}).WithKeyMap(frenchKeyMap())
+	form.Init()
+	form.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	view := ansi.Strip(form.View())
+	for _, want := range []string{"cocher", "continuer"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("skills help bar must announce %q, got:\n%s", want, view)
 		}
 	}
-	skillsValue := []string{}
-	assertHint("Project skills", newProjectSkillsMultiSelect(
-		[]huh.Option[string]{huh.NewOption("pdf", "pdf")}, &skillsValue, "[1/3] "))
+}
+
+// TestInitSkillsTitleRendersBeforeAnyKeyPress is the regression test for #739:
+// huh 2.0.3 only fills a TitleFunc title after the first key press, so the
+// counter was missing on the first render of step [3/3].
+func TestInitSkillsTitleRendersBeforeAnyKeyPress(t *testing.T) {
+	options := []huh.Option[string]{huh.NewOption("pdf", "pdf"), huh.NewOption("rgaa", "rgaa")}
+	selected := []string{}
+	localOnly := false
+	form := huh.NewForm(newInitSkillsGroup(options, &selected, &localOnly, true, false, "[3/3] ")).
+		WithTheme(codeboxTheme{}).WithKeyMap(frenchKeyMap())
+	form.Init()
+	form.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	view := ansi.Strip(form.View())
+	if want := "[3/3] Skills (facultatif) — 0 skills sélectionnées"; !strings.Contains(view, want) {
+		t.Fatalf("skills title %q missing before any key press, got:\n%s", want, view)
+	}
 }
 
 func TestInitSkillsAreTheSixDescribedOfficialEntries(t *testing.T) {
@@ -84,9 +103,14 @@ func TestInitSkillsAreTheSixDescribedOfficialEntries(t *testing.T) {
 	selected := []string{"official/securite-developpement"}
 	localOnly := false
 	content := newInitSkillsGroup(options, &selected, &localOnly, true, true, "[1/3] ").Content()
-	for _, want := range []string{"Espace ou x pour cocher/décocher", "Entrée pour valider", "https://github.com/etalab-ia/codebox#skills"} {
+	for _, want := range []string{"Modifiable ultérieurement", "https://github.com/etalab-ia/skills"} {
 		if !strings.Contains(content, want) {
 			t.Errorf("skills screen missing %q: %s", want, content)
+		}
+	}
+	for _, unwanted := range []string{"Espace ou x pour cocher", "codebox#skills"} {
+		if strings.Contains(content, unwanted) {
+			t.Errorf("skills screen must not contain %q: %s", unwanted, content)
 		}
 	}
 	if got := initSkillsTitle(1, "[1/3] "); got != "[1/3] Skills (facultatif) — 1 skill sélectionnée" {
