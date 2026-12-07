@@ -44,7 +44,7 @@ codebox
 
 codebox démarre la sandbox et ouvre l'agent dans votre terminal. L'agent travaille sur une copie du projet : les fichiers `.env`, les fichiers ignorés par Git et les secrets restent sur votre poste.
 
-Quand vous quittez l'agent, codebox indique les fichiers qu'il a modifiés et propose de les récupérer dans votre dossier avec `codebox workspace apply`. Vous relisez les changements avant de les appliquer. Si vous répondez « Plus tard », lancez `codebox workspace apply` quand vous le souhaitez.
+Quand vous quittez l'agent, codebox liste les fichiers qu'il a modifiés, avec leurs lignes ajoutées et retirées, et propose de les récupérer dans votre dossier avec `codebox workspace apply`. Vous relisez les changements avant de les appliquer. Si vous répondez « Plus tard », lancez `codebox workspace apply` quand vous le souhaitez.
 
 ## Options de lancement
 

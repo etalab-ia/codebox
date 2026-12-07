@@ -33,7 +33,7 @@ codebox workspace apply [--all]
 
 liste d'abord les fichiers modifiés par l'agent, avec leurs lignes ajoutées et retirées, puis, dans un terminal interactif, propose « Appliquer tout à votre dossier », « Voir le détail (fichier par fichier, avec choix) » ou « Ne rien appliquer ». Avec `--all`, ou sans terminal interactif, tous les fichiers applicables sont appliqués sans question. Un fichier refusé par le filtre de transfert n'est pas appliqué. Un fichier aussi modifié dans ton checkout n'est jamais écrasé : son patch est conservé dans l'état du poste pour une application manuelle.
 
-À la fin d'une session sur Microsandbox, si la sandbox tourne encore et que l'agent a laissé des fichiers non récupérés, `codebox` propose « Les récupérer maintenant (codebox workspace apply) » ou « Plus tard » ; sans terminal interactif, il affiche seulement la commande à lancer. Si l'agent a modifié des fichiers sensibles (CI, instructions d'agent, configuration de l'outillage, tests), un avertissement les liste d'abord. Il ne bloque pas la récupération : relis ces fichiers avant de les appliquer.
+À la fin d'une session sur Microsandbox, si la sandbox tourne encore et que l'agent a laissé des fichiers non récupérés, `codebox` les liste tous, avec leurs lignes ajoutées et retirées, comme `workspace apply`, puis affiche « Relisez-les avant de les récupérer. ». Aucun fichier n'est mis à part : tous demandent une relecture. Il propose ensuite « Les récupérer maintenant (codebox workspace apply) » ou « Plus tard » ; sans terminal interactif, il affiche seulement la commande à lancer.
 
 Si la sandbox est arrêtée, `workspace apply` et `workspace export` la démarrent le temps de récupérer les modifications, puis l'arrêtent à nouveau. Une sandbox déjà démarrée le reste.
 

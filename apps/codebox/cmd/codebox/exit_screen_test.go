@@ -184,6 +184,12 @@ func TestFormatApplyList(t *testing.T) {
 			"  ~ src/app.js rétabli\n"; got != want {
 		t.Errorf("formatApplyList(synthetic) =\n%q\nwant\n%q", got, want)
 	}
+
+	// Guest paths are untrusted: a control rune is quoted, never printed raw.
+	escaped := formatApplyList([]codebox.GuestChange{{Rel: "AGENTS.md\x1b[2J", Status: 'M', Additions: 1}}, nil, nil)
+	if strings.Contains(escaped, "\x1b") || !strings.Contains(escaped, `"AGENTS.md\x1b[2J"`) {
+		t.Errorf("formatApplyList did not quote the control path: %q", escaped)
+	}
 }
 
 func TestExitStopQuestionCostLines(t *testing.T) {
@@ -468,98 +474,68 @@ func TestGuestBranchLine(t *testing.T) {
 	}
 }
 
-// TestSensitiveFilesWarning pins the #614 warning text: empty for no paths,
-// one indented line per path, and guest-controlled names with control runes
-// quoted so they cannot drive the terminal.
-func TestSensitiveFilesWarning(t *testing.T) {
-	if got := sensitiveFilesWarning(nil); got != "" {
-		t.Fatalf("sensitiveFilesWarning(nil) = %q, want empty", got)
-	}
-	header := "Attention : l'agent a modifié des fichiers sensibles, relisez-les avant de les récupérer :\n"
-	got := sensitiveFilesWarning([]string{".github/workflows/x.yml", "AGENTS.md"})
-	want := header + "  .github/workflows/x.yml\n" + "  AGENTS.md\n"
-	if got != want {
-		t.Fatalf("sensitiveFilesWarning = %q, want %q", got, want)
-	}
-	escaped := sensitiveFilesWarning([]string{"AGENTS.md\x1b[2J"})
-	if strings.Contains(escaped, "\x1b") {
-		t.Fatalf("sensitiveFilesWarning kept a raw escape byte: %q", escaped)
-	}
-	if !strings.Contains(escaped, `"AGENTS.md\x1b[2J"`) {
-		t.Fatalf("sensitiveFilesWarning did not quote the control path: %q", escaped)
-	}
-}
-
-// TestExitRecoveryBlockWarnsSensitiveFiles checks the warning in TTY and
-// non-TTY mode. The context is already cancelled, so the guest reads fail
-// early in core.GetSandbox (which checks ctx.Err first) and never reach the
-// real host; the stubbed change list drives the rest.
-func TestExitRecoveryBlockWarnsSensitiveFiles(t *testing.T) {
+// TestExitRecoveryBlockListsEveryChangedFile pins #766: the exit screen lists
+// every changed file with its line counts, rendered as 'codebox workspace
+// apply' does, then asks for a review, in TTY and non-TTY mode. The context
+// is already cancelled, so the guest reads fail early in core.GetSandbox
+// (which checks ctx.Err first) and never reach the real host; the stubbed
+// change list drives the rest.
+func TestExitRecoveryBlockListsEveryChangedFile(t *testing.T) {
 	changes := []codebox.GuestChange{
-		{Rel: ".github/workflows/x.yml"},
-		{Rel: "AGENTS.md"},
-		{Rel: "src/main.go"},
+		{Rel: ".github/workflows/x.yml", Status: 'M', Additions: 2, Deletions: 1},
+		{Rel: "pyproject.toml", Status: 'M', Additions: 5, Deletions: 0},
+		{Rel: "src/main.go", Status: 'A', Additions: 40, Deletions: 0},
 	}
-	stubChanges := func(t *testing.T, list []codebox.GuestChange) {
-		t.Helper()
-		orig := unrecoveredGuestChangesFn
-		unrecoveredGuestChangesFn = func(context.Context, *codebox.MicrosandboxRuntime, codebox.GuestBranchStatus) ([]codebox.GuestChange, error) {
-			return list, nil
-		}
-		t.Cleanup(func() { unrecoveredGuestChangesFn = orig })
+	orig := unrecoveredGuestChangesFn
+	unrecoveredGuestChangesFn = func(context.Context, *codebox.MicrosandboxRuntime, codebox.GuestBranchStatus) ([]codebox.GuestChange, error) {
+		return changes, nil
 	}
+	t.Cleanup(func() { unrecoveredGuestChangesFn = orig })
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	const header = "Attention : l'agent a modifié des fichiers sensibles"
-	run := func(t *testing.T) (string, string) {
+	want := formatApplyList(changes, nil, nil) + "Relisez-les avant de les récupérer.\n"
+	for _, line := range []string{
+		"  ~ .github/workflows/x.yml +2 −1\n",
+		"  ~ pyproject.toml          +5 −0\n",
+		"  + src/main.go             +40 −0\n",
+	} {
+		if !strings.Contains(want, line) {
+			t.Fatalf("expected list lacks %q: %q", line, want)
+		}
+	}
+	run := func(t *testing.T) string {
 		t.Helper()
-		m := codebox.NewMicrosandboxRuntimeForInstance(codebox.Config{WorkspaceDir: t.TempDir()}, "cb-test-sensitive")
-		var stdout, stderr string
-		stdout = captureStdout(t, func() {
-			stderr = captureStderr(t, func() {
-				exitRecoveryBlock(cancelled, m, "cb-test-sensitive", t.TempDir())
+		m := codebox.NewMicrosandboxRuntimeForInstance(codebox.Config{WorkspaceDir: t.TempDir()}, "cb-test-exit-list")
+		return captureStdout(t, func() {
+			captureStderr(t, func() {
+				exitRecoveryBlock(cancelled, m, "cb-test-exit-list", t.TempDir())
 			})
 		})
-		return stdout, stderr
 	}
 
 	t.Run("non-TTY", func(t *testing.T) {
 		forceExitTTY(t, false)
-		stubChanges(t, changes)
-		stdout, stderr := run(t)
-		if !strings.Contains(stderr, header) || !strings.Contains(stderr, ".github/workflows/x.yml") || !strings.Contains(stderr, "AGENTS.md") {
-			t.Fatalf("stderr lacks the sensitive-files warning: %q", stderr)
+		stdout := run(t)
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("stdout lacks the full change list:\n%q\nwant it to contain\n%q", stdout, want)
 		}
-		if strings.Contains(stderr, "src/main.go") {
-			t.Fatalf("stderr lists a non-sensitive file: %q", stderr)
-		}
-		if !strings.Contains(stdout, "L'agent a modifié 3 fichiers") {
-			t.Fatalf("stdout lacks the count line: %q", stdout)
+		if !strings.Contains(stdout, "L'agent a modifié 3 fichiers") || !strings.Contains(stdout, "codebox workspace apply") {
+			t.Fatalf("stdout lacks the recovery command line: %q", stdout)
 		}
 	})
 
 	t.Run("TTY keeps the prompt", func(t *testing.T) {
 		forceExitTTY(t, true)
-		stubChanges(t, changes)
 		asked := false
-		orig := exitRecoveryChoiceFn
+		origChoice := exitRecoveryChoiceFn
 		exitRecoveryChoiceFn = func(int) (string, error) { asked = true; return "later", nil }
-		t.Cleanup(func() { exitRecoveryChoiceFn = orig })
-		_, stderr := run(t)
-		if !strings.Contains(stderr, header) {
-			t.Fatalf("TTY stderr lacks the sensitive-files warning: %q", stderr)
+		t.Cleanup(func() { exitRecoveryChoiceFn = origChoice })
+		stdout := run(t)
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("TTY stdout lacks the full change list:\n%q\nwant it to contain\n%q", stdout, want)
 		}
 		if !asked {
-			t.Fatal("TTY mode did not offer the recovery prompt: the warning must not replace it")
-		}
-	})
-
-	t.Run("no sensitive file", func(t *testing.T) {
-		forceExitTTY(t, false)
-		stubChanges(t, []codebox.GuestChange{{Rel: "src/main.go"}})
-		_, stderr := run(t)
-		if strings.Contains(stderr, header) {
-			t.Fatalf("stderr warns without a sensitive file: %q", stderr)
+			t.Fatal("TTY mode did not offer the recovery prompt")
 		}
 	})
 }
