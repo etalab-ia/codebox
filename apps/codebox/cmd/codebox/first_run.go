@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -69,77 +70,103 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	anyKeyAdded := false
 	dropLocal := false
 	var resolvedMachineProviders []codebox.InferenceProvider
-	if providersCollected {
-		current, err := firstRunProviderDefaults(ctx, opts, &j)
-		if err != nil {
-			return 1, err
-		}
-		hadLocal := setupPlatformsContain(current, codebox.ProviderLocal)
-		chosen, err := firstRunChoosePlatformsFn(current, in, "[1/3] Provider et clé")
-		if err != nil {
-			return 1, err
-		}
-		providers, added, err := setupSelectedPlatformStageWithOptions(ctx, w, in, j.StoreKind == "file", &j, fs, stateDir, chosen, firstRunProviderKeyScreenHeader, true)
-		if err != nil {
-			return 1, err
-		}
-		anyKeyAdded = added
-		j.SetPlatforms(providers)
-		if err := codebox.WriteSetupJournal(fs, stateDir, j); err != nil {
-			return 1, err
-		}
-		opts.Providers = providerSettingsOf(providers)
-		opts.Set["providers"] = true
-
-		dropLocal = (opts.Set["local-server"] && isClearLocalServerValue(opts.LocalServer)) ||
-			(opts.Replace && hadLocal && !providersContain(providers, codebox.ProviderLocal))
-		machineProviders := mergeFirstRunMachineProvidersWithOptions(providers, dropLocal)
-		resolvedMachineProviders, err = codebox.ResolveProviders(machineProviders)
-		if err != nil {
-			return 1, err
-		}
-	}
-
-	providerAnswers, err := resolveInitProviders(opts, codebox.InitAnswers{
-		Root:                opts.Root,
-		Providers:           append([]codebox.ProviderSettings(nil), opts.Providers...),
-		LocalServerApproved: providersCollected && providersContain(resolvedMachineProviders, codebox.ProviderLocal),
-	})
-	if err != nil {
-		return 1, err
-	}
-	opts.Providers = providerAnswers.Providers
-	defaultProviders, err := codebox.ResolveProviders(opts.Providers)
-	if err != nil {
-		return 1, err
-	}
-	fmt.Printf("[1/3] Providers : %s ✅\n", formatFirstRunStep1Summary(defaultProviders))
+	var defaultProviders []codebox.InferenceProvider
 	modelsPicked := false
-	if !opts.Set["model"] {
-		defaultModel, defaultErr := firstRunDefaultModel(opts.Root, defaultProviders)
-		if defaultErr != nil {
-			return 1, defaultErr
-		} else if providersCollected {
-			currentModels := firstRunModelDefaults(opts.Root, defaultProviders)
-			reuseSavedModels := !anyKeyAdded && !opts.Replace && len(currentModels) > 0 && providersHaveSavedModels(defaultProviders, currentModels)
-			if reuseSavedModels {
-				opts.Models = currentModels
-				opts.Set["models"] = true
-				opts.DefaultModel = defaultModel
-			} else {
-				chosenModels, chosenDefault, pickErr := firstRunChooseModelsFn(defaultProviders, currentModels, defaultModel)
+	hadLocal := false
+	for {
+		if providersCollected {
+			current, err := firstRunProviderDefaults(ctx, opts, &j)
+			if err != nil {
+				return 1, err
+			}
+			// A second pass reads the first pass's journal: keep the original.
+			hadLocal = hadLocal || setupPlatformsContain(current, codebox.ProviderLocal)
+			chosen, err := firstRunChoosePlatformsFn(current, in, "[1/3] Provider et clé")
+			if err != nil {
+				return 1, err
+			}
+			providers, added, err := setupSelectedPlatformStageWithOptions(ctx, w, in, j.StoreKind == "file", &j, fs, stateDir, chosen, firstRunProviderKeyScreenHeader, true)
+			if err != nil {
+				return 1, err
+			}
+			anyKeyAdded = added
+			j.SetPlatforms(providers)
+			if err := codebox.WriteSetupJournal(fs, stateDir, j); err != nil {
+				return 1, err
+			}
+			opts.Providers = providerSettingsOf(providers)
+			opts.Set["providers"] = true
+
+			dropLocal = (opts.Set["local-server"] && isClearLocalServerValue(opts.LocalServer)) ||
+				(opts.Replace && hadLocal && !providersContain(providers, codebox.ProviderLocal))
+			machineProviders := mergeFirstRunMachineProvidersWithOptions(providers, dropLocal)
+			resolvedMachineProviders, err = codebox.ResolveProviders(machineProviders)
+			if err != nil {
+				return 1, err
+			}
+		}
+
+		providerAnswers, err := resolveInitProviders(opts, codebox.InitAnswers{
+			Root:                opts.Root,
+			Providers:           append([]codebox.ProviderSettings(nil), opts.Providers...),
+			LocalServerApproved: providersCollected && providersContain(resolvedMachineProviders, codebox.ProviderLocal),
+		})
+		if err != nil {
+			return 1, err
+		}
+		opts.Providers = providerAnswers.Providers
+		defaultProviders, err = codebox.ResolveProviders(opts.Providers)
+		if err != nil {
+			return 1, err
+		}
+		fmt.Printf("[1/3] Providers : %s ✅\n", formatFirstRunStep1Summary(defaultProviders))
+		if !opts.Set["model"] {
+			defaultModel, defaultErr := firstRunDefaultModel(opts.Root, defaultProviders)
+			if defaultErr != nil {
+				return 1, defaultErr
+			} else if providersCollected {
+				currentModels := firstRunModelDefaults(opts.Root, defaultProviders)
+				reuseSavedModels := defaultModel != "" && !anyKeyAdded && !opts.Replace && len(currentModels) > 0 && providersHaveSavedModels(defaultProviders, currentModels)
+				if reuseSavedModels {
+					opts.Models = currentModels
+					opts.Set["models"] = true
+					opts.DefaultModel = defaultModel
+				} else {
+					chosenModels, chosenDefault, pickErr := firstRunChooseModelsFn(defaultProviders, currentModels, defaultModel)
+					if errors.Is(pickErr, errNoSetupModels) {
+						// #760: an empty list sends the user back to the
+						// platform step; this branch is interactive only.
+						fmt.Printf("Aucun modèle de conversation n'est disponible sur %s : choisissez une autre plateforme ou vérifiez son URL.\n", formatFirstRunStep1Summary(defaultProviders))
+						continue
+					}
+					if pickErr != nil {
+						return 1, pickErr
+					} else {
+						opts.Models = chosenModels
+						opts.Set["models"] = true
+						opts.DefaultModel = chosenDefault
+						modelsPicked = true
+					}
+				}
+			} else if defaultModel == "" {
+				// Platform given by flag, interactive run (#760): the user
+				// picks in the same list as step [2/3]. There is no platform
+				// step to go back to, so an empty list stops the run.
+				chosenModels, chosenDefault, pickErr := firstRunChooseModelsFn(defaultProviders, firstRunModelDefaults(opts.Root, defaultProviders), "")
+				if errors.Is(pickErr, errNoSetupModels) {
+					return 1, fmt.Errorf("aucun modèle de conversation n'est disponible sur %s ; vérifiez la plateforme et son URL, ou choisissez un modèle avec --model", formatFirstRunStep1Summary(defaultProviders))
+				}
 				if pickErr != nil {
 					return 1, pickErr
-				} else {
-					opts.Models = chosenModels
-					opts.Set["models"] = true
-					opts.DefaultModel = chosenDefault
-					modelsPicked = true
 				}
+				opts.Models = chosenModels
+				opts.Set["models"] = true
+				opts.DefaultModel = chosenDefault
+			} else {
+				opts.DefaultModel = defaultModel
 			}
-		} else {
-			opts.DefaultModel = defaultModel
 		}
+		break
 	}
 
 	if providersCollected {
@@ -464,8 +491,8 @@ func firstRunModelDefaults(root string, providers []codebox.InferenceProvider) [
 }
 
 // firstRunDefaultModel resolves the model recorded in the project manifest.
-// Existing compatible defaults win, Albert keeps its curated default, and other
-// providers (including local servers) use their own catalogue.
+// Existing compatible defaults and saved choices win, and Albert keeps its
+// curated default. Otherwise it returns "": the user picks the model.
 func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (string, error) {
 	if pc, err := codebox.DiscoverProject(root); err == nil {
 		if manifest, err := codebox.ReadProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(pc.Root)); err == nil && manifest.Model != "" {
@@ -501,27 +528,10 @@ func firstRunDefaultModel(root string, providers []codebox.InferenceProvider) (s
 				return codebox.ProviderModelRef(provider.Kind, ids[0]), nil
 			}
 		}
-		models, err := setupProviderCatalogueFn(provider)
-		if err != nil {
-			return "", fmt.Errorf("aucun modèle par défaut n'a pu être résolu pour %s : son catalogue est indisponible (%w) ; relancez le parcours ou choisissez un modèle avec --model", provider.Name, err)
-		}
-		if len(models) == 0 {
-			return "", fmt.Errorf("aucun modèle n'est disponible sur %s ; choisissez un modèle avec --model", provider.Name)
-		}
-		for _, model := range models {
-			if provider.Kind == codebox.ProviderMistral && model.ID == "mistral-large-latest" {
-				return codebox.ProviderModelRef(provider.Kind, model.ID), nil
-			}
-		}
-		for _, model := range models {
-			if model.Type != "text-generation" && !(provider.Kind == codebox.ProviderLocal && model.Type == "") {
-				continue
-			}
-			return codebox.ProviderModelRef(provider.Kind, model.ID), nil
-		}
-		return "", fmt.Errorf("aucun modèle de conversation vérifiable n'est disponible sur %s ; indiquez un modèle explicite avec --model", provider.Name)
 	}
-	return "", fmt.Errorf("aucun modèle par défaut n'est disponible pour la plateforme choisie ; choisissez un modèle avec --model")
+	// No guess for the other platforms (#760): the user picks the default in
+	// the model list. Callers without a picker ask for --model.
+	return "", nil
 }
 
 // mergeFirstRunMachineProviders updates the selected provider connections while
