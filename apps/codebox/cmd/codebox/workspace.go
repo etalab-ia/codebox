@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -88,21 +89,7 @@ func workspaceCmd(args []string, cfg codebox.Config, instance string) (int, erro
 			}
 		}
 		rt := codebox.NewMicrosandboxRuntimeForInstance(cfg, instance)
-		// A legacy guest's "no changes" does not cover committed work
-		// (#313): say so before reporting an empty export.
-		if warning, werr := rt.GuestRecoveryWarning(context.Background()); werr == nil && warning != "" {
-			fmt.Fprintln(os.Stderr, warning)
-		}
-		path, err := rt.ExportGuestChanges(context.Background(), out)
-		if err != nil {
-			return 1, err
-		}
-		if path == "" {
-			fmt.Println("Le workspace de la sandbox n'a aucune modification à livrer.")
-			return 0, nil
-		}
-		fmt.Printf("Modifications de la sandbox écrites pour relecture : %s\nAppliquez-les avec 'git apply' après relecture, ou pushez-les via le workflow GitHub (P13).\n", path)
-		return 0, nil
+		return runWorkspaceExport(rt, out)
 	case "apply":
 		applyAll := false
 		for _, a := range args[1:] {
@@ -210,5 +197,31 @@ func workspaceAllowCmd(store codebox.TransferOptInStore, sourceDir, rawPath stri
 		return 1, err
 	}
 	fmt.Printf("%s est désormais ré-inclus (règle contournée : %s).\nIl franchira la frontière au prochain 'codebox workspace sync'.\n", rel, found.Reason)
+	return 0, nil
+}
+
+// runWorkspaceExport implements `codebox workspace export`. A sandbox stopped
+// after "Plus tard" is booted for the export and stopped again afterwards,
+// also on error (#762).
+func runWorkspaceExport(rt *codebox.MicrosandboxRuntime, out string) (code int, err error) {
+	restore, err := rt.BootStoppedForDelivery(context.Background())
+	defer func() { err = errors.Join(err, restore()) }()
+	if err != nil {
+		return 1, err
+	}
+	// A legacy guest's "no changes" does not cover committed work
+	// (#313): say so before reporting an empty export.
+	if warning, werr := rt.GuestRecoveryWarning(context.Background()); werr == nil && warning != "" {
+		fmt.Fprintln(os.Stderr, warning)
+	}
+	path, err := rt.ExportGuestChanges(context.Background(), out)
+	if err != nil {
+		return 1, err
+	}
+	if path == "" {
+		fmt.Println("Le workspace de la sandbox n'a aucune modification à livrer.")
+		return 0, nil
+	}
+	fmt.Printf("Modifications de la sandbox écrites pour relecture : %s\nAppliquez-les avec 'git apply' après relecture, ou pushez-les via le workflow GitHub (P13).\n", path)
 	return 0, nil
 }
