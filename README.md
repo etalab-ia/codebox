@@ -52,7 +52,7 @@ Quand vous quittez l'agent, codebox indique les fichiers qu'il a modifiés et pr
 |---|---|
 | `--harness opencode` ou `--harness pi` | Choisit l'agent : OpenCode (par défaut) ou Pi, plus léger. |
 | `--runtime microsandbox` ou `--runtime agent-vm` | Choisit la sandbox : Microsandbox (par défaut) ou agent-vm (macOS et Linux). agent-vm partage directement le dossier du projet et la clé avec la sandbox ; il faut alors ajouter `--acknowledge-guest-credentials`. |
-| `--browser` | Donne à l'agent un navigateur de test (OpenCode sur Microsandbox uniquement). |
+| `--browser` | Ajoute le MCP chrome-devtools : l'agent ouvre l'application sur `localhost`, lit les erreurs de la console et les requêtes réseau, prend des captures d'écran. Utile pour le front-end ; environ 2,6 Go à télécharger au premier lancement ; OpenCode sur Microsandbox uniquement. |
 
 Exemple : `codebox --harness pi`. Toutes les commandes : `codebox help`.
 
