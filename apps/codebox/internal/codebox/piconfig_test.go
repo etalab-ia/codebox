@@ -127,11 +127,62 @@ func TestComposePiModelsConfigNonAlbertProviders(t *testing.T) {
 	if !ok {
 		t.Fatalf("no mistral provider in %s", got)
 	}
-	if mistral.APIKey != "$"+MistralAPIKeyEnv || mistral.API != piAPI {
+	if mistral.APIKey != "$"+MistralAPIKeyEnv {
 		t.Fatalf("mistral provider = %+v", mistral)
 	}
 	if len(mistral.Models) != 1 || mistral.Models[0].ID != "mistral-medium-3-5" || mistral.Models[0].MaxTokens != 32768 {
 		t.Fatalf("mistral models = %+v", mistral.Models)
+	}
+}
+
+// Pi's OpenAI Chat Completions client cannot drive Mistral AI (#761): the
+// provider must use Pi's native mistral-conversations API, whose client
+// appends /v1 itself, and its models must not be reasoning models — Pi then
+// sends prompt_mode and Mistral answers 400. The catalogue flags reasoning
+// models; that flag must not reach models.json.
+func TestComposePiModelsConfigMistralUsesNativeAPI(t *testing.T) {
+	var listing catalogueJSON
+	raw := `{"data":[{"id":"mistral-large-latest","type":"base","max_context_length":131072,"capabilities":{"completion_chat":true,"function_calling":true,"reasoning":true}}]}`
+	if err := json.Unmarshal([]byte(raw), &listing); err != nil {
+		t.Fatal(err)
+	}
+	var models []ProviderModelConfig
+	for _, m := range catalogueFromEntries(listing.Data).Models {
+		models = append(models, ProviderModelConfig{ID: m.ID, Name: m.ID, Context: m.MaxContextLength})
+	}
+	got, err := ComposePiModelsConfig(ManagedOverlay{
+		Model: "mistral/mistral-large-latest",
+		Providers: []ProviderOverlay{{
+			Kind: "mistral", Name: "Mistral AI", BaseURL: "https://api.mistral.ai/v1/",
+			APIKeyEnv: MistralAPIKeyEnv, Models: models,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Providers map[string]struct {
+			BaseURL string           `json:"baseUrl"`
+			API     string           `json:"api"`
+			APIKey  string           `json:"apiKey"`
+			Models  []map[string]any `json:"models"`
+		} `json:"providers"`
+	}
+	if err := json.Unmarshal([]byte(got), &doc); err != nil {
+		t.Fatal(err)
+	}
+	mistral, ok := doc.Providers["mistral"]
+	if !ok {
+		t.Fatalf("no mistral provider in %s", got)
+	}
+	if mistral.API != "mistral-conversations" || mistral.BaseURL != "https://api.mistral.ai" || mistral.APIKey != "$"+MistralAPIKeyEnv {
+		t.Fatalf("mistral provider = %+v", mistral)
+	}
+	if len(mistral.Models) != 1 || mistral.Models[0]["id"] != "mistral-large-latest" {
+		t.Fatalf("mistral models = %+v", mistral.Models)
+	}
+	if r, set := mistral.Models[0]["reasoning"]; set && r != false {
+		t.Fatalf("mistral model reasoning = %v, want false or omitted", r)
 	}
 }
 
