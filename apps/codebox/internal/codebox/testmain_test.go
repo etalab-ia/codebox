@@ -11,10 +11,20 @@ import (
 
 const msbAttachHelperSandboxEnv = "CODEBOX_MSB_ATTACH_HELPER_SANDBOX"
 
+// testHome is the temporary HOME used for the whole test run (ticket 744).
+var testHome string
+
 func TestMain(m *testing.M) {
 	if sandbox := os.Getenv(msbAttachHelperSandboxEnv); sandbox != "" {
 		os.Exit(runMSBAttachHelper(sandbox))
 	}
+	home, err := os.MkdirTemp("", "codebox-test-home-")
+	if err != nil {
+		panic(err)
+	}
+	testHome = home
+	os.Setenv("HOME", home)
+	os.Setenv("USERPROFILE", home)
 	stateDir, err := os.MkdirTemp("", "codebox-test-state-")
 	if err != nil {
 		panic(err)
@@ -43,5 +53,6 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	_ = os.RemoveAll(stateDir)
 	_ = os.RemoveAll(scannerDir)
+	_ = os.RemoveAll(home)
 	os.Exit(code)
 }
