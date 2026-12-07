@@ -1901,9 +1901,20 @@ func TestInitHelpNeedsNoTerminal(t *testing.T) {
 			t.Fatalf("init --help: code=%d err=%v", code, err)
 		}
 	})
-	for _, want := range []string{"--root", "--isolation", "--replace", "Sans terminal"} {
+	for _, want := range []string{"--root", "--isolation", "--replace", "Sans terminal",
+		"[1/3] Provider et clé", "[2/3] Modèles", "[3/3] Skills"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("the help must document %q: %q", want, out)
+		}
+	}
+	// Expert flags stay documented, but only after the everyday ones (#767).
+	advanced := strings.Index(out, "Options avancées")
+	if advanced < 0 {
+		t.Fatalf("the help must have an advanced block: %q", out)
+	}
+	for _, expert := range []string{"--cpus", "--memory-mb", "--isolation", "--credential-ref", "--runtime"} {
+		if i := strings.Index(out, expert); i < advanced {
+			t.Errorf("%q must appear only in the advanced block: %q", expert, out)
 		}
 	}
 }

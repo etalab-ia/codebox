@@ -2124,37 +2124,47 @@ func catalogueModelWarningForRoot(projectRoot, model string) (string, error) {
 func initUsage() {
 	fmt.Print(`Usage : codebox init [options]
 
-Configurez ce projet : où l'agent s'exécute, quel modèle il utilise, de quelle
-sandbox il dispose, s'il emploie le MCP géré (navigateur de test), et quel
-identifiant il peut utiliser. Le résultat est .codebox/project.json (plus
-lock.json), lu par le chemin de lancement.
+Configurez ce projet en trois étapes :
+  [1/3] Provider et clé : Albert API, Mistral AI, une plateforme compatible
+        OpenAI ou un serveur local ; la clé reste dans le trousseau du poste.
+  [2/3] Modèles : les modèles que l'agent peut utiliser et celui par défaut.
+  [3/3] Skills : des référentiels à donner à l'agent (facultatif).
+Le résultat est enregistré dans .codebox/project.json (et lock.json) et sert
+à chaque lancement.
 
 Options :
+  --harness <name>        agent : opencode (par défaut) ou pi
+  --model <id>            modèle par défaut (ex. albert/deepseek-v4-flash ou
+                          local/<modèle>) ; vide conserve le défaut intégré
+  --provider <kind>       plateforme du projet, répétable : albert, mistral,
+                          openai-compatible ou local ; utilise une connexion
+                          enregistrée sur le poste
+  --local-server <val>    serveur local compatible OpenAI (Microsandbox uniquement) :
+                          'auto' (ports 11434, 1234, 8080), un port, http://localhost:<port>/v1
+                          ou 'none' pour le retirer du projet et de ce poste
+  --skill <id>            ajouter une skill du catalogue (répétable ; ex. official/rgaa)
+  --clear-skills          retirer toutes les skills gérées du projet
+  --mcp <id>              ajouter le navigateur de test chrome-devtools (répétable)
+  --clear-mcps            retirer les MCP gérés, dont le navigateur de test
+  --github                autoriser l'envoi des modifications vers le repo GitHub du projet
   --root <dir>            dossier du projet (par défaut : le dossier courant ;
                           la racine d'un worktree Git est utilisée quand le
                           dossier se trouve à l'intérieur d'un worktree)
-  --runtime <name>        microsandbox (par défaut) ou agent-vm
-  --isolation <level>     full (par défaut) ou backend
-  --harness <name>        opencode (par défaut) ou pi ; pi exige l'isolation complète
-  --model <id>            modèle de l'agent (ex. albert/deepseek-v4-flash ou local/<modèle>) ;
-                          vide conserve le défaut intégré
-  --local-server <val>    serveur local OpenAI-compatible (Microsandbox uniquement) :
-                          'auto' (ports 11434, 1234, 8080), un port, http://localhost:<port>/v1
-                          ou 'none' pour le retirer du projet et de ce poste
+  --replace               remplacer une configuration existante
+  --yes, -y               appliquer la configuration sans questions
+
+Options avancées :
+  --runtime <name>        sandbox : microsandbox (par défaut) ou agent-vm
+  --isolation <level>     full (par défaut) ou backend ; pi exige full
   --cpus <n>              processeurs de la sandbox (maximum : la capacité détectée du poste)
-  --memory-mb <size>      mémoire de la sandbox en MiB ou GiB (ex. 4096, 4G, 2.5G ; maximum : la RAM détectée du poste)
-  --credential-ref <ref>  référence d'identifiant Albert du projet (par défaut : la référence globale)
-  --provider <kind>       plateforme du projet, répétable : albert, mistral,
-                          openai-compatible ou local ; utilise une connexion enregistrée sur le poste
-  --github                autoriser l'envoi des modifications vers le repo GitHub du projet
-  --skill <id>            sélectionner une skill exacte du catalogue (répétable ; ex. official/rgaa)
-  --clear-skills          retirer toutes les skills gérées du projet
-  --mcp <id>              sélectionner le navigateur chrome-devtools (répétable)
-  --clear-mcps            retirer les MCP gérés
-  --local-only-skills     garder la sélection et les versions pinnées des skills dans l'état du poste, pas dans le repo
-  --versioned-skills      enregistrer la sélection et les versions pinnées des skills dans .codebox/
-  --replace               autoriser le remplacement d'un manifeste existant
-  --yes, -y               appliquer la configuration sans parcours interactif
+  --memory-mb <size>      mémoire de la sandbox en MiB ou GiB (ex. 4096, 4G, 2.5G ;
+                          maximum : la RAM détectée du poste)
+  --credential-ref <ref>  référence de la clé Albert API du projet (par défaut : la
+                          référence globale)
+  --local-only-skills     garder la sélection et les versions pinnées des skills
+                          sur ce poste, pas dans le repo
+  --versioned-skills      enregistrer la sélection et les versions pinnées des
+                          skills dans .codebox/
 
 Sans terminal, stdin n'est pas un second mode de questions : fournissez les
 options nécessaires et --yes. La commande n'attend jamais de réponse et nomme
