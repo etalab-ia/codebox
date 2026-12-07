@@ -83,6 +83,21 @@ type fakeMSBClient struct {
 	// runtime knows, and which of them are up.
 	listed        []string
 	listedRunning map[string]bool
+	// lifecycle makes the fake follow the real sandbox state machine: Start
+	// sets status "running", Stop sets "stopped", and guest operations on a
+	// sandbox that is not running fail with ErrSandboxNotRunning, as the SDK
+	// adapter's verifyConnectedMSBSandbox does. Off by default so existing
+	// tests keep their fixed status.
+	lifecycle bool
+}
+
+// guestNotRunning reproduces the SDK adapter's refusal of a guest operation
+// on a sandbox that is not running, when the fake follows the lifecycle.
+func (f *fakeMSBClient) guestNotRunning(name string) error {
+	if !f.lifecycle || f.status == "running" {
+		return nil
+	}
+	return &msb.Error{Kind: msb.ErrSandboxNotRunning, Message: fmt.Sprintf("la sandbox %q n'est pas en cours d'exécution (état : %s)", name, f.status)}
 }
 
 type fakeMSBExecResult struct {
@@ -153,6 +168,9 @@ func (f *fakeMSBClient) Start(_ context.Context, name string) error {
 			f.startHostEnv[k] = v
 		}
 	}
+	if f.lifecycle && f.startErr == nil {
+		f.status = "running"
+	}
 	return f.startErr
 }
 
@@ -178,6 +196,9 @@ func (f *fakeMSBClient) RemoveSecrets(_ context.Context, name string, guestEnvs 
 
 func (f *fakeMSBClient) Exec(_ context.Context, name, command string) (int, string, error) {
 	f.record("exec " + name + " " + command)
+	if err := f.guestNotRunning(name); err != nil {
+		return 0, "", err
+	}
 	if len(f.execResults) == 0 {
 		if f.execDefault != nil {
 			return f.execDefault.code, f.execDefault.stderr, f.execDefault.err
@@ -191,6 +212,9 @@ func (f *fakeMSBClient) Exec(_ context.Context, name, command string) (int, stri
 
 func (f *fakeMSBClient) Stop(_ context.Context, name string) error {
 	f.record("stop " + name)
+	if f.lifecycle && f.stopErr == nil {
+		f.status = "stopped"
+	}
 	return f.stopErr
 }
 
@@ -222,6 +246,9 @@ func (f *fakeMSBClient) ServerPortForwarded(_ context.Context, name string) (boo
 
 func (f *fakeMSBClient) WriteFile(_ context.Context, name, guestPath string, data []byte) error {
 	f.record("writefile " + name + " " + guestPath)
+	if err := f.guestNotRunning(name); err != nil {
+		return err
+	}
 	if f.writeErr != nil {
 		return f.writeErr
 	}
@@ -650,11 +677,17 @@ func TestLocalOnlySkillsRefuseStaleManagedInstructions(t *testing.T) {
 
 func (f *fakeMSBClient) ExecCapture(_ context.Context, name, command string) (string, string, int, error) {
 	f.record("execcapture " + name + " " + command)
+	if err := f.guestNotRunning(name); err != nil {
+		return "", "", 0, err
+	}
 	return f.nextExecCapture()
 }
 
 func (f *fakeMSBClient) ExecCaptureStdin(_ context.Context, name, command string, _ []byte) (string, string, int, error) {
 	f.record("execcapturestdin " + name + " " + command)
+	if err := f.guestNotRunning(name); err != nil {
+		return "", "", 0, err
+	}
 	return f.nextExecCapture()
 }
 
