@@ -1598,6 +1598,12 @@ var launchRecreateRunFn = func(ctx context.Context, msb *codebox.MicrosandboxRun
 	return msb.Recreate(ctx)
 }
 
+// launchRecreateReadyFn waits for the recreated sandbox to be ready. It is a
+// test seam so tests do not wait on the real guest toolchain (#755).
+var launchRecreateReadyFn = func(ctx context.Context, d *codebox.Dispatcher, msb *codebox.MicrosandboxRuntime) error {
+	return d.WaitLaunchReady(ctx, msb)
+}
+
 // handleInteractiveRecreateOnLaunch saves any unrecovered sealed-workspace
 // work to a unique host-state patch (and offers reviewed workspace apply),
 // revalidates execution-input trust in case recovery wrote or changed
@@ -1645,7 +1651,7 @@ func handleInteractiveRecreateOnLaunch(ctx context.Context, d *codebox.Dispatche
 	if err := launchRecreateRunFn(ctx, msb); err != nil {
 		return 1, err
 	}
-	if err := d.WaitLaunchReady(ctx, msb); err != nil {
+	if err := launchRecreateReadyFn(ctx, d, msb); err != nil {
 		return 1, err
 	}
 	if d.Launch != nil {
@@ -1653,7 +1659,7 @@ func handleInteractiveRecreateOnLaunch(ctx context.Context, d *codebox.Dispatche
 		d.RecordLaunchSkills()
 		d.Launch.RecordMCP(msb.OpenCodeOverlay.MCPConnectors)
 	}
-	printLaunchReport(d.Launch)
+	// No print here: the agent step that follows prints the checklist once (#755).
 	return 0, nil
 }
 

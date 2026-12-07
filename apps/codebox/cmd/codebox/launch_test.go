@@ -602,3 +602,51 @@ func (s *startTrackingBackend) RunAgent(context.Context) error {
 	*s.agentRan = true
 	return nil
 }
+
+func TestHandleInteractiveRecreateOnLaunchPrintsReadyLinesOnce(t *testing.T) {
+	oldConfirm := confirmLaunchRecreateFn
+	oldRecover := launchRecreateRecoverFn
+	oldRun := launchRecreateRunFn
+	oldReady := launchRecreateReadyFn
+	t.Cleanup(func() {
+		confirmLaunchRecreateFn = oldConfirm
+		launchRecreateRecoverFn = oldRecover
+		launchRecreateRunFn = oldRun
+		launchRecreateReadyFn = oldReady
+	})
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+
+	launchRecreateRecoverFn = func(context.Context, *codebox.MicrosandboxRuntime, codebox.Config, string) int { return 0 }
+	confirmLaunchRecreateFn = func(launchRecreateScreen) (bool, error) { return true, nil }
+	launchRecreateRunFn = func(context.Context, *codebox.MicrosandboxRuntime) error { return nil }
+	launchRecreateReadyFn = func(context.Context, *codebox.Dispatcher, *codebox.MicrosandboxRuntime) error { return nil }
+
+	ws := t.TempDir()
+	cfg := codebox.Config{WorkspaceDir: ws, Isolation: codebox.IsolationFull}
+	m := codebox.NewMicrosandboxRuntimeForInstance(cfg, "cb-proj-a")
+	d := codebox.NewDispatcherWith(cfg, map[codebox.Runtime]codebox.Backend{
+		codebox.RuntimeMicrosandbox: &fakeRecreateConflictBackend{id: codebox.RuntimeMicrosandbox, own: "cb-proj-a"},
+		codebox.RuntimeAgentVM:      &fakeRecreateConflictBackend{id: codebox.RuntimeAgentVM, own: "opencode-cb-proj-a"},
+	})
+	d.Launch = &codebox.LaunchUX{Terminal: true}
+	recreateErr := &codebox.ErrRecreateNeeded{
+		Instance: "cb-proj-a",
+		Reason:   "les ports publiés Microsandbox ont changé",
+		Reasons:  []string{"les ports publiés Microsandbox ont changé"},
+	}
+
+	var code int
+	var err error
+	output := captureStderr(t, func() {
+		code, err = handleInteractiveRecreateOnLaunch(context.Background(), d, m, cfg, "cb-proj-a", ws, recreateErr)
+		// The agent step that follows the recreation prints the checklist.
+		printLaunchReport(d.Launch)
+	})
+	if code != 0 || err != nil {
+		t.Fatalf("interactive launch recreate = code %d, err %v; want 0, nil", code, err)
+	}
+	if n := strings.Count(output, "Agent prêt"); n != 1 {
+		t.Fatalf("ready line printed %d times; want exactly once. Output:\n%s", n, output)
+	}
+}
