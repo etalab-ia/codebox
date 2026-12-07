@@ -128,6 +128,35 @@ func frenchKeyMap() *huh.KeyMap {
 	return keys
 }
 
+// escBackInput makes Esc go back to the previous field (#763), so a typo in
+// the name can be fixed from the URL field. Huh binds Esc to nothing here.
+type escBackInput struct {
+	*huh.Input
+}
+
+func (i *escBackInput) Update(msg tea.Msg) (huh.Model, tea.Cmd) {
+	if key, ok := msg.(tea.KeyPressMsg); ok && key.String() == "esc" {
+		return i, huh.PrevField
+	}
+	_, cmd := i.Input.Update(msg)
+	return i, cmd
+}
+
+// escBackSecret ends a secret form on Esc when back is set (#763).
+type escBackSecret struct {
+	*huh.Input
+	back *bool
+}
+
+func (s *escBackSecret) Update(msg tea.Msg) (huh.Model, tea.Cmd) {
+	if key, ok := msg.(tea.KeyPressMsg); ok && s.back != nil && key.String() == "esc" {
+		*s.back = true
+		return s, huh.NextField
+	}
+	_, cmd := s.Input.Update(msg)
+	return s, cmd
+}
+
 // resizeCursorMultiSelect compensates for huh 2.0.3 resizing a MultiSelect's
 // viewport without bringing its current option back into view.
 type resizeCursorMultiSelect struct {
@@ -380,14 +409,21 @@ func stdoutIsTTY() bool {
 // huhSecret reads one hidden secret through a huh form. It returns
 // ErrUserAborted when the user cancels.
 func huhSecret(title, description string) (string, error) {
+	return huhSecretOrBack(title, description, nil)
+}
+
+// huhSecretOrBack is huhSecret where Esc ends the form and sets *back, so
+// the caller can return to the previous screen (#763). A nil back keeps Esc
+// inert.
+func huhSecretOrBack(title, description string, back *bool) (string, error) {
 	var value string
 	err := huhRun(huh.NewForm(
 		huh.NewGroup(
-			huh.NewInput().
+			&escBackSecret{huh.NewInput().
 				Title(title).
 				Description(description).
 				EchoMode(huh.EchoModePassword).
-				Value(&value),
+				Value(&value), back},
 		),
 	))
 	if err != nil {

@@ -73,6 +73,10 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	var defaultProviders []codebox.InferenceProvider
 	modelsPicked := false
 	hadLocal := false
+	// #763: an interrupted run shows its saved platforms before resuming, and
+	// "Modifier" or an unreachable URL asks for the endpoint again.
+	resumed := len(j.Platforms) > 0
+	editEndpoints := false
 	for {
 		if providersCollected {
 			current, err := firstRunProviderDefaults(ctx, opts, &j)
@@ -81,15 +85,33 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 			}
 			// A second pass reads the first pass's journal: keep the original.
 			hadLocal = hadLocal || setupPlatformsContain(current, codebox.ProviderLocal)
-			chosen, err := firstRunChoosePlatformsFn(current, in, "[1/3] Provider et clé")
-			if err != nil {
-				return 1, err
+			askPlatforms := true
+			if resumed {
+				resumed = false
+				keep, err := setupResumePlatformsFn(current, in, stateDir)
+				if err != nil {
+					return 1, err
+				}
+				askPlatforms, editEndpoints = !keep, !keep
+			}
+			chosen := current
+			if askPlatforms {
+				chosen, err = firstRunChoosePlatformsFn(current, in, "[1/3] Provider et clé")
+				if err != nil {
+					return 1, err
+				}
+			}
+			if editEndpoints {
+				editEndpoints = false
+				if err := firstRunEditEndpoints(in, chosen); err != nil {
+					return 1, err
+				}
 			}
 			providers, added, err := setupSelectedPlatformStageWithOptions(ctx, w, in, j.StoreKind == "file", &j, fs, stateDir, chosen, firstRunProviderKeyScreenHeader, true)
 			if err != nil {
 				return 1, err
 			}
-			anyKeyAdded = added
+			anyKeyAdded = anyKeyAdded || added
 			j.SetPlatforms(providers)
 			if err := codebox.WriteSetupJournal(fs, stateDir, j); err != nil {
 				return 1, err
@@ -132,6 +154,14 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 					opts.Set["models"] = true
 					opts.DefaultModel = defaultModel
 				} else {
+					if url, fetchErr := firstRunUnreachableEndpoint(defaultProviders); fetchErr != nil {
+						if !stdinIsTTYFn() {
+							return 1, fmt.Errorf("l'URL %s ne répond pas à GET /models (%v) ; corrigez-la puis relancez 'codebox'", url, fetchErr)
+						}
+						fmt.Printf("L'URL %s ne répond pas à GET /models (%v) : saisissez-la de nouveau.\n", url, fetchErr)
+						editEndpoints = true
+						continue
+					}
 					chosenModels, chosenDefault, pickErr := firstRunChooseModelsFn(defaultProviders, currentModels, defaultModel)
 					if errors.Is(pickErr, errNoSetupModels) {
 						// #760: an empty list sends the user back to the
@@ -213,6 +243,43 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 		}
 	}
 	return 0, nil
+}
+
+// firstRunEditEndpoints asks again for the name and URL of each chosen
+// OpenAI-compatible platform, prefilled with the saved values (#763).
+func firstRunEditEndpoints(in *bufio.Reader, platforms []codebox.SetupPlatform) error {
+	for i := range platforms {
+		if platforms[i].Kind != string(codebox.ProviderOpenAICompatible) {
+			continue
+		}
+		resolved, err := promptProviderEndpoint(in, codebox.InferenceProvider{
+			Kind: codebox.ProviderOpenAICompatible, Name: platforms[i].Name, BaseURL: platforms[i].BaseURL,
+		})
+		if err != nil {
+			return err
+		}
+		if resolved.BaseURL != platforms[i].BaseURL {
+			platforms[i].Verified = nil
+		}
+		platforms[i].Name, platforms[i].BaseURL = resolved.Name, resolved.BaseURL
+		// The key is bound to the host: a new host asks for its own key.
+		platforms[i].CredentialRef = codebox.ProviderCredentialRef(resolved)
+	}
+	return nil
+}
+
+// firstRunUnreachableEndpoint returns the first OpenAI-compatible base URL
+// whose models listing cannot be read (#763). The key is never logged.
+func firstRunUnreachableEndpoint(providers []codebox.InferenceProvider) (string, error) {
+	for _, provider := range providers {
+		if provider.Kind != codebox.ProviderOpenAICompatible {
+			continue
+		}
+		if _, err := setupProviderCatalogueFn(provider); err != nil {
+			return provider.BaseURL, err
+		}
+	}
+	return "", nil
 }
 
 func setupPlatformsContain(platforms []codebox.SetupPlatform, kind codebox.ProviderKind) bool {

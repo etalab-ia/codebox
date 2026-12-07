@@ -137,7 +137,12 @@ func TestE2EPipedInstallFirstRunAndPostSetupFailure(t *testing.T) {
 	fakeBin := makeFakeCurlBin(t, env.root, builtCodeboxBin)
 
 	session := startPipedInstallerPTY(t, env, project, fakeBin)
-	driveCombinedThreeSteps(session, false)
+	// The seeded journal is an interrupted run: it shows its saved platforms
+	// first (#763), and "Continuer" goes straight to the models.
+	_ = session.waitForAll(15*time.Second, "Reprise de la configuration", "Albert API", "Continuer avec ces plateformes")
+	session.write("\r")
+	_ = session.waitForAll(15*time.Second, "[1/3] Providers : Albert API", "[2/3] Sélection des modèles à utiliser", "entrée continuer")
+	session.write("\r")
 
 	// Launch proceeds after writing `.codebox/project.json` and completing
 	// machine setup, then exits non-zero because outbound network (runtime

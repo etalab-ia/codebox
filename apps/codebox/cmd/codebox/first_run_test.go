@@ -2149,3 +2149,337 @@ func TestCombinedFirstRunShowsEdenAIModelList(t *testing.T) {
 		t.Fatalf("project default = %q, want the picked model", initOpts.DefaultModel)
 	}
 }
+
+// #763 fixtures: a Scaleway platform whose saved base URL has a typo in its
+// path (same host, so the stored key stays usable).
+const (
+	scalewayWrongURL = "https://api.scaleway.ai/v2"
+	scalewayRightURL = "https://api.scaleway.ai/v1"
+	scalewayRef      = "openai-compatible:api.scaleway.ai"
+)
+
+// stubScalewayCatalogue answers GET /models only under /v1: the typo URL gets
+// a 404, like a platform without a models route at that path.
+func stubScalewayCatalogue(t *testing.T) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"mistral-small-3.2","mode":"chat"}]}`))
+	}))
+	t.Cleanup(server.Close)
+	catalogue := setupProviderCatalogueFn
+	setupProviderCatalogueFn = func(provider codebox.InferenceProvider) ([]codebox.CatalogueModel, error) {
+		provider.CatalogueURL = server.URL + strings.TrimPrefix(provider.BaseURL, "https://api.scaleway.ai") + "/models"
+		return codebox.FetchProviderModels(context.Background(), server.Client(), provider, "")
+	}
+	t.Cleanup(func() { setupProviderCatalogueFn = catalogue })
+}
+
+// replaceFocusedInput clears the focused huh input and types value into it.
+func replaceFocusedInput(form *huh.Form, value string) {
+	field := form.GetFocusedField()
+	for range 200 {
+		field.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	}
+	for _, r := range value {
+		field.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+	field.Blur()
+}
+
+// stubScalewayForms answers the #763 screens: "Modifier" on the resume
+// screen, and the corrected URL on the endpoint screen.
+func stubScalewayForms(t *testing.T, forms *[]string) {
+	t.Helper()
+	run := huhRun
+	t.Cleanup(func() { huhRun = run })
+	huhRun = func(form *huh.Form) error {
+		form.Init()
+		_, _ = form.Update(tea.WindowSizeMsg{Width: 200, Height: 40})
+		view := ansi.Strip(form.View())
+		*forms = append(*forms, view)
+		switch {
+		case strings.Contains(view, "Reprise de la configuration"):
+			form.GetFocusedField().Update(tea.KeyPressMsg{Code: tea.KeyDown})
+		case strings.Contains(view, "URL de base"):
+			form.NextField()
+			replaceFocusedInput(form, scalewayRightURL)
+		}
+		return nil
+	}
+	tty := stdinIsTTYFn
+	stdinIsTTYFn = func() bool { return true }
+	t.Cleanup(func() { stdinIsTTYFn = tty })
+}
+
+// capPlatformSteps fails the run instead of looping when the URL is never
+// corrected (the unfixed #763 behavior).
+func capPlatformSteps(t *testing.T) *int {
+	t.Helper()
+	calls := 0
+	choose := firstRunChoosePlatformsFn
+	firstRunChoosePlatformsFn = func(current []codebox.SetupPlatform, _ *bufio.Reader, _ string) ([]codebox.SetupPlatform, error) {
+		calls++
+		if calls > 3 {
+			return nil, errors.New("abandon de test : l'URL n'a jamais été redemandée")
+		}
+		if len(current) == 0 || current[0].Kind != string(codebox.ProviderOpenAICompatible) {
+			return []codebox.SetupPlatform{{Kind: string(codebox.ProviderOpenAICompatible), Name: "Scaleway", BaseURL: scalewayWrongURL, CredentialRef: scalewayRef}}, nil
+		}
+		return current, nil
+	}
+	t.Cleanup(func() { firstRunChoosePlatformsFn = choose })
+	return &calls
+}
+
+// #763: a resumed run shows the saved platform name and URL, and "Modifier"
+// lets the user fix the URL before continuing.
+func TestCombinedFirstRunResumeShowsSavedURLAndModifierFixesIt(t *testing.T) {
+	root := initTestProject(t)
+	stateDir, forms, initOpts := stubCombinedRunEnvironment(t, false)
+	j, err := codebox.ReadSetupJournal(codebox.DefaultFS, stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.Stage = codebox.StageCredential
+	j.CredentialKinds = []string{scalewayRef}
+	j.Platforms = []codebox.SetupPlatform{{Kind: string(codebox.ProviderOpenAICompatible), Name: "Scaleway", BaseURL: scalewayWrongURL, CredentialRef: scalewayRef}}
+	if err := codebox.WriteSetupJournal(codebox.DefaultFS, stateDir, j); err != nil {
+		t.Fatal(err)
+	}
+	stubScalewayCatalogue(t)
+	stubScalewayForms(t, forms)
+	capPlatformSteps(t)
+	offered := stubOfferedModels(t)
+
+	var code int
+	var runErr error
+	stdout := captureStdout(t, func() {
+		code, runErr = combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	})
+	if runErr != nil || code != 0 {
+		t.Fatalf("resumed run = %d, %v", code, runErr)
+	}
+	// "Modifier" fixes the URL before any catalogue check fails.
+	if strings.Contains(stdout, "ne répond pas") {
+		t.Fatalf("the URL was fixed by the unreachable-URL path, not by Modifier:\n%s", stdout)
+	}
+	sawResume := false
+	for _, view := range *forms {
+		if strings.Contains(view, "Reprise de la configuration") {
+			sawResume = true
+			for _, want := range []string{"Scaleway", scalewayWrongURL, "Continuer", "Modifier"} {
+				if !strings.Contains(view, want) {
+					t.Errorf("resume screen missing %q:\n%s", want, view)
+				}
+			}
+		}
+	}
+	if !sawResume {
+		t.Fatalf("a resumed run must show the saved platforms, forms=%v", *forms)
+	}
+	if len(initOpts.Providers) != 1 || initOpts.Providers[0].BaseURL != scalewayRightURL {
+		t.Fatalf("project providers = %+v, want the corrected URL %s", initOpts.Providers, scalewayRightURL)
+	}
+	if strings.Join(*offered, ",") != "openai-compatible/mistral-small-3.2" {
+		t.Fatalf("offered = %v, want the corrected URL's catalogue", *offered)
+	}
+}
+
+// #763: a URL that does not answer GET /models is reported and asked again;
+// the corrected URL is the one kept.
+func TestCombinedFirstRunUnreachableURLIsAskedAgain(t *testing.T) {
+	root := initTestProject(t)
+	stateDir, forms, initOpts := stubCombinedRunEnvironment(t, false)
+	j, err := codebox.ReadSetupJournal(codebox.DefaultFS, stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.CredentialKinds = []string{scalewayRef}
+	if err := codebox.WriteSetupJournal(codebox.DefaultFS, stateDir, j); err != nil {
+		t.Fatal(err)
+	}
+	stubScalewayCatalogue(t)
+	stubScalewayForms(t, forms)
+	capPlatformSteps(t)
+	offered := stubOfferedModels(t)
+
+	var code int
+	var runErr error
+	stdout := captureStdout(t, func() {
+		code, runErr = combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	})
+	if runErr != nil || code != 0 {
+		t.Fatalf("run = %d, %v\n%s", code, runErr, stdout)
+	}
+	if !strings.Contains(stdout, "L'URL "+scalewayWrongURL+" ne répond pas à GET /models") {
+		t.Fatalf("missing unreachable URL message:\n%s", stdout)
+	}
+	sawEndpoint := false
+	for _, view := range *forms {
+		sawEndpoint = sawEndpoint || strings.Contains(view, "URL de base")
+	}
+	if !sawEndpoint {
+		t.Fatalf("the URL must be asked again, forms=%v", *forms)
+	}
+	if len(initOpts.Providers) != 1 || initOpts.Providers[0].BaseURL != scalewayRightURL {
+		t.Fatalf("project providers = %+v, want the corrected URL %s", initOpts.Providers, scalewayRightURL)
+	}
+	if strings.Join(*offered, ",") != "openai-compatible/mistral-small-3.2" {
+		t.Fatalf("offered = %v, want the corrected URL's catalogue", *offered)
+	}
+}
+
+// #763: a non-interactive stdin stops on an unreachable URL instead of looping.
+func TestCombinedFirstRunUnreachableURLStopsWithoutTTY(t *testing.T) {
+	root := initTestProject(t)
+	stateDir, forms, _ := stubCombinedRunEnvironment(t, false)
+	j, err := codebox.ReadSetupJournal(codebox.DefaultFS, stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.CredentialKinds = []string{scalewayRef}
+	if err := codebox.WriteSetupJournal(codebox.DefaultFS, stateDir, j); err != nil {
+		t.Fatal(err)
+	}
+	stubScalewayCatalogue(t)
+	stubScalewayForms(t, forms)
+	stdinIsTTYFn = func() bool { return false }
+	calls := capPlatformSteps(t)
+	stubOfferedModels(t)
+
+	code, runErr := combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	if code == 0 || runErr == nil || !strings.Contains(runErr.Error(), "l'URL "+scalewayWrongURL+" ne répond pas à GET /models") {
+		t.Fatalf("run = %d, %v; want the unreachable URL error", code, runErr)
+	}
+	if *calls != 1 {
+		t.Fatalf("platform step ran %d times, want 1 (no loop without a terminal)", *calls)
+	}
+}
+
+// #763: Esc on the URL field goes back to the name field.
+func TestPromptProviderEndpointEscGoesBackToName(t *testing.T) {
+	wizard, run := wizardHuhFn, huhRun
+	t.Cleanup(func() { wizardHuhFn, huhRun = wizard, run })
+	wizardHuhFn = func() bool { return true }
+	checked := false
+	huhRun = func(form *huh.Form) error {
+		form.Init()
+		form.NextField()
+		urlField := form.GetFocusedField()
+		if !strings.Contains(ansi.Strip(urlField.View()), "URL de base") {
+			t.Fatalf("second field is not the URL:\n%s", urlField.View())
+		}
+		_, cmd := urlField.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+		if cmd == nil {
+			t.Fatal("Esc on the URL field did nothing")
+		}
+		msg := cmd()
+		if msg != huh.PrevField() {
+			t.Fatalf("Esc on the URL field = %T, want the previous-field message", msg)
+		}
+		form.Update(msg)
+		if view := ansi.Strip(form.GetFocusedField().View()); !strings.Contains(view, "Nom de la plateforme") {
+			t.Fatalf("Esc must focus the name field, got:\n%s", view)
+		}
+		checked = true
+		return nil
+	}
+	if _, err := promptProviderEndpoint(bufio.NewReader(strings.NewReader("")), codebox.InferenceProvider{
+		Kind: codebox.ProviderOpenAICompatible, Name: "Scaleway", BaseURL: scalewayRightURL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !checked {
+		t.Fatal("endpoint form was not shown")
+	}
+}
+
+// #763: Esc on an OpenAI-compatible key goes back to the URL form, prefilled
+// with the typed URL; the corrected URL is the one validated and kept.
+func TestCombinedFirstRunEscOnKeyGoesBackToURL(t *testing.T) {
+	root := initTestProject(t)
+	_, forms, initOpts := stubCombinedRunEnvironment(t, false)
+	setupCredentialPresentFn = func(context.Context, codebox.CredentialKind) bool { return false }
+	stubScalewayCatalogue(t)
+	capPlatformSteps(t)
+	stubOfferedModels(t)
+	tty := stdinIsTTYFn
+	stdinIsTTYFn = func() bool { return true }
+	t.Cleanup(func() { stdinIsTTYFn = tty })
+	store := &fakeSetupStore{}
+	var probed []string
+	wizard := newSetupWizardFn
+	t.Cleanup(func() { newSetupWizardFn = wizard })
+	newSetupWizardFn = func(fs codebox.FS, stateDir string, _ bool, _ func(context.Context, string) error, _ func(context.Context) error) codebox.SetupWizard {
+		return codebox.SetupWizard{
+			FS: fs, StateDir: stateDir,
+			Store: func(context.Context) (codebox.SetupStore, error) { return store, nil },
+			ValidateProvider: func(_ context.Context, provider codebox.InferenceProvider, _ string) codebox.CredentialProbe {
+				probed = append(probed, provider.BaseURL)
+				return codebox.CredentialProbe{}
+			},
+		}
+	}
+	keyForms, urlForms := 0, 0
+	run := huhRun
+	t.Cleanup(func() { huhRun = run })
+	huhRun = func(form *huh.Form) error {
+		form.Init()
+		_, _ = form.Update(tea.WindowSizeMsg{Width: 200, Height: 40})
+		view := ansi.Strip(form.View())
+		*forms = append(*forms, view)
+		switch {
+		case strings.Contains(view, "Clé Scaleway"):
+			keyForms++
+			if !strings.Contains(view, "Échap : revenir à l'URL.") {
+				t.Errorf("key screen missing the Esc hint:\n%s", view)
+			}
+			field := form.GetFocusedField()
+			if keyForms == 1 {
+				_, cmd := field.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+				if cmd != nil {
+					form.Update(cmd())
+				}
+				return nil
+			}
+			for _, r := range "synthetic-test-key" {
+				field.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+			}
+			field.Blur()
+		case strings.Contains(view, "URL de base"):
+			urlForms++
+			if !strings.Contains(view, scalewayWrongURL) {
+				t.Errorf("URL form must be prefilled with the typed URL:\n%s", view)
+			}
+			form.NextField()
+			replaceFocusedInput(form, scalewayRightURL)
+		}
+		return nil
+	}
+
+	var code int
+	var runErr error
+	stdout := captureStdout(t, func() {
+		code, runErr = combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	})
+	if runErr != nil || code != 0 {
+		t.Fatalf("run = %d, %v\n%s", code, runErr, stdout)
+	}
+	if keyForms != 2 || urlForms != 1 {
+		t.Fatalf("key forms = %d, URL forms = %d; want Esc on the key to show the URL once, then the key again", keyForms, urlForms)
+	}
+	if strings.Join(probed, ",") != scalewayRightURL {
+		t.Fatalf("key validated against %v, want only the corrected URL", probed)
+	}
+	if len(initOpts.Providers) != 1 || initOpts.Providers[0].BaseURL != scalewayRightURL {
+		t.Fatalf("project providers = %+v, want the corrected URL %s", initOpts.Providers, scalewayRightURL)
+	}
+	if _, ok := store.puts[codebox.CredentialKind(scalewayRef)]; !ok || len(store.puts) != 1 {
+		t.Fatalf("%d keys stored, want one under %s", len(store.puts), scalewayRef)
+	}
+}
