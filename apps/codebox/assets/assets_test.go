@@ -43,6 +43,19 @@ func TestManagedGuestOpenCodeUsesPrivateNPMPrefix(t *testing.T) {
 	}
 }
 
+// TestBrowserGuestPrepInstallsPython3 pins python3 on the browser guest apt
+// line: agents expect it (e.g. python3 -m http.server) as in the standard image.
+func TestBrowserGuestPrepInstallsPython3(t *testing.T) {
+	data, err := Read("browser-guest-prep.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "ca-certificates curl git libnss3-tools python3 xz-utils"
+	if !strings.Contains(string(data), want) {
+		t.Fatalf("browser-guest-prep.sh apt install line missing python3: want %q", want)
+	}
+}
+
 func TestReadRejectsUnknownAsset(t *testing.T) {
 	if _, err := Read("unknown"); err == nil {
 		t.Fatal("expected an error for an unknown asset")
@@ -100,6 +113,39 @@ func TestGuestPrepMessagesAreFrench(t *testing.T) {
 			if strings.Contains(script, snippet) {
 				t.Errorf("%s still contains English user-facing prose: %s", name, snippet)
 			}
+		}
+	}
+}
+
+// TestPiGuestPrepInstallsPiSearchTools pins the Alpine packages Pi needs at
+// startup. Without them Pi tries to download fd and rg from GitHub releases,
+// which the strict guest egress policy (#552) blocks.
+func TestPiGuestPrepInstallsPiSearchTools(t *testing.T) {
+	data, err := Read("pi-guest-prep.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apkLine string
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.Contains(line, "apk add --no-cache") {
+			apkLine = line
+			break
+		}
+	}
+	if apkLine == "" {
+		t.Fatal("pi-guest-prep.sh has no `apk add --no-cache` line")
+	}
+	tokens := strings.Fields(apkLine)
+	for _, want := range []string{"fd", "ripgrep"} {
+		found := false
+		for _, token := range tokens {
+			if token == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("apk add line misses Alpine package %q: %s", want, apkLine)
 		}
 	}
 }

@@ -267,6 +267,8 @@ assert.ok(
 const mistralModels = readJSON("pi-models-mistral.json");
 assert.ok(mistralModels.providers?.mistral, "Mistral Pi models.json must declare mistral provider");
 assert.equal(mistralModels.providers.mistral.apiKey, "$MISTRAL_API_KEY");
+assert.equal(mistralModels.providers.mistral.api, "mistral-conversations");
+assert.equal(mistralModels.providers.mistral.baseUrl, "https://api.mistral.ai");
 assert.equal(mistralModels.providers.albert, undefined, "Mistral-only overlay must not include Albert");
 
 const settings = readJSON("pi-settings.json");
