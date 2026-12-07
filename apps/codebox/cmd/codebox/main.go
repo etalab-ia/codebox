@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 )
 
@@ -1439,15 +1440,71 @@ var confirmStopConflictFn = func(title, description string) (bool, error) {
 	}
 }
 
+// launchRecreateScreen is the one explain-before-destroy screen shown at
+// launch when the sandbox must be recreated (#507): it names the exact
+// creation-fixed change and warns about unrecovered guest work, so the cause
+// is printed once instead of twice.
+type launchRecreateScreen struct {
+	Title       string
+	Description string
+	Note        string
+}
+
+// newLaunchRecreateScreen builds the screen for a given recreate cause and
+// the number of guest files not yet applied to the host folder. unapplied is
+// -1 when the count could not be checked.
+func newLaunchRecreateScreen(reason string, unapplied int) launchRecreateScreen {
+	s := launchRecreateScreen{
+		Title: "Recréer la sandbox maintenant ?",
+		Description: "Changement : " + reason + ".\n" +
+			"La recréation supprime les sessions de l'agent et les outils installés dans la sandbox, puis relance l'agent.",
+	}
+	switch {
+	case unapplied > 0:
+		s.Note = fmt.Sprintf("Attention : %d fichier(s) modifié(s) dans la sandbox ne sont pas encore dans votre dossier et seront perdus. Pour les garder, répondez Non puis lancez : codebox workspace apply", unapplied)
+	case unapplied < 0:
+		s.Note = "Impossible de vérifier les modifications de la sandbox : elles peuvent être perdues. Pour les garder, répondez Non puis lancez : codebox workspace apply"
+	}
+	return s
+}
+
+// render lays the screen out line by line for the plain-text (--no-color)
+// path. The note is printed before the prompt, which must read last.
+func (s launchRecreateScreen) render() string {
+	var b strings.Builder
+	fmt.Fprintln(&b, s.Title)
+	fmt.Fprintln(&b, s.Description)
+	b.WriteString("Oui / Non")
+	if s.Note != "" {
+		fmt.Fprintf(&b, "\n%s", s.Note)
+	}
+	return b.String()
+}
+
 // confirmLaunchRecreateFn asks one yes/no confirmation before recreating a
 // sandbox during `codebox` launch (#507). Tests replace this seam.
-var confirmLaunchRecreateFn = func(reason string) (bool, error) {
-	desc := "Cause : " + reason + "\n" +
-		"La recréation supprime les sessions de l'agent, les outils installés dans la sandbox et les fichiers non appliqués dans votre dossier, puis relance l'agent automatiquement."
+var confirmLaunchRecreateFn = func(s launchRecreateScreen) (bool, error) {
 	if wizardHuhFn() {
-		return huhConfirm("Recréer la sandbox maintenant ?", desc, false)
+		var confirmed bool
+		fields := []huh.Field{
+			huh.NewConfirm().
+				Title(s.Title).
+				Description(s.Description).
+				Affirmative("Oui").
+				Negative("Non").
+				Value(&confirmed),
+		}
+		if s.Note != "" {
+			// Notes are non-interactive (skip), so focus stays on the buttons
+			// and the note renders below Oui / Non.
+			fields = append(fields, huh.NewNote().Description(s.Note))
+		}
+		if err := huhRun(huh.NewForm(huh.NewGroup(fields...))); err != nil {
+			return false, err
+		}
+		return confirmed, nil
 	}
-	fmt.Fprintln(os.Stderr, desc)
+	fmt.Fprintln(os.Stderr, s.render())
 	fmt.Fprint(os.Stderr, "Recréer la sandbox et démarrer l'agent ? (o/N) ")
 	reply, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	switch strings.ToLower(strings.TrimSpace(reply)) {
@@ -1469,10 +1526,15 @@ func launchRecreateBackupPath(stateDir, instance string) string {
 // launchRecreateRecoverFn and launchRecreateRunFn are test seams so cmd/codebox
 // unit tests can exercise handleInteractiveRecreateOnLaunch without touching a
 // real Microsandbox SDK client or host state (#507).
-var launchRecreateRecoverFn = func(ctx context.Context, msb *codebox.MicrosandboxRuntime, cfg codebox.Config, instance string) {
+//
+// launchRecreateRecoverFn returns the number of guest files still not applied
+// to the host folder after the automatic backup and reviewed apply, or -1
+// when the sandbox could not be recovered or the count could not be checked:
+// the confirm screen then warns that changes may be lost.
+var launchRecreateRecoverFn = func(ctx context.Context, msb *codebox.MicrosandboxRuntime, cfg codebox.Config, instance string) int {
 	if err := msb.Recover(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "Sauvegarde automatique impossible avant recréation : %v\n", err)
-		return
+		return -1
 	}
 	if status, serr := msb.GuestBranchStatus(ctx); serr == nil {
 		if line := guestBranchLine(status); line != "" {
@@ -1485,11 +1547,10 @@ var launchRecreateRecoverFn = func(ctx context.Context, msb *codebox.Microsandbo
 	unrecovered, uerr := codebox.UnrecoveredGuestChanges(ctx, msb)
 	if uerr != nil {
 		fmt.Fprintf(os.Stderr, "Impossible de vérifier les modifications de la sandbox : %v\n", uerr)
-		return
+		return -1
 	}
 	if len(unrecovered) == 0 {
-		fmt.Fprintln(os.Stderr, "Aucune modification non récupérée dans la sandbox.")
-		return
+		return 0
 	}
 	backupTarget := launchRecreateBackupPath(codebox.DefaultStateDir(), instance)
 	if patchPath, perr := codebox.BackupGuestChangesForRecreate(ctx, msb, cfg.WorkspaceDir, unrecovered, backupTarget); perr != nil {
@@ -1500,27 +1561,30 @@ var launchRecreateRecoverFn = func(ctx context.Context, msb *codebox.Microsandbo
 	if _, aerr := runWorkspaceApply(msb, cfg.WorkspaceDir, instance, false); aerr != nil {
 		fmt.Fprintf(os.Stderr, "La récupération dans votre dossier a échoué : %v (le patch de sauvegarde reste disponible).\n", aerr)
 	}
+	// Files the user just applied are not lost: recount so the note only
+	// names what still needs the workspace apply command.
+	if remaining, rerr := codebox.UnrecoveredGuestChanges(ctx, msb); rerr == nil {
+		return len(remaining)
+	}
+	return len(unrecovered)
 }
 
 var launchRecreateRunFn = func(ctx context.Context, msb *codebox.MicrosandboxRuntime) error {
 	return msb.Recreate(ctx)
 }
 
-// handleInteractiveRecreateOnLaunch explains the exact creation-fixed change,
-// saves any unrecovered sealed-workspace work to a unique host-state patch
-// (and offers reviewed workspace apply), revalidates execution-input trust in
-// case recovery wrote or changed plugins/extensions/MCP commands, asks one
-// yes/no confirmation, and recreates the sandbox so attachCmd can launch the
-// agent directly (#507).
+// handleInteractiveRecreateOnLaunch saves any unrecovered sealed-workspace
+// work to a unique host-state patch (and offers reviewed workspace apply),
+// revalidates execution-input trust in case recovery wrote or changed
+// plugins/extensions/MCP commands, asks one yes/no confirmation, and
+// recreates the sandbox so attachCmd can launch the agent directly (#507).
 func handleInteractiveRecreateOnLaunch(ctx context.Context, d *codebox.Dispatcher, msb *codebox.MicrosandboxRuntime, cfg codebox.Config, instance, projectRoot string, recreateErr *codebox.ErrRecreateNeeded) (int, error) {
-	fmt.Fprintf(os.Stderr, "\nLa sandbox (%s) doit être recréée : %s.\n", recreateErr.Instance, recreateErr.Reason)
-
 	// Automatically inspect and back up sealed-workspace work before asking
 	// for recreate confirmation. Never write directly into the host checkout
 	// without review: automatic backup writes a 0600 patch to a unique path in
 	// host state, and applying into the checkout goes through the existing
 	// reviewed apply flow.
-	launchRecreateRecoverFn(ctx, msb, cfg, instance)
+	unapplied := launchRecreateRecoverFn(ctx, msb, cfg, instance)
 
 	// Recovery may have applied new or modified execution inputs (.opencode
 	// plugins, opencode.json MCP commands, .pi extensions/settings) into the
@@ -1542,7 +1606,7 @@ func handleInteractiveRecreateOnLaunch(ctx context.Context, d *codebox.Dispatche
 		}
 	}
 
-	confirmed, err := confirmLaunchRecreateFn(recreateErr.Reason)
+	confirmed, err := confirmLaunchRecreateFn(newLaunchRecreateScreen(recreateErr.Reason, unapplied))
 	if err != nil {
 		return 1, err
 	}

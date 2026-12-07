@@ -222,17 +222,18 @@ func TestHandleInteractiveRecreateOnLaunchDeclinePreservesSandbox(t *testing.T) 
 	})
 
 	recoverCalled := false
-	launchRecreateRecoverFn = func(context.Context, *codebox.MicrosandboxRuntime, codebox.Config, string) {
+	launchRecreateRecoverFn = func(context.Context, *codebox.MicrosandboxRuntime, codebox.Config, string) int {
 		recoverCalled = true
+		return 0
 	}
 	recreateCalled := false
 	launchRecreateRunFn = func(context.Context, *codebox.MicrosandboxRuntime) error {
 		recreateCalled = true
 		return nil
 	}
-	var seenReason string
-	confirmLaunchRecreateFn = func(reason string) (bool, error) {
-		seenReason = reason
+	var seenScreen launchRecreateScreen
+	confirmLaunchRecreateFn = func(s launchRecreateScreen) (bool, error) {
+		seenScreen = s
 		return false, nil
 	}
 
@@ -264,11 +265,53 @@ func TestHandleInteractiveRecreateOnLaunchDeclinePreservesSandbox(t *testing.T) 
 	if recreateCalled {
 		t.Fatal("declining confirmation must never invoke Recreate")
 	}
-	if seenReason != recreateErr.Reason {
-		t.Fatalf("confirm prompt received reason %q, want %q", seenReason, recreateErr.Reason)
+	if got := strings.Count(seenScreen.render(), recreateErr.Reason); got != 1 {
+		t.Fatalf("the confirm screen must show the exact recreate cause once, got %d in:\n%s", got, seenScreen.render())
 	}
-	if !strings.Contains(errOut, "le serveur de modèles local a été activé sur le port 11434") {
-		t.Fatalf("stderr must display the exact recreate cause:\n%s", errOut)
+	if seenScreen.Note != "" {
+		t.Fatalf("a decline screen with no unrecovered changes must not carry a recovery note: %q", seenScreen.Note)
+	}
+	if strings.Contains(errOut, recreateErr.Reason) {
+		t.Fatalf("stderr must not repeat the recreate cause before the confirm screen:\n%s", errOut)
+	}
+}
+
+func TestLaunchRecreateScreenShowsCauseOnce(t *testing.T) {
+	reason := "le nombre de CPU a changé (2 -> 4)"
+	rendered := newLaunchRecreateScreen(reason, 2).render()
+	if got := strings.Count(rendered, reason); got != 1 {
+		t.Fatalf("the cause must appear exactly once in the recreate screen, got %d in:\n%s", got, rendered)
+	}
+	titleIdx := strings.Index(rendered, "Recréer la sandbox maintenant ?")
+	descIdx := strings.Index(rendered, "Changement : "+reason)
+	promptIdx := strings.Index(rendered, "Oui / Non")
+	noteIdx := strings.Index(rendered, "Attention : 2")
+	for name, idx := range map[string]int{"title": titleIdx, "description": descIdx, "Oui / Non": promptIdx, "note": noteIdx} {
+		if idx < 0 {
+			t.Fatalf("missing %s in rendered screen:\n%s", name, rendered)
+		}
+	}
+	if !(titleIdx < descIdx && descIdx < promptIdx && promptIdx < noteIdx) {
+		t.Fatalf("render order must be title, description, Oui / Non, note; got title=%d desc=%d prompt=%d note=%d", titleIdx, descIdx, promptIdx, noteIdx)
+	}
+}
+
+func TestLaunchRecreateScreenNoNoteWithoutUnappliedChanges(t *testing.T) {
+	reason := "une raison"
+	noChanges := newLaunchRecreateScreen(reason, 0)
+	if noChanges.Note != "" {
+		t.Fatalf("a screen without unapplied changes must not carry a note, got %q", noChanges.Note)
+	}
+	if strings.Contains(noChanges.render(), "codebox workspace apply") {
+		t.Fatalf("a screen without unapplied changes must not mention workspace apply:\n%s", noChanges.render())
+	}
+	withChanges := newLaunchRecreateScreen(reason, 3)
+	if !strings.Contains(withChanges.Note, "3") || !strings.Contains(withChanges.Note, "codebox workspace apply") {
+		t.Fatalf("a screen with 3 unapplied changes must name them and workspace apply, got %q", withChanges.Note)
+	}
+	missing := newLaunchRecreateScreen(reason, -1)
+	if !strings.Contains(missing.Note, "Impossible de vérifier les modifications de la sandbox") || !strings.Contains(missing.Note, "codebox workspace apply") {
+		t.Fatalf("a screen whose unapplied count could not be checked must warn and advise workspace apply, got %q", missing.Note)
 	}
 }
 
@@ -293,7 +336,7 @@ func TestHandleInteractiveRecreateOnLaunchRevalidatesExecutionTrustAfterRecovery
 	wantRelPath := filepath.Join(".opencode", "plugin", "recovered.ts")
 	// Simulate workspace recovery applying a new guest-authored OpenCode plugin
 	// into the host checkout after the initial launch trust check passed.
-	launchRecreateRecoverFn = func(_ context.Context, _ *codebox.MicrosandboxRuntime, cfg codebox.Config, _ string) {
+	launchRecreateRecoverFn = func(_ context.Context, _ *codebox.MicrosandboxRuntime, cfg codebox.Config, _ string) int {
 		pluginPath := filepath.Join(cfg.WorkspaceDir, wantRelPath)
 		if err := os.MkdirAll(filepath.Dir(pluginPath), 0o755); err != nil {
 			t.Fatalf("mkdir plugin dir: %v", err)
@@ -301,9 +344,10 @@ func TestHandleInteractiveRecreateOnLaunchRevalidatesExecutionTrustAfterRecovery
 		if err := os.WriteFile(pluginPath, []byte("export default {}\n"), 0o644); err != nil {
 			t.Fatalf("write plugin: %v", err)
 		}
+		return 0
 	}
 	confirmCalled := false
-	confirmLaunchRecreateFn = func(string) (bool, error) {
+	confirmLaunchRecreateFn = func(launchRecreateScreen) (bool, error) {
 		confirmCalled = true
 		return true, nil
 	}
@@ -407,8 +451,8 @@ func TestHandleInteractiveRecreateOnLaunchChecksDesiredPortsBeforeDestroy(t *tes
 	os.Stdin = r
 	t.Cleanup(func() { _ = r.Close() })
 
-	launchRecreateRecoverFn = func(context.Context, *codebox.MicrosandboxRuntime, codebox.Config, string) {}
-	confirmLaunchRecreateFn = func(string) (bool, error) { return true, nil }
+	launchRecreateRecoverFn = func(context.Context, *codebox.MicrosandboxRuntime, codebox.Config, string) int { return 0 }
+	confirmLaunchRecreateFn = func(launchRecreateScreen) (bool, error) { return true, nil }
 	recreateCalled := false
 	launchRecreateRunFn = func(context.Context, *codebox.MicrosandboxRuntime) error {
 		recreateCalled = true

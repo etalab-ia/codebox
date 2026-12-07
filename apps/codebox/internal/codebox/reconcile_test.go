@@ -1043,6 +1043,91 @@ func TestReconcileNamesExactCreationFixedCauses(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("harness change is the only named reason", func(t *testing.T) {
+		applied := &InstanceState{
+			Isolation:    string(IsolationFull),
+			Image:        "img",
+			GuestProfile: "",
+			Harness:      string(HarnessOpenCode),
+		}
+		desired := DesiredState{
+			Isolation:    IsolationFull,
+			Image:        "img",
+			GuestProfile: "pi-prep:abc",
+			Harness:      HarnessPi,
+		}
+		reasons := creationFixedReasons(applied, desired)
+		want := []string{"l'agent a changé (opencode -> pi)"}
+		if len(reasons) != 1 || reasons[0] != want[0] {
+			t.Fatalf("reasons = %q, want exactly %q", reasons, want)
+		}
+	})
+
+	t.Run("browser option on is named, not an upgrade", func(t *testing.T) {
+		applied := &InstanceState{
+			Isolation:    string(IsolationFull),
+			Image:        "img-base",
+			GuestProfile: "",
+			Harness:      string(HarnessOpenCode),
+		}
+		desired := DesiredState{
+			Isolation:    IsolationFull,
+			Image:        "img-browser",
+			GuestProfile: browserGuestProfileRevision(),
+			Harness:      HarnessOpenCode,
+		}
+		reasons := creationFixedReasons(applied, desired)
+		joined := strings.Join(reasons, "\n")
+		if !strings.Contains(joined, "le navigateur de test a été activé") {
+			t.Fatalf("browser activation must be named, got: %q", reasons)
+		}
+		if strings.Contains(joined, "mise à jour") {
+			t.Fatalf("an upgrade must not be named when the browser option changed: %q", reasons)
+		}
+	})
+
+	t.Run("browser option off is named, not an upgrade", func(t *testing.T) {
+		applied := &InstanceState{
+			Isolation:    string(IsolationFull),
+			Image:        "img-browser",
+			GuestProfile: browserGuestProfileRevision(),
+			Harness:      string(HarnessOpenCode),
+		}
+		desired := DesiredState{
+			Isolation:    IsolationFull,
+			Image:        "img-base",
+			GuestProfile: "",
+			Harness:      HarnessOpenCode,
+		}
+		reasons := creationFixedReasons(applied, desired)
+		joined := strings.Join(reasons, "\n")
+		if !strings.Contains(joined, "le navigateur de test a été retiré") {
+			t.Fatalf("browser removal must be named, got: %q", reasons)
+		}
+		if strings.Contains(joined, "mise à jour") {
+			t.Fatalf("an upgrade must not be named when the browser option changed: %q", reasons)
+		}
+	})
+
+	t.Run("same-kind profile revision change stays an upgrade", func(t *testing.T) {
+		applied := &InstanceState{
+			Isolation:    string(IsolationFull),
+			Image:        "img",
+			GuestProfile: "pi-prep:old",
+			Harness:      string(HarnessPi),
+		}
+		desired := DesiredState{
+			Isolation:    IsolationFull,
+			Image:        "img",
+			GuestProfile: "pi-prep:new",
+			Harness:      HarnessPi,
+		}
+		reasons := creationFixedReasons(applied, desired)
+		if !strings.Contains(strings.Join(reasons, "\n"), "profil de la sandbox a changé") {
+			t.Fatalf("a same-kind profile revision must stay an upgrade, got: %q", reasons)
+		}
+	})
 }
 
 func TestRecreateClearsStaleApplyRecord(t *testing.T) {
