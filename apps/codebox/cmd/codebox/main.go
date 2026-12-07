@@ -1443,7 +1443,14 @@ func lifecycleCmd(d *codebox.Dispatcher, rt codebox.Runtime, action string, foll
 		// instance, preserving disk and guest state.
 		err = b.Restart(ctx)
 	case "clean":
+		// The sandbox goes first; its state only once that succeeded, so a
+		// failed removal never leaves a live sandbox without its journal.
+		// Recreate also calls Clean but must keep the state, so the purge
+		// lives here and not in the backend.
 		err = b.Clean(ctx)
+		if err == nil && rt == codebox.RuntimeMicrosandbox {
+			err = cleanInstanceState(b)
+		}
 	case "doctor":
 		err = b.Doctor(ctx)
 	case "logs":
