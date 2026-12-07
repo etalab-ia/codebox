@@ -2021,3 +2021,96 @@ func TestSensitiveGuestChangesKeepsOrder(t *testing.T) {
 		t.Fatalf("SensitiveGuestChanges = %v, want %v", got, want)
 	}
 }
+
+// TestBootStoppedForDeliveryAppliesThenStopsAgain pins #762: after "Plus
+// tard" then "Arrêter la sandbox ? Oui", 'codebox workspace apply' must boot
+// the stopped sandbox, deliver the agent's changes, and leave it stopped.
+func TestBootStoppedForDeliveryAppliesThenStopsAgain(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	root := t.TempDir()
+	gitInitForTransfer(t, root)
+	writeFile(t, root, "src/app.js", "old\n")
+	runGitTest(t, root, "add", "-A")
+	runGitTest(t, root, "commit", "-q", "-m", "base")
+	ctx := context.Background()
+
+	client := sealedFakeMSB()
+	client.lifecycle = true
+	client.status = "stopped"
+	m := newTestMicrosandbox(t, client)
+
+	restore, err := m.BootStoppedForDelivery(ctx)
+	if err != nil {
+		t.Fatalf("BootStoppedForDelivery: %v", err)
+	}
+	section := "diff --git a/src/app.js b/src/app.js\nindex 111..222 100644\n--- a/src/app.js\n+++ b/src/app.js\n@@ -1 +1 @@\n-old\n+new\n"
+	client.execCaptureResults = []fakeMSBExecCaptureResult{
+		{stdout: "yes"},
+		{stdout: "1\t1\tsrc/app.js\x00"},
+		{stdout: section},
+		{stdout: contentDigest([]byte("new\n"))},
+	}
+	// The review is the first guest read, the one the user saw fail.
+	review, err := PrepareApplyReview(ctx, m, root, nil)
+	if err != nil {
+		t.Fatalf("review on a stopped sandbox: %v", err)
+	}
+	applied, conflicted, err := ApplySelectedChanges(ctx, m, root, review.Applicable())
+	if err != nil {
+		t.Fatalf("apply on a stopped sandbox: %v", err)
+	}
+	if err := restore(); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+
+	if !hasCall(client, "start "+m.InstanceName()) {
+		t.Fatalf("the stopped sandbox must be started for the apply, got calls: %v", client.calls)
+	}
+	if len(applied) != 1 || len(conflicted) != 0 {
+		t.Fatalf("apply = (%+v, %+v), want the one file applied", applied, conflicted)
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, "src", "app.js")); string(got) != "new\n" {
+		t.Fatalf("src/app.js = %q, want the guest change applied", got)
+	}
+	if client.status != "stopped" {
+		t.Fatalf("sandbox status = %q after the apply, want it stopped again as it was found", client.status)
+	}
+}
+
+// TestBootStoppedForDeliveryLeavesRunningSandboxRunning pins the other half
+// of #762: a sandbox that was already running is neither restarted nor
+// stopped by a workspace delivery.
+func TestBootStoppedForDeliveryLeavesRunningSandboxRunning(t *testing.T) {
+	patch := "diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n@@ -1 +1 @@\n-old\n+new\n"
+	client := sealedFakeMSB()
+	client.lifecycle = true
+	client.status = "running"
+	client.execCaptureDefault = &fakeMSBExecCaptureResult{stdout: patch}
+	m := newTestMicrosandbox(t, client)
+	ctx := context.Background()
+
+	restore, err := m.BootStoppedForDelivery(ctx)
+	if err != nil {
+		t.Fatalf("BootStoppedForDelivery: %v", err)
+	}
+	out := filepath.Join(t.TempDir(), "guest.patch")
+	path, err := m.ExportGuestChanges(ctx, out)
+	if err != nil {
+		t.Fatalf("ExportGuestChanges: %v", err)
+	}
+	if err := restore(); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+
+	if data, _ := os.ReadFile(path); string(data) != patch {
+		t.Fatalf("exported patch = %q, want the guest diff", data)
+	}
+	if hasCall(client, "start "+m.InstanceName()) || hasCall(client, "stop "+m.InstanceName()) {
+		t.Fatalf("a running sandbox must be neither started nor stopped, got calls: %v", client.calls)
+	}
+	if client.status != "running" {
+		t.Fatalf("sandbox status = %q, want it still running", client.status)
+	}
+}

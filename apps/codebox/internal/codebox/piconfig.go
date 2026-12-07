@@ -60,9 +60,15 @@ type piSettingsFile struct {
 	EnableInstallTelemetry bool `json:"enableInstallTelemetry"`
 }
 
-// piAPI is the only API type codebox's managed platforms speak: Albert,
-// Mistral AI and the OpenAI-compatible platform are all Chat Completions.
+// piAPI is the API type of Albert, the OpenAI-compatible platform and local
+// servers: Chat Completions.
 const piAPI = "openai-completions"
+
+// piMistralAPI is Pi's native Mistral API (#761). Its base URL is the host
+// root: the client appends /v1 itself. Models stay non-reasoning (Pi reads an
+// omitted reasoning as false): with reasoning, Pi sends prompt_mode and
+// Mistral answers 400.
+const piMistralAPI = "mistral-conversations"
 
 // piUnsupportedAlbertModels names the curated Albert models a Pi project must
 // not be given (#347, decided 2026-11-09). Qwen3 Coder 30B is unreliable in
@@ -324,9 +330,14 @@ func piProviders(o ManagedOverlay) map[string]piProvider {
 		if provider.APIKeyEnv != "" {
 			apiKey = "$" + provider.APIKeyEnv
 		}
+		baseURL, api := provider.BaseURL, piAPI
+		if provider.Kind == string(ProviderMistral) {
+			baseURL = strings.TrimSuffix(strings.TrimRight(baseURL, "/"), "/v1")
+			api = piMistralAPI
+		}
 		providers[provider.Kind] = piProvider{
-			BaseURL: provider.BaseURL,
-			API:     piAPI,
+			BaseURL: baseURL,
+			API:     api,
 			APIKey:  apiKey,
 			Models:  models,
 		}
