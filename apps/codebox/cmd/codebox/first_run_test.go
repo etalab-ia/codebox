@@ -2172,15 +2172,13 @@ func TestCombinedFirstRunUnreachableURLIsAskedAgain(t *testing.T) {
 	if runErr != nil || code != 0 {
 		t.Fatalf("run = %d, %v\n%s", code, runErr, stdout)
 	}
-	if !strings.Contains(stdout, "L'URL "+scalewayWrongURL+" ne répond pas à GET /models") {
-		t.Fatalf("missing unreachable URL message:\n%s", stdout)
-	}
+	// #791: the error shows on the URL screen itself.
 	sawEndpoint := false
 	for _, view := range *forms {
-		sawEndpoint = sawEndpoint || strings.Contains(view, "URL de base")
+		sawEndpoint = sawEndpoint || (strings.Contains(view, "URL de base") && strings.Contains(view, "ne répond pas à GET /models"))
 	}
 	if !sawEndpoint {
-		t.Fatalf("the URL must be asked again, forms=%v", *forms)
+		t.Fatalf("the URL must be asked again with the error on its screen, forms=%v", *forms)
 	}
 	if len(initOpts.Providers) != 1 || initOpts.Providers[0].BaseURL != scalewayRightURL {
 		t.Fatalf("project providers = %+v, want the corrected URL %s", initOpts.Providers, scalewayRightURL)
@@ -2247,7 +2245,7 @@ func TestPromptProviderEndpointEscGoesBackToName(t *testing.T) {
 	}
 	if _, err := promptProviderEndpoint(bufio.NewReader(strings.NewReader("")), codebox.InferenceProvider{
 		Kind: codebox.ProviderOpenAICompatible, Name: "Scaleway", BaseURL: scalewayRightURL,
-	}); err != nil {
+	}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if !checked {
@@ -2398,5 +2396,89 @@ func TestDecliningMachineSetupTicksAlbertOnly(t *testing.T) {
 	}
 	if len(initOpts.Providers) != 2 || initOpts.Providers[1].Kind != codebox.ProviderMistral || initOpts.Providers[1].CredentialRef != "mistral:api.mistral.ai" {
 		t.Fatalf("project providers = %+v, want Albert then Mistral with its saved key", initOpts.Providers)
+	}
+}
+
+// #791: a 404 on /models after the key is typed returns to the URL screen
+// with the error shown there; the corrected URL on the same host is checked
+// with the key already typed, which is not asked again.
+func TestCombinedFirstRunIncompatibleURLShowsErrorOnURLScreenAndKeepsKey(t *testing.T) {
+	root := initTestProject(t)
+	_, forms, initOpts := stubCombinedRunEnvironment(t, false)
+	setupCredentialPresentFn = func(context.Context, codebox.CredentialKind) bool { return false }
+	stubScalewayCatalogue(t)
+	capPlatformSteps(t)
+	stubOfferedModels(t)
+	tty := stdinIsTTYFn
+	stdinIsTTYFn = func() bool { return true }
+	t.Cleanup(func() { stdinIsTTYFn = tty })
+	store := &fakeSetupStore{}
+	var probed []string
+	wizard := newSetupWizardFn
+	t.Cleanup(func() { newSetupWizardFn = wizard })
+	newSetupWizardFn = func(fs codebox.FS, stateDir string, _ bool, _ func(context.Context, string) error, _ func(context.Context) error) codebox.SetupWizard {
+		return codebox.SetupWizard{
+			FS: fs, StateDir: stateDir,
+			Store: func(context.Context) (codebox.SetupStore, error) { return store, nil },
+			ValidateProvider: func(_ context.Context, provider codebox.InferenceProvider, key string) codebox.CredentialProbe {
+				probed = append(probed, provider.BaseURL+" "+key)
+				if provider.BaseURL == scalewayWrongURL {
+					// What the real probe answers to a 404 on /models.
+					return codebox.CredentialProbe{Incompatible: true, Detail: "HTTP 404 : aucune route de modèles à cette URL de base"}
+				}
+				return codebox.CredentialProbe{}
+			},
+		}
+	}
+	keyForms := 0
+	var urlViews []string
+	run := huhRun
+	t.Cleanup(func() { huhRun = run })
+	huhRun = func(form *huh.Form) error {
+		form.Init()
+		_, _ = form.Update(tea.WindowSizeMsg{Width: 400, Height: 60})
+		view := ansi.Strip(form.View())
+		*forms = append(*forms, view)
+		switch {
+		case strings.Contains(view, "Clé Scaleway"):
+			keyForms++
+			if strings.Contains(view, "n'est pas un catalogue") {
+				t.Errorf("the URL error must not wait for the key screen:\n%s", view)
+			}
+			field := form.GetFocusedField()
+			for _, r := range "synthetic-test-key" {
+				field.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+			}
+			field.Blur()
+		case strings.Contains(view, "URL de base"):
+			urlViews = append(urlViews, view)
+			form.NextField()
+			replaceFocusedInput(form, scalewayRightURL)
+		}
+		return nil
+	}
+
+	var code int
+	var runErr error
+	stdout := captureStdout(t, func() {
+		code, runErr = combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	})
+	if runErr != nil || code != 0 {
+		t.Fatalf("run = %d, %v\n%s", code, runErr, stdout)
+	}
+	if len(urlViews) != 1 || !strings.Contains(urlViews[0], "n'est pas un catalogue de modèles compatible OpenAI") || !strings.Contains(urlViews[0], "HTTP 404") {
+		t.Fatalf("want one URL screen showing the 404 error, got %q", urlViews)
+	}
+	if keyForms != 1 {
+		t.Fatalf("key forms = %d, want the key typed once", keyForms)
+	}
+	if want := scalewayWrongURL + " synthetic-test-key," + scalewayRightURL + " synthetic-test-key"; strings.Join(probed, ",") != want {
+		t.Fatalf("probed = %v, want %s", probed, want)
+	}
+	if store.puts[codebox.CredentialKind(scalewayRef)] != "synthetic-test-key" || len(store.puts) != 1 {
+		t.Fatalf("stored = %d keys, want the typed key once under %s", len(store.puts), scalewayRef)
+	}
+	if len(initOpts.Providers) != 1 || initOpts.Providers[0].BaseURL != scalewayRightURL {
+		t.Fatalf("project providers = %+v, want the corrected URL %s", initOpts.Providers, scalewayRightURL)
 	}
 }

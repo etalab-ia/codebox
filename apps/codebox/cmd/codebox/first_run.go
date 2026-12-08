@@ -72,6 +72,7 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	// "Modifier" or an unreachable URL asks for the endpoint again.
 	resumed := len(j.Platforms) > 0
 	editEndpoints := false
+	endpointNotice := ""
 	// #790: after "Non" to the machine setup, the first checklist ticks Albert
 	// only, as on a first run; a resumed run keeps its saved platforms.
 	startFromAlbert := opts.declinedMachineSetup && !resumed
@@ -121,7 +122,9 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 			}
 			if editEndpoints {
 				editEndpoints = false
-				if err := firstRunEditEndpoints(in, chosen); err != nil {
+				err := firstRunEditEndpoints(in, chosen, endpointNotice)
+				endpointNotice = ""
+				if err != nil {
 					return 1, err
 				}
 			}
@@ -176,7 +179,8 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 						if !stdinIsTTYFn() {
 							return 1, fmt.Errorf("l'URL %s ne répond pas à GET /models (%v) ; corrigez-la puis relancez 'codebox'", url, fetchErr)
 						}
-						fmt.Printf("L'URL %s ne répond pas à GET /models (%v) : saisissez-la de nouveau.\n", url, fetchErr)
+						// #791: shown on the URL screen itself.
+						endpointNotice = fmt.Sprintf("L'URL %s ne répond pas à GET /models (%v) : saisissez-la de nouveau.", url, fetchErr)
 						editEndpoints = true
 						continue
 					}
@@ -264,15 +268,16 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 }
 
 // firstRunEditEndpoints asks again for the name and URL of each chosen
-// OpenAI-compatible platform, prefilled with the saved values (#763).
-func firstRunEditEndpoints(in *bufio.Reader, platforms []codebox.SetupPlatform) error {
+// OpenAI-compatible platform, prefilled with the saved values (#763), with
+// notice shown on the URL field (#791).
+func firstRunEditEndpoints(in *bufio.Reader, platforms []codebox.SetupPlatform, notice string) error {
 	for i := range platforms {
 		if platforms[i].Kind != string(codebox.ProviderOpenAICompatible) {
 			continue
 		}
 		resolved, err := promptProviderEndpoint(in, codebox.InferenceProvider{
 			Kind: codebox.ProviderOpenAICompatible, Name: platforms[i].Name, BaseURL: platforms[i].BaseURL,
-		})
+		}, notice)
 		if err != nil {
 			return err
 		}
