@@ -67,7 +67,7 @@ func initCmd(args []string) (int, error) {
 				opts.Replace = true
 			}
 		} else if initFlagsLeaveSetupOpen(opts) {
-			reused, code, err := offerMachineSetupReuse(opts, in)
+			reused, code, err := offerMachineSetupReuse(&opts, in)
 			if reused || err != nil || code != 0 {
 				return code, err
 			}
@@ -244,6 +244,9 @@ type initOptions struct {
 	// flow only asks for what is missing and the non-TTY flow knows what to
 	// report.
 	Set map[string]bool
+	// declinedMachineSetup records a "Non" to the machine setup question:
+	// step [1/3] then ticks Albert only, as on a first run (#790).
+	declinedMachineSetup bool
 }
 
 func parseInitArgs(args []string) (initOptions, error) {
@@ -2280,7 +2283,7 @@ func offerProjectInitWithReader(projectRoot string, parsed parsedArgs, given *bu
 		in = bufio.NewReader(os.Stdin)
 	}
 	launch := initOptions{Root: projectRoot, FromLaunch: true, Set: map[string]bool{"root": true}}
-	reused, code, err := offerMachineSetupReuse(launch, in)
+	reused, code, err := offerMachineSetupReuse(&launch, in)
 	if err != nil || code != 0 {
 		return false, code, err
 	}
@@ -2299,8 +2302,9 @@ func offerProjectInitWithReader(projectRoot string, parsed parsedArgs, given *bu
 // (#771). reused=true means the answer was yes and the project is written; a
 // "no", an incomplete machine setup or a probe error (combinedFirstRun calls
 // the same probe and reports it) returns reused=false so the caller opens the
-// three steps.
-func offerMachineSetupReuse(opts initOptions, in *bufio.Reader) (reused bool, code int, err error) {
+// three steps; a "no" also marks opts so they start from Albert only (#790).
+func offerMachineSetupReuse(base *initOptions, in *bufio.Reader) (reused bool, code int, err error) {
+	opts := *base
 	completed, cerr := setupCompletedFn()
 	if cerr != nil || !completed {
 		return false, 0, nil
@@ -2330,6 +2334,7 @@ func offerMachineSetupReuse(opts initOptions, in *bufio.Reader) (reused bool, co
 		return false, 1, err
 	}
 	if !reuse {
+		base.declinedMachineSetup = true
 		return false, 0, nil
 	}
 	opts.Yes = true
