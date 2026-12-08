@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -843,6 +844,44 @@ func TestAttachCmdShowsLogTailWhenAgentExitsAtOnce(t *testing.T) {
 			}
 			if !strings.Contains(stderr, "codebox logs") {
 				t.Fatalf("early exit must name 'codebox logs', got %q", stderr)
+			}
+		})
+	}
+}
+
+// A byte already waiting on the terminal must not answer the destructive
+// recreate question: a stray "y" used to accept it before the screen was
+// drawn, so the sandbox was recreated with no visible question (#765).
+func TestLaunchRecreateScreenIgnoresStrayYesKey(t *testing.T) {
+	screen := newLaunchRecreateScreen("l'agent a changé (opencode -> pi)", 0)
+	cases := []struct {
+		name  string
+		input string
+		want  bool
+	}{
+		{"stray y then Entrée keeps Non", "y\r", false},
+		{"Entrée alone keeps Non", "\r", false},
+		{"← then Entrée chooses Oui", "\x1b[D\r", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			done := make(chan struct{})
+			var got bool
+			var err error
+			go func() {
+				defer close(done)
+				got, err = screen.ask(strings.NewReader(tc.input), io.Discard)
+			}()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the recreate question never returned")
+			}
+			if err != nil {
+				t.Fatalf("ask: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("answer = %v, want %v", got, tc.want)
 			}
 		})
 	}
