@@ -145,3 +145,15 @@ func TestHuhRunAppliesSharedDesign(t *testing.T) {
 		t.Fatalf("huhRun must apply the shared theme (DSFR green on the selected option):\n%q", view)
 	}
 }
+
+// #792: huh asks the theme for its styles once per rendered option; the
+// codebox theme is built once per variant instead of on every call.
+func TestCodeboxThemeIsBuiltOncePerVariant(t *testing.T) {
+	theme := codeboxTheme{}
+	if theme.Theme(true) != theme.Theme(true) || theme.Theme(false) != theme.Theme(false) {
+		t.Fatal("Theme rebuilds its styles on every call")
+	}
+	if theme.Theme(true) == theme.Theme(false) {
+		t.Fatal("dark and light variants share one set of styles")
+	}
+}

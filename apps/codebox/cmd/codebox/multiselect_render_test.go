@@ -313,3 +313,54 @@ func captureWorkspaceApplyDetailForm(t *testing.T) *huh.Form {
 	}
 	return captured
 }
+
+// #792: after scrolling down a long model list (555 on EdenAI), "/glm" must
+// show every match, not only the one the stale scroll offset leaves in view.
+func TestModelPickerFilterAfterScrollingShowsEveryMatch(t *testing.T) {
+	var choices []setupModelChoice
+	var matches []string
+	for i := range 555 {
+		id := fmt.Sprintf("model-%03d", i)
+		if i%100 == 7 {
+			id = fmt.Sprintf("zai/glm-%d", i)
+			matches = append(matches, id)
+		}
+		choices = append(choices, setupModelChoice{Provider: codebox.ProviderOpenAICompatible, ID: id, RefID: id, Name: id, Group: "EdenAI"})
+	}
+	for _, scroll := range []struct {
+		name string
+		key  tea.Key
+		n    int
+	}{
+		{"end", tea.Key{Code: 'G', Text: "G"}, 1},
+		{"100 down arrows", tea.Key{Code: tea.KeyDown}, 100},
+	} {
+		t.Run(scroll.name, func(t *testing.T) {
+			run := huhRun
+			t.Cleanup(func() { huhRun = run })
+			var view string
+			huhRun = func(form *huh.Form) error {
+				form = form.WithTheme(codeboxTheme{}).WithKeyMap(frenchKeyMap())
+				form.Init()
+				_, _ = form.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+				for range scroll.n {
+					_, _ = form.Update(tea.KeyPressMsg(scroll.key))
+				}
+				for _, r := range "/glm" {
+					_, _ = form.Update(tea.KeyPressMsg(tea.Key{Code: r, Text: string(r)}))
+				}
+				view = ansi.Strip(form.View())
+				return huh.ErrUserAborted
+			}
+			_, _ = setupModelPickerRun(setupModelPicker{choices: choices, selected: map[string]bool{}})
+			for _, id := range matches {
+				if !strings.Contains(view, "EdenAI — "+id) {
+					t.Fatalf("match %s hidden after /glm:\n%s", id, view)
+				}
+			}
+			if strings.Contains(view, "model-") {
+				t.Fatalf("a non-matching model is still listed:\n%s", view)
+			}
+		})
+	}
+}

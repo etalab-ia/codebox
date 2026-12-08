@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"charm.land/bubbles/v2/viewport"
@@ -55,7 +56,24 @@ var huhRun = func(form *huh.Form) error {
 // or custom field is needed.
 type codeboxTheme struct{}
 
+// codeboxThemeStyles memoizes the two variants: huh calls Theme for every
+// option it renders, so rebuilding them made a 555-model list lag behind the
+// keyboard (#792). huh only reads the returned styles.
+var codeboxThemeStyles [2]struct {
+	once   sync.Once
+	styles *huh.Styles
+}
+
 func (codeboxTheme) Theme(isDark bool) *huh.Styles {
+	variant := &codeboxThemeStyles[0]
+	if isDark {
+		variant = &codeboxThemeStyles[1]
+	}
+	variant.once.Do(func() { variant.styles = buildCodeboxTheme(isDark) })
+	return variant.styles
+}
+
+func buildCodeboxTheme(isDark bool) *huh.Styles {
 	styles := huh.ThemeCharm(isDark)
 	blue := lipgloss.Color("#6A6AF4")
 	muted := lipgloss.Color("#9C9C9C")
@@ -165,10 +183,33 @@ type resizeCursorMultiSelect struct {
 
 func (m *resizeCursorMultiSelect) Update(msg tea.Msg) (huh.Model, tea.Cmd) {
 	_, cmd := m.MultiSelect.Update(msg)
-	if _, resizing := msg.(tea.WindowSizeMsg); resizing {
+	switch msg.(type) {
+	case tea.WindowSizeMsg:
 		m.ensureCursorVisible()
+	case tea.KeyPressMsg:
+		m.clampScrollToOptions()
 	}
 	return m, cmd
+}
+
+// clampScrollToOptions fixes huh 2.0.3 keeping the scroll offset when a
+// filter shortens the list (#792): after scrolling down a long list, "/glm"
+// left the matches above the window, padded with blank rows.
+func (m *resizeCursorMultiSelect) clampScrollToOptions() {
+	viewport := m.multiSelectViewport()
+	if viewport == nil || viewport.YOffset() == 0 {
+		return
+	}
+	lastOption := -1
+	for i, line := range strings.Split(ansi.Strip(viewport.GetContent()), "\n") {
+		if strings.Contains(line, "[ ]") || strings.Contains(line, "[x]") {
+			lastOption = i
+		}
+	}
+	if maxOffset := max(0, lastOption+1-viewport.Height()); viewport.YOffset() > maxOffset {
+		viewport.SetYOffset(maxOffset)
+		m.ensureCursorVisible()
+	}
 }
 
 // multiSelectViewport accesses huh's existing viewport by field name. Huh does
