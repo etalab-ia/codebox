@@ -22,8 +22,8 @@ const (
 	// They bake in the pinned toolchain, OpenCode, Pi (standard), Chromium and
 	// chrome-devtools-mcp (browser), and gh so cold boots require zero runtime
 	// package-manager network calls under strict egress (#552).
-	msbImage        = "ghcr.io/etalab-ia/codebox-guest@sha256:1b79b6170187c21f5fa7120a7b53beeb00bc4544ef87b60b81fd237132a88cdb"
-	msbBrowserImage = "ghcr.io/etalab-ia/codebox-guest-browser@sha256:8b44b094ff05135c4078fa1ca862135c084d6c076404a3e416ea1c3a7556ca35"
+	msbImage        = "ghcr.io/etalab-ia/codebox-guest@sha256:77c06762ae4600203b44eb7a0fed83365abdd5fa5f66683177ab3d9183dce0b9"
+	msbBrowserImage = "ghcr.io/etalab-ia/codebox-guest-browser@sha256:7fb95d87b5bb6f5ad050768d1173fe0e97ab5cb0949dee915f240423651c2c40"
 
 	msbBrowserAptSnapshot = "20261002T000000Z"
 	// Chromium point releases differ between architectures in the pinned
