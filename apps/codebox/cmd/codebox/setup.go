@@ -657,6 +657,21 @@ func providerSettingsOf(providers []codebox.InferenceProvider) []codebox.Provide
 	return out
 }
 
+// savedProviderKeyRef reports whether the store already holds a key for
+// provider under the exact reference a new key would be saved under (#794):
+// the platform's kind and host, or the fixed Albert entry. A key saved for
+// another platform or host is never offered to this one.
+func savedProviderKeyRef(ctx context.Context, provider codebox.InferenceProvider) (string, bool) {
+	ref := codebox.ProviderCredentialRef(provider)
+	if current := strings.TrimSpace(provider.CredentialRef); current != "" && current != ref {
+		return "", false
+	}
+	if !setupCredentialPresentFn(ctx, codebox.CredentialKind(ref)) {
+		return "", false
+	}
+	return ref, true
+}
+
 // setupProviderStoreKind returns the actual store reference used for this
 // provider. Empty CredentialRef deliberately means the legacy fixed entry.
 func setupProviderStoreKind(provider codebox.InferenceProvider) codebox.CredentialKind {
@@ -785,6 +800,22 @@ func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupW
 			continue
 		}
 		stored := codebox.ContainsCredentialKind(j.CredentialKinds, string(setupProviderStoreKind(provider)))
+		if !stored {
+			if ref, ok := savedProviderKeyRef(ctx, provider); ok {
+				// A key left in the store by an earlier setup whose local
+				// state was wiped is reused instead of asked again (#794).
+				if provider.Kind != codebox.ProviderAlbert {
+					provider.CredentialRef = ref
+					providers[index] = provider
+				}
+				j.CredentialKinds = addCredentialKind(j.CredentialKinds, ref)
+				j.SetPlatforms(providers)
+				if err := codebox.WriteSetupJournal(fs, stateDir, *j); err != nil {
+					return nil, anyKeyAdded, err
+				}
+				stored = true
+			}
+		}
 		if stored {
 			// Said in every flow, the concise first run included: a key reused
 			// without a word looks like a skipped step (#771).

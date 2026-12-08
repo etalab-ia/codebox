@@ -887,13 +887,47 @@ func TestReconcileProviderChangeRefusesWithoutRecreating(t *testing.T) {
 	out := captureStdout(t, func() { err = m.Reconcile(context.Background()) })
 
 	var need *ErrRecreateNeeded
-	if !errors.As(err, &need) || !strings.Contains(need.Reason, "nouvelle destination réseau") {
-		t.Fatalf("a provider change must be surfaced as ErrRecreateNeeded naming the new destination, got: %v", err)
+	if !errors.As(err, &need) || !strings.Contains(need.Reason, "la plateforme de modèles Mistral AI a été ajoutée") {
+		t.Fatalf("a provider change must be surfaced as ErrRecreateNeeded naming the added platform, got: %v", err)
 	}
 	if hasCall(client, "remove") || hasCall(client, "create") {
 		t.Fatalf("Reconcile must never recreate by itself: %v", client.calls)
 	}
 	if strings.Contains(out, "Recréation de") {
 		t.Fatalf("no recreation may be announced before the user answers:\n%s", out)
+	}
+}
+
+// TestPlatformChangeNamesBothPlatforms pins #794: switching from Mistral AI
+// to Albert API in strict mode names both platforms instead of "une nouvelle
+// destination réseau", with or without platform names in the state.
+func TestPlatformChangeNamesBothPlatforms(t *testing.T) {
+	isolateHostState(t)
+	m := newTestMicrosandbox(t, sealedFakeMSB())
+	m.cfg.NetworkMode = NetworkModeStrict
+	albert, err := ProviderForKind(ProviderAlbert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mistral, err := ProviderForKind(ProviderMistral)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.cfg.Providers = []InferenceProvider{mistral}
+	applied := m.desiredState(true, nil, nil).toState()
+	m.cfg.Providers = []InferenceProvider{albert}
+	desired := m.desiredState(true, nil, &applied)
+
+	legacy := applied
+	legacy.Platforms = nil
+	for name, state := range map[string]InstanceState{"recorded": applied, "legacy": legacy} {
+		reasons := creationFixedReasons(&state, desired)
+		want := "la plateforme de modèles a changé (Mistral AI -> Albert API (État))"
+		if len(reasons) == 0 || reasons[0] != want {
+			t.Errorf("%s state: reasons = %q, want first %q", name, reasons, want)
+		}
+		if strings.Contains(strings.Join(reasons, "\n"), "destination réseau") {
+			t.Errorf("%s state: a platform change must not be reported as a network detail: %q", name, reasons)
+		}
 	}
 }
