@@ -765,7 +765,7 @@ func setupSelectedPlatformStageWithOptions(ctx context.Context, w codebox.SetupW
 			}
 			resolved, err := promptProviderEndpoint(in, codebox.InferenceProvider{
 				Kind: codebox.ProviderOpenAICompatible, Name: platforms[i].Name, BaseURL: platforms[i].BaseURL,
-			})
+			}, "")
 			if err != nil {
 				return nil, false, err
 			}
@@ -1180,15 +1180,20 @@ func confirmResumePlatforms(platforms []codebox.SetupPlatform, in *bufio.Reader,
 }
 
 // promptProviderEndpoint collects the name and base URL of the
-// OpenAI-compatible platform, which cannot be defaulted.
-func promptProviderEndpoint(in *bufio.Reader, provider codebox.InferenceProvider) (codebox.InferenceProvider, error) {
+// OpenAI-compatible platform, which cannot be defaulted. A non-empty notice
+// (why the previous URL failed) is shown on the URL field (#791).
+func promptProviderEndpoint(in *bufio.Reader, provider codebox.InferenceProvider, notice string) (codebox.InferenceProvider, error) {
 	name := provider.Name
 	baseURL := provider.BaseURL
 	for {
 		if wizardHuhFn() {
+			urlDesc := "Échap : revenir au nom."
+			if notice != "" {
+				urlDesc = notice + "\n\n" + urlDesc
+			}
 			if err := huhRun(huh.NewForm(huh.NewGroup(
 				huh.NewInput().Key("name").Title("Nom de la plateforme (ex. Scaleway)").Value(&name),
-				&escBackInput{huh.NewInput().Key("baseURL").Title("URL de base (ex. https://api.scaleway.ai/v1)").Description("Échap : revenir au nom.").Value(&baseURL)},
+				&escBackInput{huh.NewInput().Key("baseURL").Title("URL de base (ex. https://api.scaleway.ai/v1)").Description(urlDesc).Value(&baseURL)},
 			))); err != nil {
 				if errors.Is(err, huh.ErrUserAborted) {
 					return provider, errSetupCancelled
@@ -1484,9 +1489,14 @@ func providerKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in 
 		return provider, false, err
 	}
 	notice := ""
+	// retryKey is the key already typed, validated again after a URL fix on
+	// the same host instead of being asked twice (#791).
+	retryKey := ""
 	for {
 		var key string
-		if wizardHuhFn() {
+		if retryKey != "" {
+			key, retryKey = retryKey, ""
+		} else if wizardHuhFn() {
 			title, body := splitKeyScreenHeader(header(provider, fallback))
 			if title == "" {
 				title = "Clé " + provider.Name
@@ -1510,7 +1520,7 @@ func providerKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in 
 				return provider, false, err
 			}
 			if back != nil && *back {
-				updated, uerr := promptProviderEndpoint(in, provider)
+				updated, uerr := promptProviderEndpoint(in, provider, "")
 				if uerr != nil {
 					return provider, false, uerr
 				}
@@ -1548,23 +1558,32 @@ func providerKeyStageWithOptions(ctx context.Context, w codebox.SetupWizard, in 
 		}
 		if probe.Incompatible {
 			msg := fmt.Sprintf("La réponse de %s n'est pas un catalogue de modèles compatible OpenAI. Vérifiez l'URL de base (elle doit pointer vers la racine de l'API, par exemple https://api.scaleway.ai/v1). (%s)", provider.Name, probe.Detail)
-			if wizardHuhFn() {
-				notice = msg
-			} else {
-				fmt.Printf("%s\n\n", msg)
+			if provider.Kind != codebox.ProviderOpenAICompatible {
+				if wizardHuhFn() {
+					notice = msg
+				} else {
+					fmt.Printf("%s\n\n", msg)
+				}
+				continue
 			}
-			if provider.Kind == codebox.ProviderOpenAICompatible {
-				updated, uerr := promptProviderEndpoint(in, provider)
-				if uerr != nil {
-					return provider, false, uerr
-				}
-				provider = updated
-				if provider.Kind == codebox.ProviderOpenAICompatible && strings.TrimSpace(provider.CredentialRef) == "" {
-					provider.CredentialRef = codebox.ProviderCredentialRef(provider)
-				}
-				if !wizardHuhFn() {
-					fmt.Println(header(provider, fallback))
-				}
+			// #791: the error shows on the URL screen, and the typed key is
+			// kept unless the corrected URL is on another host.
+			urlNotice := msg
+			if !wizardHuhFn() {
+				fmt.Printf("%s\n\n", msg)
+				urlNotice = ""
+			}
+			updated, uerr := promptProviderEndpoint(in, provider, urlNotice)
+			if uerr != nil {
+				return provider, false, uerr
+			}
+			previousRef := provider.CredentialRef
+			provider = updated
+			provider.CredentialRef = codebox.ProviderCredentialRef(provider)
+			if provider.CredentialRef == previousRef {
+				retryKey = key
+			} else if !wizardHuhFn() {
+				fmt.Println(header(provider, fallback))
 			}
 			continue
 		}

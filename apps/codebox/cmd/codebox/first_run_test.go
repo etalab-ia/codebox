@@ -2104,6 +2104,10 @@ func TestCombinedFirstRunResumeShowsSavedURLAndModifierFixesIt(t *testing.T) {
 	j.Stage = codebox.StageCredential
 	j.CredentialKinds = []string{scalewayRef}
 	j.Platforms = []codebox.SetupPlatform{{Kind: string(codebox.ProviderOpenAICompatible), Name: "Scaleway", BaseURL: scalewayWrongURL, CredentialRef: scalewayRef}}
+	// #793: the run was interrupted in this project.
+	if j.Root, err = filepath.EvalSymlinks(root); err != nil {
+		t.Fatal(err)
+	}
 	if err := codebox.WriteSetupJournal(codebox.DefaultFS, stateDir, j); err != nil {
 		t.Fatal(err)
 	}
@@ -2172,15 +2176,13 @@ func TestCombinedFirstRunUnreachableURLIsAskedAgain(t *testing.T) {
 	if runErr != nil || code != 0 {
 		t.Fatalf("run = %d, %v\n%s", code, runErr, stdout)
 	}
-	if !strings.Contains(stdout, "L'URL "+scalewayWrongURL+" ne répond pas à GET /models") {
-		t.Fatalf("missing unreachable URL message:\n%s", stdout)
-	}
+	// #791: the error shows on the URL screen itself.
 	sawEndpoint := false
 	for _, view := range *forms {
-		sawEndpoint = sawEndpoint || strings.Contains(view, "URL de base")
+		sawEndpoint = sawEndpoint || (strings.Contains(view, "URL de base") && strings.Contains(view, "ne répond pas à GET /models"))
 	}
 	if !sawEndpoint {
-		t.Fatalf("the URL must be asked again, forms=%v", *forms)
+		t.Fatalf("the URL must be asked again with the error on its screen, forms=%v", *forms)
 	}
 	if len(initOpts.Providers) != 1 || initOpts.Providers[0].BaseURL != scalewayRightURL {
 		t.Fatalf("project providers = %+v, want the corrected URL %s", initOpts.Providers, scalewayRightURL)
@@ -2247,7 +2249,7 @@ func TestPromptProviderEndpointEscGoesBackToName(t *testing.T) {
 	}
 	if _, err := promptProviderEndpoint(bufio.NewReader(strings.NewReader("")), codebox.InferenceProvider{
 		Kind: codebox.ProviderOpenAICompatible, Name: "Scaleway", BaseURL: scalewayRightURL,
-	}); err != nil {
+	}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if !checked {
@@ -2337,5 +2339,292 @@ func TestCombinedFirstRunEscOnKeyGoesBackToURL(t *testing.T) {
 	}
 	if _, ok := store.puts[codebox.CredentialKind(scalewayRef)]; !ok || len(store.puts) != 1 {
 		t.Fatalf("%d keys stored, want one under %s", len(store.puts), scalewayRef)
+	}
+}
+
+// #790: "Non" to "Reprendre la configuration de ce poste ?" starts step [1/3]
+// from Albert only, as on a first run. The other known platforms stay listed,
+// unticked, and keep their saved details when ticked again.
+func TestDecliningMachineSetupTicksAlbertOnly(t *testing.T) {
+	clearLaunchChoiceEnv(t)
+	root := initTestProject(t) // answers "Non" to the reuse question
+	_, forms, initOpts := stubCombinedRunEnvironment(t, true)
+	settingsPath, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion: 2,
+		DefaultModel:  "mistral/mistral-large-latest",
+		Providers: []codebox.ProviderSettings{
+			{Kind: codebox.ProviderAlbert},
+			{Kind: codebox.ProviderMistral, CredentialRef: "mistral:api.mistral.ai"},
+			{Kind: codebox.ProviderOpenAICompatible, Name: "Scaleway", BaseURL: "https://api.scaleway.ai/v1", CredentialRef: "openai-compatible:api.scaleway.ai"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	origChoose, origModels, origCatalogue := firstRunChoosePlatformsFn, firstRunChooseModelsFn, setupProviderCatalogueFn
+	t.Cleanup(func() {
+		firstRunChoosePlatformsFn, firstRunChooseModelsFn, setupProviderCatalogueFn = origChoose, origModels, origCatalogue
+	})
+	setupProviderCatalogueFn = func(codebox.InferenceProvider) ([]codebox.CatalogueModel, error) { return nil, nil }
+	var checklist string
+	firstRunChoosePlatformsFn = func(current []codebox.SetupPlatform, in *bufio.Reader, title string) ([]codebox.SetupPlatform, error) {
+		chosen, err := origChoose(current, in, title)
+		checklist = (*forms)[len(*forms)-1]
+		if setupPlatformsContain(chosen, codebox.ProviderMistral) {
+			return chosen, err
+		}
+		// The user also ticks Mistral again.
+		return append(chosen, codebox.SetupPlatform{Kind: string(codebox.ProviderMistral)}), err
+	}
+	firstRunChooseModelsFn = func([]codebox.InferenceProvider, []string, string) ([]string, string, error) {
+		return []string{"albert/deepseek-v4-flash"}, "albert/deepseek-v4-flash", nil
+	}
+	var configured bool
+	stdout := captureStdout(t, func() {
+		configured, _, err = offerProjectInitWithReader(root, parsedArgs{action: "attach"}, bufio.NewReader(strings.NewReader("")), true)
+	})
+	if err != nil || !configured {
+		t.Fatalf("offer = %v, %v\n%s", configured, err, stdout)
+	}
+	ticked := regexp.MustCompile(`✓ (\S+ \S+)`).FindAllStringSubmatch(checklist, -1)
+	if len(ticked) != 1 || ticked[0][1] != "Albert API" {
+		t.Fatalf("ticked = %v, want Albert API only:\n%s", ticked, checklist)
+	}
+	for _, label := range []string{"Mistral AI", "Compatible OpenAI"} {
+		if !strings.Contains(checklist, label) {
+			t.Fatalf("%s must stay listed:\n%s", label, checklist)
+		}
+	}
+	if len(initOpts.Providers) != 2 || initOpts.Providers[1].Kind != codebox.ProviderMistral || initOpts.Providers[1].CredentialRef != "mistral:api.mistral.ai" {
+		t.Fatalf("project providers = %+v, want Albert then Mistral with its saved key", initOpts.Providers)
+	}
+}
+
+// #791: a 404 on /models after the key is typed returns to the URL screen
+// with the error shown there; the corrected URL on the same host is checked
+// with the key already typed, which is not asked again.
+func TestCombinedFirstRunIncompatibleURLShowsErrorOnURLScreenAndKeepsKey(t *testing.T) {
+	root := initTestProject(t)
+	_, forms, initOpts := stubCombinedRunEnvironment(t, false)
+	setupCredentialPresentFn = func(context.Context, codebox.CredentialKind) bool { return false }
+	stubScalewayCatalogue(t)
+	capPlatformSteps(t)
+	stubOfferedModels(t)
+	tty := stdinIsTTYFn
+	stdinIsTTYFn = func() bool { return true }
+	t.Cleanup(func() { stdinIsTTYFn = tty })
+	store := &fakeSetupStore{}
+	var probed []string
+	wizard := newSetupWizardFn
+	t.Cleanup(func() { newSetupWizardFn = wizard })
+	newSetupWizardFn = func(fs codebox.FS, stateDir string, _ bool, _ func(context.Context, string) error, _ func(context.Context) error) codebox.SetupWizard {
+		return codebox.SetupWizard{
+			FS: fs, StateDir: stateDir,
+			Store: func(context.Context) (codebox.SetupStore, error) { return store, nil },
+			ValidateProvider: func(_ context.Context, provider codebox.InferenceProvider, key string) codebox.CredentialProbe {
+				probed = append(probed, provider.BaseURL+" "+key)
+				if provider.BaseURL == scalewayWrongURL {
+					// What the real probe answers to a 404 on /models.
+					return codebox.CredentialProbe{Incompatible: true, Detail: "HTTP 404 : aucune route de modèles à cette URL de base"}
+				}
+				return codebox.CredentialProbe{}
+			},
+		}
+	}
+	keyForms := 0
+	var urlViews []string
+	run := huhRun
+	t.Cleanup(func() { huhRun = run })
+	huhRun = func(form *huh.Form) error {
+		form.Init()
+		_, _ = form.Update(tea.WindowSizeMsg{Width: 400, Height: 60})
+		view := ansi.Strip(form.View())
+		*forms = append(*forms, view)
+		switch {
+		case strings.Contains(view, "Clé Scaleway"):
+			keyForms++
+			if strings.Contains(view, "n'est pas un catalogue") {
+				t.Errorf("the URL error must not wait for the key screen:\n%s", view)
+			}
+			field := form.GetFocusedField()
+			for _, r := range "synthetic-test-key" {
+				field.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+			}
+			field.Blur()
+		case strings.Contains(view, "URL de base"):
+			urlViews = append(urlViews, view)
+			form.NextField()
+			replaceFocusedInput(form, scalewayRightURL)
+		}
+		return nil
+	}
+
+	var code int
+	var runErr error
+	stdout := captureStdout(t, func() {
+		code, runErr = combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	})
+	if runErr != nil || code != 0 {
+		t.Fatalf("run = %d, %v\n%s", code, runErr, stdout)
+	}
+	if len(urlViews) != 1 || !strings.Contains(urlViews[0], "n'est pas un catalogue de modèles compatible OpenAI") || !strings.Contains(urlViews[0], "HTTP 404") {
+		t.Fatalf("want one URL screen showing the 404 error, got %q", urlViews)
+	}
+	if keyForms != 1 {
+		t.Fatalf("key forms = %d, want the key typed once", keyForms)
+	}
+	if want := scalewayWrongURL + " synthetic-test-key," + scalewayRightURL + " synthetic-test-key"; strings.Join(probed, ",") != want {
+		t.Fatalf("probed = %v, want %s", probed, want)
+	}
+	if store.puts[codebox.CredentialKind(scalewayRef)] != "synthetic-test-key" || len(store.puts) != 1 {
+		t.Fatalf("stored = %d keys, want the typed key once under %s", len(store.puts), scalewayRef)
+	}
+	if len(initOpts.Providers) != 1 || initOpts.Providers[0].BaseURL != scalewayRightURL {
+		t.Fatalf("project providers = %+v, want the corrected URL %s", initOpts.Providers, scalewayRightURL)
+	}
+}
+
+// writeInterruptedJournal leaves the journal of a 'codebox init' interrupted
+// in another project (or, with an empty root, by an older version): Mistral
+// was chosen but its key not typed yet, so the entry has no key reference.
+func writeInterruptedJournal(t *testing.T, stateDir, root string) {
+	t.Helper()
+	j, err := codebox.ReadSetupJournal(codebox.DefaultFS, stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.Stage = codebox.StageCredential
+	j.Platforms = []codebox.SetupPlatform{{Kind: string(codebox.ProviderMistral)}}
+	j.Root = root
+	if err := codebox.WriteSetupJournal(codebox.DefaultFS, stateDir, j); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// #793: a journal written by a run interrupted in project A, or by an older
+// version that did not record the project, is never offered in project B.
+func TestCombinedFirstRunDoesNotOfferAnotherProjectsJournal(t *testing.T) {
+	for _, origin := range []string{"another project", "no recorded project"} {
+		t.Run(origin, func(t *testing.T) {
+			root := initTestProject(t)
+			stateDir, forms, initOpts := stubCombinedRunEnvironment(t, true)
+			other := ""
+			if origin == "another project" {
+				other = t.TempDir()
+			}
+			writeInterruptedJournal(t, stateDir, other)
+			var current []codebox.SetupPlatform
+			choose := firstRunChoosePlatformsFn
+			t.Cleanup(func() { firstRunChoosePlatformsFn = choose })
+			firstRunChoosePlatformsFn = func(c []codebox.SetupPlatform, _ *bufio.Reader, _ string) ([]codebox.SetupPlatform, error) {
+				current = c
+				return []codebox.SetupPlatform{{Kind: string(codebox.ProviderAlbert)}}, nil
+			}
+			code, err := combinedFirstRun(initOptions{Root: root, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+			if err != nil || code != 0 {
+				t.Fatalf("run = %d, %v", code, err)
+			}
+			for _, view := range *forms {
+				if strings.Contains(view, "Reprise de la configuration") {
+					t.Fatalf("the other run's journal was offered here:\n%s", view)
+				}
+			}
+			if setupPlatformsContain(current, codebox.ProviderMistral) {
+				t.Fatalf("the checklist started from the other run's platforms: %+v", current)
+			}
+			if len(initOpts.Providers) != 1 || initOpts.Providers[0].Kind != codebox.ProviderAlbert {
+				t.Fatalf("project providers = %+v", initOpts.Providers)
+			}
+		})
+	}
+}
+
+// #793: "Remplacer la configuration ?" → Oui on a Mistral project reuses the
+// saved Mistral key with the #771 line, even when a run interrupted in
+// another project left Mistral in the journal without a key reference.
+func TestCombinedFirstRunReplaceReusesSavedMistralKey(t *testing.T) {
+	root := initTestProject(t)
+	stateDir, forms, initOpts := stubCombinedRunEnvironment(t, true)
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
+		SchemaVersion: 8, Model: "mistral/mistral-large-latest", Models: []string{"mistral/mistral-large-latest"},
+		Providers: []codebox.ProviderSettings{{Kind: codebox.ProviderMistral, CredentialRef: "mistral:api.mistral.ai"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writeInterruptedJournal(t, stateDir, t.TempDir())
+	setupCredentialPresentFn = func(_ context.Context, kind codebox.CredentialKind) bool {
+		return kind == "mistral:api.mistral.ai"
+	}
+	choose, models := firstRunChoosePlatformsFn, firstRunChooseModelsFn
+	t.Cleanup(func() { firstRunChoosePlatformsFn, firstRunChooseModelsFn = choose, models })
+	firstRunChoosePlatformsFn = func(c []codebox.SetupPlatform, _ *bufio.Reader, _ string) ([]codebox.SetupPlatform, error) {
+		return c, nil
+	}
+	firstRunChooseModelsFn = func([]codebox.InferenceProvider, []string, string) ([]string, string, error) {
+		return []string{"mistral/mistral-large-latest"}, "mistral/mistral-large-latest", nil
+	}
+	var code int
+	var err error
+	stdout := captureStdout(t, func() {
+		code, err = combinedFirstRun(initOptions{Root: root, Replace: true, Set: map[string]bool{"root": true}}, bufio.NewReader(strings.NewReader("")))
+	})
+	if err != nil || code != 0 {
+		t.Fatalf("replace run = %d, %v\n%s", code, err, stdout)
+	}
+	for _, view := range *forms {
+		if strings.Contains(view, "Clé Mistral AI") {
+			t.Fatalf("the saved Mistral key was asked again:\n%s", view)
+		}
+	}
+	if !strings.Contains(stdout, "Clé Mistral AI déjà enregistrée sur ce poste : réutilisée.") {
+		t.Fatalf("missing the #771 reuse line:\n%s", stdout)
+	}
+	if len(initOpts.Providers) != 1 || initOpts.Providers[0].CredentialRef != "mistral:api.mistral.ai" {
+		t.Fatalf("project providers = %+v", initOpts.Providers)
+	}
+}
+
+// #793: replacing a Mistral project with Albert checks the model with the
+// machine's Albert platform, saved before the new manifest is written,
+// instead of warning that no Albert credential can read the catalogue.
+func TestCatalogueKeyUsesMachineAlbertWhenReplacingAMistralProject(t *testing.T) {
+	setupTestEnv(t)
+	root := initTestProject(t)
+	if err := codebox.WriteProjectManifest(codebox.DefaultFS, codebox.ProjectManifestPath(root), codebox.ProjectManifest{
+		SchemaVersion: 8,
+		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderMistral, CredentialRef: "mistral:api.mistral.ai"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	settingsPath, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion: 2,
+		Providers: []codebox.ProviderSettings{
+			{Kind: codebox.ProviderMistral, CredentialRef: "mistral:api.mistral.ai"},
+			{Kind: codebox.ProviderAlbert},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	provider, err := albertProviderForCatalogueAt(root)
+	if err != nil || provider.Kind != codebox.ProviderAlbert {
+		t.Fatalf("catalogue platform = %+v, %v; want the machine's Albert", provider, err)
+	}
+
+	// The same plumbing still refuses when no Albert platform exists at all.
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion: 2,
+		Providers:     []codebox.ProviderSettings{{Kind: codebox.ProviderMistral, CredentialRef: "mistral:api.mistral.ai"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := albertProviderForCatalogueAt(root); err == nil {
+		t.Fatal("no Albert platform anywhere must still be reported")
 	}
 }

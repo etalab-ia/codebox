@@ -26,20 +26,38 @@ func resolveProviderKeyForCatalogueAt(projectRoot string, provider codebox.Infer
 // effective providers before resolving its credential. This preserves the
 // provider-level reference when no legacy top-level reference exists.
 func resolveAlbertProviderKeyForCatalogueAt(projectRoot string) (string, error) {
-	settings, err := resolveProviderSettingsAt(projectRoot)
+	provider, err := albertProviderForCatalogueAt(projectRoot)
 	if err != nil {
 		return "", err
 	}
-	providers, err := codebox.ResolveProviders(settings)
+	return resolveProviderKeyForCatalogueAt(projectRoot, provider)
+}
+
+// albertProviderForCatalogueAt picks the Albert platform whose key reads the
+// catalogue. When 'codebox init' replaces a project that had no Albert
+// platform (#793), the manifest on disk is still the old one: the machine
+// settings, already updated with the platforms being configured, name it.
+func albertProviderForCatalogueAt(projectRoot string) (codebox.InferenceProvider, error) {
+	project, err := resolveProviderSettingsAt(projectRoot)
 	if err != nil {
-		return "", err
+		return codebox.InferenceProvider{}, err
 	}
-	for _, provider := range providers {
-		if provider.Kind == codebox.ProviderAlbert {
-			return resolveProviderKeyForCatalogueAt(projectRoot, provider)
+	machine, err := resolveProviderSettings()
+	if err != nil {
+		return codebox.InferenceProvider{}, err
+	}
+	for _, settings := range [][]codebox.ProviderSettings{project, machine} {
+		providers, err := codebox.ResolveProviders(settings)
+		if err != nil {
+			return codebox.InferenceProvider{}, err
+		}
+		for _, provider := range providers {
+			if provider.Kind == codebox.ProviderAlbert {
+				return provider, nil
+			}
 		}
 	}
-	return "", fmt.Errorf("aucune plateforme Albert configurée pour ce projet")
+	return codebox.InferenceProvider{}, fmt.Errorf("aucune plateforme Albert configurée pour ce projet")
 }
 
 // resolveAlbertKeyForCatalogue obtains a key for the catalogue request via

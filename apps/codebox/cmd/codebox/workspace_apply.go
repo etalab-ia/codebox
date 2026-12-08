@@ -62,7 +62,7 @@ func runWorkspaceApply(rt *codebox.MicrosandboxRuntime, sourceDir, instance stri
 
 	selected := applicable
 	if !applyAll && exitIsTTYFn() {
-		choice, err := workspaceApplyChoiceFn()
+		choice, err := askWorkspaceApplyChoice()
 		if err != nil {
 			// An aborted question applies nothing; the changes stay in the
 			// isolated machine and the command can be run again.
@@ -187,9 +187,31 @@ func guestChangeCounts(c codebox.GuestChange) string {
 	return fmt.Sprintf("+%d −%d", c.Additions, c.Deletions)
 }
 
+// askWorkspaceApplyChoice asks the apply menu and names the answer: huh
+// erases a submitted form, and the line shows that a choice was made (#789).
+func askWorkspaceApplyChoice() (string, error) {
+	choice, err := workspaceApplyChoiceFn()
+	if err == nil {
+		fmt.Printf("\nChoix : %s.\n", workspaceApplyChoiceLabels[choice])
+	}
+	return choice, err
+}
+
+// workspaceApplyChoiceLabels names each answer of the apply menu.
+var workspaceApplyChoiceLabels = map[string]string{
+	"all":    "Appliquer tout",
+	"detail": "Voir le détail",
+	"none":   "Ne rien appliquer",
+}
+
 // workspaceApplyChoiceFn asks the main question of the apply screen. It is a
-// var so tests can drive the flow without a terminal.
+// var so tests can drive the flow without a terminal. Input already pending on
+// the terminal is dropped first: a stray Enter would otherwise pick the
+// default "Appliquer tout" before the menu is even drawn (#789).
 var workspaceApplyChoiceFn = func() (string, error) {
+	if isTTY() {
+		discardPendingInput(os.Stdin)
+	}
 	choice := "all"
 	err := huhRun(huh.NewForm(huh.NewGroup(
 		huh.NewSelect[string]().

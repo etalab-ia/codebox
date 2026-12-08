@@ -1886,6 +1886,12 @@ func (m *MicrosandboxRuntime) rejectRecreationOnlyStates(ctx context.Context, bi
 // the OpenCode backend, so the user can run a workspace command before any
 // destructive recreate.
 func (m *MicrosandboxRuntime) Recover(ctx context.Context) error {
+	return m.bootForRecovery(ctx, true)
+}
+
+// bootForRecovery is Recover; announce prints its detailed progress lines,
+// which the workspace delivery path replaces with one plain line (#789).
+func (m *MicrosandboxRuntime) bootForRecovery(ctx context.Context, announce bool) error {
 	sandbox, exists, err := m.Client.Lookup(ctx, m.InstanceName())
 	if err != nil {
 		return fmt.Errorf("impossible de rechercher %s pour la récupérer : %w", m.InstanceName(), err)
@@ -1903,7 +1909,9 @@ func (m *MicrosandboxRuntime) Recover(ctx context.Context) error {
 		return err
 	}
 	if sandbox.Status != "running" {
-		m.say("Démarrage de %s avec son script de démarrage enregistré...", m.InstanceName())
+		if announce {
+			m.say("Démarrage de %s avec son script de démarrage enregistré...", m.InstanceName())
+		}
 		// Booting a stopped sandbox re-runs its persisted start script, whose
 		// env-reference secret registrations resolve from this process's
 		// environment at boot. Publish the resolved transport variables for
@@ -1924,7 +1932,9 @@ func (m *MicrosandboxRuntime) Recover(ctx context.Context) error {
 			return err
 		}
 	}
-	m.say("En attente d'un shell utilisable dans la sandbox %s...", m.InstanceName())
+	if announce {
+		m.say("En attente d'un shell utilisable dans la sandbox %s...", m.InstanceName())
+	}
 	if err := m.waitForGuestShell(ctx); err != nil {
 		return err
 	}
@@ -1932,11 +1942,11 @@ func (m *MicrosandboxRuntime) Recover(ctx context.Context) error {
 }
 
 // BootStoppedForDelivery lets 'codebox workspace apply' and 'workspace export'
-// reach the guest of a stopped sandbox (#762): it boots it through Recover and
-// returns a restore func that stops it again, so the command leaves the
-// sandbox as it found it. A running or missing sandbox is left untouched and
-// restore is a no-op. Restore also stops a sandbox whose boot failed after it
-// came up.
+// reach the guest of a stopped sandbox (#762): it boots it through Recover,
+// announced by one plain line (#789), and returns a restore func that stops it
+// again, so the command leaves the sandbox as it found it. A running or
+// missing sandbox is left untouched and restore is a no-op. Restore also stops
+// a sandbox whose boot failed after it came up.
 func (m *MicrosandboxRuntime) BootStoppedForDelivery(ctx context.Context) (restore func() error, err error) {
 	restore = func() error { return nil }
 	sandbox, exists, err := m.Client.Lookup(ctx, m.InstanceName())
@@ -1950,7 +1960,8 @@ func (m *MicrosandboxRuntime) BootStoppedForDelivery(ctx context.Context) (resto
 		}
 		return m.Stop(ctx)
 	}
-	return restore, m.Recover(ctx)
+	m.say("Démarrage de la sandbox…")
+	return restore, m.bootForRecovery(ctx, false)
 }
 
 // resolveRecoveryBindings resolves the credentials the recovery boot will

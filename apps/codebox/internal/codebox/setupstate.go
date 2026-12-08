@@ -72,6 +72,25 @@ type SetupJournal struct {
 	// resume could confuse an interruption with an explicit choice and restore
 	// a previously saved model set.
 	ModelChosen bool `json:"modelChosen,omitempty"`
+	// Root is the project root whose 'codebox init' wrote the platform and
+	// model choices (#793). Empty for 'codebox setup' and older journals.
+	Root string `json:"root,omitempty"`
+}
+
+// ForProject returns the journal as seen by 'codebox init' in root (#793):
+// the platform and model choices of a run interrupted in another project,
+// or recorded without a project (older journals, 'codebox setup'), are
+// dropped so they are never offered here. Machine-wide progress (preflight,
+// stored key references, store kind, GitHub, identity) is kept.
+func (j SetupJournal) ForProject(root string) SetupJournal {
+	if j.Root != root {
+		j.Platforms = nil
+		j.DefaultModel = ""
+		j.Models = nil
+		j.ModelChosen = false
+	}
+	j.Root = root
+	return j
 }
 
 // SetupPlatform is the journal form of one chosen inference platform.

@@ -95,8 +95,8 @@ func TestE2EPipedInstallAlreadyConfiguredPreservesSetup(t *testing.T) {
 // codebox.
 func TestE2EPipedInstallFirstRunAndPostSetupFailure(t *testing.T) {
 	env := newJourneyEnv(t)
-	seedResumableSetupJournal(t, env)
 	project := initGitProject(t, filepath.Join(env.root, "mon-projet"))
+	seedResumableSetupJournal(t, env, project)
 	fakeBin := makeFakeCurlBin(t, env.root, builtCodeboxBin)
 
 	session := startPipedInstallerPTY(t, env, project, fakeBin)
@@ -452,8 +452,14 @@ func seedCompletedMachine(t *testing.T, env journeyEnv) {
 // interrupted first-run setup. Before launch, `codebox setup --check-complete`
 // exits 1 so `install.sh` launches bare `codebox`; completing the three-step first run
 // removes the journal so `setup --check-complete` exits 0 afterward.
-func seedResumableSetupJournal(t *testing.T, env journeyEnv) {
+// seedResumableSetupJournal leaves a run interrupted in project: a journal
+// is only offered in the project that wrote it (#793).
+func seedResumableSetupJournal(t *testing.T, env journeyEnv, project string) {
 	t.Helper()
+	root, err := filepath.EvalSymlinks(project)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, builtCodeboxBin, "auth", "add", "albert", "--stdin", "--fallback")
@@ -473,6 +479,7 @@ func seedResumableSetupJournal(t *testing.T, env journeyEnv) {
 		StoreKind:       "file",
 		GitName:         "Test User",
 		GitEmail:        "test@example.gouv.fr",
+		Root:            root,
 	}
 	if err := codebox.WriteSetupJournal(codebox.DefaultFS, stateDir, journal); err != nil {
 		t.Fatalf("write setup journal: %v", err)
