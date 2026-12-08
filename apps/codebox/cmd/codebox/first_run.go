@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
@@ -41,6 +42,15 @@ func combinedFirstRun(opts initOptions, in *bufio.Reader) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	journalRoot, err := filepath.Abs(opts.Root)
+	if err != nil {
+		return 1, err
+	}
+	// One project root, however it was spelled (#793).
+	if resolved, err := filepath.EvalSymlinks(journalRoot); err == nil {
+		journalRoot = resolved
+	}
+	j = j.ForProject(journalRoot)
 	completed, err := setupCompletedFn()
 	if err != nil {
 		return 1, err
