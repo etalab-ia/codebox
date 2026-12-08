@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.1.2](https://github.com/etalab-ia/codebox/compare/codebox-v1.1.1...codebox-v1.1.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* **cli:** ignore stray y/n keys on the recreate question ([7ecff05](https://github.com/etalab-ia/codebox/commit/7ecff0526e03098b7a946ac086855726c1d905a6))
+* **cli:** ignore stray y/n keys on the recreate question ([c8966e6](https://github.com/etalab-ia/codebox/commit/c8966e6775f25d54d43e4b55668d08f6b08843b8)), closes [#765](https://github.com/etalab-ia/codebox/issues/765)
+* **init:** scope the setup journal to its project and reuse saved keys on replace ([5c70746](https://github.com/etalab-ia/codebox/commit/5c7074633e69e3fd7d7b9db6cafc3234401b3dc3))
+* **init:** scope the setup journal to its project and reuse saved keys on replace ([31ae268](https://github.com/etalab-ia/codebox/commit/31ae26879e04e31abb912a53427e3a29324890d4)), closes [#793](https://github.com/etalab-ia/codebox/issues/793)
+* **reconcile:** name the platform, agent and browser behind a recreation ([6040934](https://github.com/etalab-ia/codebox/commit/6040934de842ccc8404ac8b78493c7a88068d867))
+* **reconcile:** name the platform, agent and browser behind a recreation ([6eb75ed](https://github.com/etalab-ia/codebox/commit/6eb75edf8e19f75b06d2352a4de584253b339b74)), closes [#794](https://github.com/etalab-ia/codebox/issues/794)
+* **wizard:** show a platform URL error on the URL screen and keep the key ([633642f](https://github.com/etalab-ia/codebox/commit/633642fc71b421c7189bc43ded9f41191c71b694))
+* **wizard:** show a platform URL error on the URL screen and keep the key ([f8bbff1](https://github.com/etalab-ia/codebox/commit/f8bbff1210b399a1ca7a1766f859009d2938f26f)), closes [#791](https://github.com/etalab-ia/codebox/issues/791)
+* **wizard:** show every filter match after scrolling a long model list ([b4b0a5a](https://github.com/etalab-ia/codebox/commit/b4b0a5afedef48ab980ceb2391892f0753077992))
+* **wizard:** show every filter match after scrolling a long model list ([92c77f1](https://github.com/etalab-ia/codebox/commit/92c77f18ec268efee97f29eceb4fdfb9a12bb840)), closes [#792](https://github.com/etalab-ia/codebox/issues/792)
+* **wizard:** start from Albert only when the user declines the previous setup ([1271519](https://github.com/etalab-ia/codebox/commit/1271519a4afc8f7d2f9309b0317af2d30cca8aa0))
+* **wizard:** start from Albert only when the user declines the previous setup ([c570962](https://github.com/etalab-ia/codebox/commit/c5709624c38ae23ad90acf11cb024c0084d67e3e)), closes [#790](https://github.com/etalab-ia/codebox/issues/790)
+* **workspace:** keep the review menu when apply starts the sandbox ([b654eb5](https://github.com/etalab-ia/codebox/commit/b654eb5b34e010ca57bdf6c620a503dc25daf74c))
+* **workspace:** keep the review menu when apply starts the sandbox ([adafc2e](https://github.com/etalab-ia/codebox/commit/adafc2e3f289930f36804bfdf54c439c715a846a)), closes [#789](https://github.com/etalab-ia/codebox/issues/789)
+
 ## [1.1.1](https://github.com/etalab-ia/codebox/compare/codebox-v1.1.0...codebox-v1.1.1) (2026-12-08)
 
 
