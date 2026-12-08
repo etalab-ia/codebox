@@ -2075,3 +2075,28 @@ func TestBootStoppedForDeliveryLeavesRunningSandboxRunning(t *testing.T) {
 		t.Fatalf("sandbox status = %q, want it still running", client.status)
 	}
 }
+
+// TestBootStoppedForDeliveryAnnouncesOnePlainLine pins #789: booting a
+// stopped sandbox for apply/export prints one plain line, not Recover's
+// detailed start and shell-wait lines.
+func TestBootStoppedForDeliveryAnnouncesOnePlainLine(t *testing.T) {
+	client := sealedFakeMSB()
+	client.lifecycle = true
+	client.status = "stopped"
+	m := newTestMicrosandbox(t, client)
+
+	var restore func() error
+	out := captureStdout(t, func() {
+		var err error
+		restore, err = m.BootStoppedForDelivery(context.Background())
+		if err != nil {
+			t.Errorf("BootStoppedForDelivery: %v", err)
+		}
+	})
+	if err := restore(); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if strings.TrimSpace(out) != "Démarrage de la sandbox…" {
+		t.Fatalf("boot output = %q, want the single line %q", out, "Démarrage de la sandbox…")
+	}
+}
