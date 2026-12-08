@@ -2339,3 +2339,64 @@ func TestCombinedFirstRunEscOnKeyGoesBackToURL(t *testing.T) {
 		t.Fatalf("%d keys stored, want one under %s", len(store.puts), scalewayRef)
 	}
 }
+
+// #790: "Non" to "Reprendre la configuration de ce poste ?" starts step [1/3]
+// from Albert only, as on a first run. The other known platforms stay listed,
+// unticked, and keep their saved details when ticked again.
+func TestDecliningMachineSetupTicksAlbertOnly(t *testing.T) {
+	clearLaunchChoiceEnv(t)
+	root := initTestProject(t) // answers "Non" to the reuse question
+	_, forms, initOpts := stubCombinedRunEnvironment(t, true)
+	settingsPath, err := codebox.UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := codebox.WriteUserSettings(codebox.DefaultFS, settingsPath, codebox.UserSettings{
+		SchemaVersion: 2,
+		DefaultModel:  "mistral/mistral-large-latest",
+		Providers: []codebox.ProviderSettings{
+			{Kind: codebox.ProviderAlbert},
+			{Kind: codebox.ProviderMistral, CredentialRef: "mistral:api.mistral.ai"},
+			{Kind: codebox.ProviderOpenAICompatible, Name: "Scaleway", BaseURL: "https://api.scaleway.ai/v1", CredentialRef: "openai-compatible:api.scaleway.ai"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	origChoose, origModels, origCatalogue := firstRunChoosePlatformsFn, firstRunChooseModelsFn, setupProviderCatalogueFn
+	t.Cleanup(func() {
+		firstRunChoosePlatformsFn, firstRunChooseModelsFn, setupProviderCatalogueFn = origChoose, origModels, origCatalogue
+	})
+	setupProviderCatalogueFn = func(codebox.InferenceProvider) ([]codebox.CatalogueModel, error) { return nil, nil }
+	var checklist string
+	firstRunChoosePlatformsFn = func(current []codebox.SetupPlatform, in *bufio.Reader, title string) ([]codebox.SetupPlatform, error) {
+		chosen, err := origChoose(current, in, title)
+		checklist = (*forms)[len(*forms)-1]
+		if setupPlatformsContain(chosen, codebox.ProviderMistral) {
+			return chosen, err
+		}
+		// The user also ticks Mistral again.
+		return append(chosen, codebox.SetupPlatform{Kind: string(codebox.ProviderMistral)}), err
+	}
+	firstRunChooseModelsFn = func([]codebox.InferenceProvider, []string, string) ([]string, string, error) {
+		return []string{"albert/deepseek-v4-flash"}, "albert/deepseek-v4-flash", nil
+	}
+	var configured bool
+	stdout := captureStdout(t, func() {
+		configured, _, err = offerProjectInitWithReader(root, parsedArgs{action: "attach"}, bufio.NewReader(strings.NewReader("")), true)
+	})
+	if err != nil || !configured {
+		t.Fatalf("offer = %v, %v\n%s", configured, err, stdout)
+	}
+	ticked := regexp.MustCompile(`✓ (\S+ \S+)`).FindAllStringSubmatch(checklist, -1)
+	if len(ticked) != 1 || ticked[0][1] != "Albert API" {
+		t.Fatalf("ticked = %v, want Albert API only:\n%s", ticked, checklist)
+	}
+	for _, label := range []string{"Mistral AI", "Compatible OpenAI"} {
+		if !strings.Contains(checklist, label) {
+			t.Fatalf("%s must stay listed:\n%s", label, checklist)
+		}
+	}
+	if len(initOpts.Providers) != 2 || initOpts.Providers[1].Kind != codebox.ProviderMistral || initOpts.Providers[1].CredentialRef != "mistral:api.mistral.ai" {
+		t.Fatalf("project providers = %+v, want Albert then Mistral with its saved key", initOpts.Providers)
+	}
+}
