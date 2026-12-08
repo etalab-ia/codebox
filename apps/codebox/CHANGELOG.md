@@ -1,5 +1,43 @@
 # Changelog
 
+## [1.1.1](https://github.com/etalab-ia/codebox/compare/codebox-v1.1.0...codebox-v1.1.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **browser:** ship python3 in the browser guest image ([24e455a](https://github.com/etalab-ia/codebox/commit/24e455a055865fb1b3395f5ae8fd7430450c67ef))
+* **browser:** ship python3 in the browser guest image ([1ffbbf2](https://github.com/etalab-ia/codebox/commit/1ffbbf25c0eb1e10dc86d2c84329dcb25a4b364b))
+* **cli:** ask before recreating the sandbox on every path ([b5eb6f2](https://github.com/etalab-ia/codebox/commit/b5eb6f278c804736f6d63e1c30770a307da75cb9))
+* **cli:** ask before recreating the sandbox on every path ([5f11586](https://github.com/etalab-ia/codebox/commit/5f11586bb370affa2baae079d374c59e32fccdf0))
+* **cli:** print the ready lines once after a sandbox recreation ([c8f70ca](https://github.com/etalab-ia/codebox/commit/c8f70ca4ca51ef296dee379dd9872c2b722e5614))
+* **cli:** print the ready lines once after a sandbox recreation ([d1a4351](https://github.com/etalab-ia/codebox/commit/d1a4351f7085bd4d4d4073fa486425b28a0719e0))
+* **cli:** remove the instance state on codebox clean, GitHub consent included ([fd6f40a](https://github.com/etalab-ia/codebox/commit/fd6f40aca10b19cf6de39fc612ce2d0d7923d687))
+* **cli:** remove the instance state on codebox clean, GitHub consent included ([3e1947d](https://github.com/etalab-ia/codebox/commit/3e1947d9bd4c44fe10f0738489a690458156dcc3))
+* **init:** refuse a --model from a provider that is not configured ([26364a3](https://github.com/etalab-ia/codebox/commit/26364a31e9cb9bf8d561f76954683e4b847a8a4a))
+* **init:** refuse a --model from a provider that is not configured ([b31307f](https://github.com/etalab-ia/codebox/commit/b31307ffad510d977faae37e71199a4d7ec4d79a))
+* **install:** use the same progress bar as the sandbox download ([88c9a20](https://github.com/etalab-ia/codebox/commit/88c9a2057053ffcefbf784091804e966682c6734))
+* **install:** use the same progress bar as the sandbox download ([3511f53](https://github.com/etalab-ia/codebox/commit/3511f532ccb820726055fc4d8a02f6da8f13a03c))
+* **pi:** ship fd in the Pi guest image instead of downloading it ([beaf109](https://github.com/etalab-ia/codebox/commit/beaf1091380bdd05fa9b43a3e7dcd02d7030720a))
+* **pi:** ship fd in the Pi guest image instead of downloading it ([a1c41ea](https://github.com/etalab-ia/codebox/commit/a1c41eaa627fbae902414586c05765248dd06116))
+* **providers:** use the native Mistral connector in OpenCode and Pi ([87ab770](https://github.com/etalab-ia/codebox/commit/87ab770db5c83997a867f2effc64b4770037f504))
+* **providers:** use the native Mistral connector in OpenCode and Pi ([5f84554](https://github.com/etalab-ia/codebox/commit/5f84554023f67817adf1e42807205a1e69dacee1))
+* **test:** keep Go tests out of the real ~/.local/state/codebox ([8d97795](https://github.com/etalab-ia/codebox/commit/8d97795f073156e34b1088ea24d0cbaa9e1289eb))
+* **test:** keep Go tests out of the real ~/.local/state/codebox ([4846848](https://github.com/etalab-ia/codebox/commit/4846848636909001ea4e0123b0e95c49dc4c87e1))
+* **wizard:** let the user see and fix a platform URL in step [1/3] ([83dcfec](https://github.com/etalab-ia/codebox/commit/83dcfec59d6fb9abba9278e8cc69251a29e477bd))
+* **wizard:** let the user see and fix a platform URL in step [1/3] ([c44b718](https://github.com/etalab-ia/codebox/commit/c44b71849511bddc15305dfc719e068d838c59ba))
+* **wizard:** list every chat model the platform returns and let the user pick ([9ee6cfd](https://github.com/etalab-ia/codebox/commit/9ee6cfd1deaeaa0ce413948e76a4663d7836f9d0))
+* **wizard:** list every chat model the platform returns and let the user pick ([e968e05](https://github.com/etalab-ia/codebox/commit/e968e05625c6fce07d8942978061a3bebc90c83d))
+* **wizard:** say when a saved key is reused and what 'previous setup' covers ([9f58f92](https://github.com/etalab-ia/codebox/commit/9f58f92b5d136ab630312511b1cc077ac5c75717))
+* **wizard:** say when a saved key is reused and what 'previous setup' covers ([a2fc35b](https://github.com/etalab-ia/codebox/commit/a2fc35b42d7e3285ae1b23d711d158ac7cfdc1ca))
+* **workspace:** start a stopped sandbox for workspace apply and export ([16acf20](https://github.com/etalab-ia/codebox/commit/16acf200568ea77e783b889b544bf79a364e34e1))
+* **workspace:** start a stopped sandbox for workspace apply and export ([878d9cd](https://github.com/etalab-ia/codebox/commit/878d9cdc83fae5d29a52de7eb0c916b7d36e7694))
+
+
+### Miscellaneous Chores
+
+* **guest:** pin the rebuilt guest images with fd, ripgrep and python3 ([5566def](https://github.com/etalab-ia/codebox/commit/5566defb019a5b440f24e2fa930b897ad0c1a3dd))
+* **guest:** pin the rebuilt guest images with fd, ripgrep and python3 ([519a9a0](https://github.com/etalab-ia/codebox/commit/519a9a02de96cae615625585b71a60974a4262a1))
+
 ## [1.1.0](https://github.com/etalab-ia/codebox/compare/codebox-v1.0.0...codebox-v1.1.0) (2026-12-07)
 
 
