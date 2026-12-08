@@ -1033,7 +1033,7 @@ func TestReconcileNamesExactCreationFixedCauses(t *testing.T) {
 		for _, want := range []string{
 			"mode d'isolation a changé (full -> backend)",
 			"image de la sandbox a changé",
-			"agent a changé (opencode -> pi)",
+			"agent a changé (OpenCode -> Pi)",
 			"serveur de modèles local (port 11434) a été retiré",
 			"nombre de CPU a changé (2 -> 4)",
 			"mémoire de la sandbox a changé (4096 Mo -> 8192 Mo)",
@@ -1058,9 +1058,33 @@ func TestReconcileNamesExactCreationFixedCauses(t *testing.T) {
 			Harness:      HarnessPi,
 		}
 		reasons := creationFixedReasons(applied, desired)
-		want := []string{"l'agent a changé (opencode -> pi)"}
+		want := []string{"l'agent a changé (OpenCode -> Pi)"}
 		if len(reasons) != 1 || reasons[0] != want[0] {
 			t.Fatalf("reasons = %q, want exactly %q", reasons, want)
+		}
+	})
+
+	t.Run("agent and browser changes are both named", func(t *testing.T) {
+		// #794: pi -> opencode --browser named only the agent.
+		applied := &InstanceState{
+			Isolation:    string(IsolationFull),
+			Image:        "img-base",
+			GuestProfile: "pi-prep:abc",
+			Harness:      string(HarnessPi),
+		}
+		desired := DesiredState{
+			Isolation:    IsolationFull,
+			Image:        "img-browser",
+			GuestProfile: browserGuestProfileRevision(),
+			Harness:      HarnessOpenCode,
+		}
+		reasons := creationFixedReasons(applied, desired)
+		want := []string{"l'agent a changé (Pi -> OpenCode)", "le navigateur de test a été activé"}
+		if strings.Join(reasons, "\n") != strings.Join(want, "\n") {
+			t.Fatalf("reasons = %q, want %q", reasons, want)
+		}
+		if got := formatCreationFixedReasons(reasons); got != "l'agent a changé (Pi -> OpenCode) ; le navigateur de test a été activé" {
+			t.Fatalf("formatted cause = %q", got)
 		}
 	})
 

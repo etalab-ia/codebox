@@ -85,7 +85,9 @@ un écran d'accueil puis trois étapes : `[1/3]` provider et clé, `[2/3]` modè
 (les cinq modèles Albert recommandés sont cochés par défaut, avec DeepSeek V4
 Flash comme modèle principal) ; les clés déjà enregistrées sur le poste sont
 réutilisées sans être resaisies, et une ligne le signale (« Clé Mistral AI déjà
-enregistrée sur ce poste : réutilisée. »). Sur un poste déjà configuré, un
+enregistrée sur ce poste : réutilisée. »), y compris une clé restée dans le
+trousseau après un effacement de l'état local, si elle est enregistrée pour
+cette plateforme et cet hôte exactement. Sur un poste déjà configuré, un
 nouveau projet propose d'abord « Reprendre la configuration de ce poste ? »
 (plateformes connues sur ce poste, skills du dernier projet) ; « Non » ouvre
 les trois étapes. Aucune skill ni aucun MCP n'est

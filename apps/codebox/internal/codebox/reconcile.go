@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -177,6 +178,10 @@ type InstanceState struct {
 	// predating #552.
 	NetworkMode                string   `json:"networkMode,omitempty"`
 	NetworkAllowedDestinations []string `json:"networkAllowedDestinations,omitempty"`
+	// Platforms names the model platforms the instance was applied with, so a
+	// recreation caused by a platform change can say "Mistral AI -> Albert API"
+	// (#794). Display only: it is not part of ConfigRevision.
+	Platforms []string `json:"platforms,omitempty"`
 	// ConfigRevision is the hash of the non-secret desired config that was
 	// applied. Identical revision + healthy guest = no-op.
 	ConfigRevision string `json:"configRevision"`
@@ -233,6 +238,11 @@ type DesiredState struct {
 	// allowed at creation requires recreating the sandbox.
 	NetworkMode                NetworkMode
 	NetworkAllowedDestinations []string
+	// Platforms names the configured model platforms, and PlatformHosts maps
+	// each platform host to its name (#794). Display only, outside
+	// ConfigRevision.
+	Platforms     []string
+	PlatformHosts map[string]string
 	// CredentialRev is the hash of the desired binding-set descriptor (P09).
 	CredentialRev string
 	// CredentialGeneration is the non-secret rotation marker of the stored
@@ -397,10 +407,7 @@ func formatCreationFixedReasons(reasons []string) string {
 	if len(reasons) == 0 {
 		return "le niveau d'isolation, l'image, le profil de la sandbox, l'agent, le port du serveur de modèles local, la provenance du workspace, la taille de la sandbox ou les ports publiés Microsandbox ont changé ; ces éléments sont fixés à la création"
 	}
-	if len(reasons) == 1 {
-		return reasons[0] + " (élément fixé à la création)"
-	}
-	return strings.Join(reasons, " ; ") + " (éléments fixés à la création)"
+	return strings.Join(reasons, " ; ")
 }
 
 // ErrRecreateNeeded is the typed refusal returned when a change classifies
@@ -737,6 +744,7 @@ func (m *MicrosandboxRuntime) desiredState(resolved bool, bindings []resolvedBin
 		NetworkAllowedDestinations: netAllowed,
 		MCPConnectors:              append([]string(nil), m.OpenCodeOverlay.MCPConnectors...),
 	}
+	d.Platforms, d.PlatformHosts = platformNames(m.cfg.Providers)
 	if m.cfg.Isolation == IsolationFull {
 		d.StatusBarDigest = statusBarDigest(m.cfg.EffectiveHarness(), m.cfg)
 	}
@@ -793,6 +801,7 @@ func (d DesiredState) toState() InstanceState {
 		LocalModelPort:             d.LocalModelPort,
 		NetworkMode:                string(d.NetworkMode),
 		NetworkAllowedDestinations: append([]string(nil), d.NetworkAllowedDestinations...),
+		Platforms:                  append([]string(nil), d.Platforms...),
 		ConfigRevision:             d.ConfigRevision(),
 		GitHubOrigin:               d.GitHubOrigin,
 		CredentialRev:              d.CredentialRev,
@@ -851,9 +860,9 @@ func creationFixedReasons(applied *InstanceState, desired DesiredState) []string
 		reasons = append(reasons, "le profil de la sandbox a changé (mise à jour de codebox, de Pi ou du navigateur)")
 	}
 	if prevHarness := appliedHarness(applied.Harness); prevHarness != desired.Harness {
-		reasons = append(reasons, fmt.Sprintf("l'agent a changé (%s -> %s)", prevHarness, desired.Harness))
+		reasons = append(reasons, fmt.Sprintf("l'agent a changé (%s -> %s)", prevHarness.DisplayName(), desired.Harness.DisplayName()))
 	}
-	if browserChanged && !harnessChanged {
+	if browserChanged {
 		if nextKind == "browser" {
 			reasons = append(reasons, "le navigateur de test a été activé")
 		} else {
@@ -896,9 +905,103 @@ func networkPolicyCreationFixedReasons(applied *InstanceState, desired DesiredSt
 		return []string{fmt.Sprintf("le mode réseau de la sandbox a changé (%s -> %s)", applied.NetworkMode, desiredMode)}
 	}
 	if desiredMode != NetworkModeOpen && hasAddedDestinations(applied.NetworkAllowedDestinations, desired.NetworkAllowedDestinations) {
-		return []string{"une nouvelle destination réseau autorisée a été ajoutée à la sandbox"}
+		return addedDestinationReasons(applied, desired)
 	}
 	return nil
+}
+
+// addedDestinationReasons names the user-level change behind new allowed
+// destinations (#794): a platform change first, then the network detail only
+// for destinations no platform explains.
+func addedDestinationReasons(applied *InstanceState, desired DesiredState) []string {
+	var added, removed []string
+	other := false
+	for _, host := range destinationHosts(desired.NetworkAllowedDestinations, applied.NetworkAllowedDestinations) {
+		if name, ok := desired.PlatformHosts[host]; ok {
+			added = appendUnique(added, name)
+		} else {
+			other = true
+		}
+	}
+	if len(applied.Platforms) > 0 {
+		for _, name := range applied.Platforms {
+			if !slices.Contains(desired.Platforms, name) {
+				removed = appendUnique(removed, name)
+			}
+		}
+	} else {
+		// State written before #794 records no platform names: name the
+		// built-in platforms whose host is no longer allowed.
+		for _, host := range destinationHosts(applied.NetworkAllowedDestinations, desired.NetworkAllowedDestinations) {
+			if name, ok := builtinPlatformHosts()[host]; ok {
+				removed = appendUnique(removed, name)
+			}
+		}
+	}
+	var reasons []string
+	switch {
+	case len(added) > 0 && len(removed) > 0:
+		reasons = append(reasons, fmt.Sprintf("la plateforme de modèles a changé (%s -> %s)", strings.Join(removed, ", "), strings.Join(added, ", ")))
+	case len(added) == 1:
+		reasons = append(reasons, fmt.Sprintf("la plateforme de modèles %s a été ajoutée", added[0]))
+	case len(added) > 1:
+		reasons = append(reasons, fmt.Sprintf("les plateformes de modèles %s ont été ajoutées", strings.Join(added, ", ")))
+	}
+	if other {
+		reasons = append(reasons, "une nouvelle destination réseau autorisée a été ajoutée à la sandbox")
+	}
+	return reasons
+}
+
+// destinationHosts returns the hosts of the "host:port" keys in from that are
+// absent from without.
+func destinationHosts(from, without []string) []string {
+	var hosts []string
+	for _, key := range from {
+		if slices.Contains(without, key) {
+			continue
+		}
+		host := key
+		if i := strings.LastIndex(key, ":"); i > 0 {
+			host = key[:i]
+		}
+		hosts = appendUnique(hosts, host)
+	}
+	return hosts
+}
+
+func appendUnique(list []string, v string) []string {
+	if slices.Contains(list, v) {
+		return list
+	}
+	return append(list, v)
+}
+
+// platformNames returns the names of the remote model platforms and a map
+// from each platform host to its name.
+func platformNames(providers []InferenceProvider) ([]string, map[string]string) {
+	var names []string
+	hosts := map[string]string{}
+	for _, p := range providers {
+		if p.Kind == ProviderLocal || p.Host == "" {
+			continue
+		}
+		names = appendUnique(names, p.Name)
+		hosts[strings.ToLower(p.Host)] = p.Name
+	}
+	return names, hosts
+}
+
+// builtinPlatformHosts maps the fixed hosts of the built-in platforms to
+// their names, for state that predates recorded platform names.
+func builtinPlatformHosts() map[string]string {
+	hosts := map[string]string{}
+	for _, kind := range []ProviderKind{ProviderAlbert, ProviderMistral} {
+		if p, err := ResolveProvider(ProviderSettings{Kind: kind}); err == nil {
+			hosts[strings.ToLower(p.Host)] = p.Name
+		}
+	}
+	return hosts
 }
 
 // reconcileRevocationsBeforeRecreate applies revoked proxy registrations and

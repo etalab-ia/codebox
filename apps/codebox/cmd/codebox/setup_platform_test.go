@@ -547,3 +547,74 @@ func TestSetupWizardResumeDroppingAlbertRepairsModels(t *testing.T) {
 		t.Fatalf("providers = %+v", settings.Providers)
 	}
 }
+
+// TestSetupPlatformStageReusesKeyFoundInStore pins #794: a Mistral key left
+// in the store under the exact Mistral reference, but unknown to the wiped
+// local state, is reused with the #771 line instead of asked again.
+func TestSetupPlatformStageReusesKeyFoundInStore(t *testing.T) {
+	stateDir, _ := setupTestEnv(t)
+	forcePipedWizard(t)
+	orig := setupCredentialPresentFn
+	t.Cleanup(func() { setupCredentialPresentFn = orig })
+	setupCredentialPresentFn = func(_ context.Context, kind codebox.CredentialKind) bool {
+		return kind == "mistral:api.mistral.ai"
+	}
+	j := resumeTestJournal([]codebox.SetupPlatform{{Kind: "mistral"}})
+	store := &fakeSetupStore{}
+	w := resumeTestWizard(stateDir, store)
+	var providers []codebox.InferenceProvider
+	out := captureStdout(t, func() {
+		var err error
+		providers, err = setupPlatformStage(context.Background(), w, bufio.NewReader(strings.NewReader("")), true, &j, codebox.DefaultFS, stateDir)
+		if err != nil {
+			t.Fatalf("stage: %v", err)
+		}
+	})
+	if len(store.puts) != 0 {
+		t.Fatalf("a key found in the store must not be asked or stored again: %+v", store.puts)
+	}
+	if !strings.Contains(out, "Clé Mistral AI déjà enregistrée sur ce poste : réutilisée.") {
+		t.Errorf("the reuse line is missing; output:\n%s", out)
+	}
+	if len(providers) != 1 || providers[0].CredentialRef != "mistral:api.mistral.ai" {
+		t.Fatalf("providers = %+v, want the reused reference", providers)
+	}
+}
+
+// TestSetupPlatformStageNeverReusesAnotherPlatformsKey is the threat side of
+// #794: a key saved under any other reference (legacy kind, another host,
+// another platform kind) must not be sent to Mistral; the key is asked.
+func TestSetupPlatformStageNeverReusesAnotherPlatformsKey(t *testing.T) {
+	stateDir, _ := setupTestEnv(t)
+	forcePipedWizard(t)
+	orig := setupCredentialPresentFn
+	t.Cleanup(func() { setupCredentialPresentFn = orig })
+	var probed []codebox.CredentialKind
+	setupCredentialPresentFn = func(_ context.Context, kind codebox.CredentialKind) bool {
+		probed = append(probed, kind)
+		switch kind {
+		case "mistral", "mistral:evil.example", "openai-compatible:api.mistral.ai", "albert":
+			return true
+		}
+		return false
+	}
+	j := resumeTestJournal([]codebox.SetupPlatform{{Kind: "mistral"}})
+	store := &fakeSetupStore{}
+	w := resumeTestWizard(stateDir, store)
+	out := captureStdout(t, func() {
+		if _, err := setupPlatformStage(context.Background(), w, bufio.NewReader(strings.NewReader("mistral-key\n")), true, &j, codebox.DefaultFS, stateDir); err != nil {
+			t.Fatalf("stage: %v", err)
+		}
+	})
+	if store.puts[codebox.CredentialKind("mistral:api.mistral.ai")] != "mistral-key" {
+		t.Fatalf("the Mistral key must be asked and stored under its own reference: %+v", store.puts)
+	}
+	if strings.Contains(out, "réutilisée") {
+		t.Fatalf("no key may be reused from another reference; output:\n%s", out)
+	}
+	for _, kind := range probed {
+		if kind != "mistral:api.mistral.ai" {
+			t.Fatalf("only the exact Mistral reference may be probed, got %q", kind)
+		}
+	}
+}
