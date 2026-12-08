@@ -212,3 +212,24 @@ func TestWorkspaceRecoverRejectsOptions(t *testing.T) {
 		}
 	}
 }
+
+// TestAskWorkspaceApplyChoiceNamesTheAnswer pins #789: huh erases a submitted
+// form, so the apply menu prints the chosen answer to leave a trace.
+func TestAskWorkspaceApplyChoiceNamesTheAnswer(t *testing.T) {
+	orig := workspaceApplyChoiceFn
+	t.Cleanup(func() { workspaceApplyChoiceFn = orig })
+	for choice, want := range map[string]string{
+		"all":    "Choix : Appliquer tout.",
+		"detail": "Choix : Voir le détail.",
+		"none":   "Choix : Ne rien appliquer.",
+	} {
+		workspaceApplyChoiceFn = func() (string, error) { return choice, nil }
+		var got string
+		out := captureStdout(t, func() {
+			got, _ = askWorkspaceApplyChoice()
+		})
+		if got != choice || !strings.Contains(out, want) {
+			t.Errorf("choice %q: got %q, output %q, want %q", choice, got, out, want)
+		}
+	}
+}
