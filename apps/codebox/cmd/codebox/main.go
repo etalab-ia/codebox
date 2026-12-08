@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 	"github.com/etalab-ia/codebox/apps/codebox/internal/codebox"
 )
@@ -1535,28 +1536,42 @@ func (s launchRecreateScreen) render() string {
 	return b.String()
 }
 
+// ask shows the screen as a form and returns the answer. The y/n shortcuts
+// are off: one stray byte already waiting on the terminal (a "y" left by a
+// previous program) answered "Oui" before the screen was even drawn and
+// recreated the sandbox silently (#765). Only ←/→ then Entrée answer, and
+// Entrée alone keeps "Non".
+func (s launchRecreateScreen) ask(in io.Reader, out io.Writer) (bool, error) {
+	var confirmed bool
+	fields := []huh.Field{
+		huh.NewConfirm().
+			Title(s.Title).
+			Description(s.Description).
+			Affirmative("Oui").
+			Negative("Non").
+			Value(&confirmed),
+	}
+	if s.Note != "" {
+		// Notes are non-interactive (skip), so focus stays on the buttons
+		// and the note renders below Oui / Non.
+		fields = append(fields, huh.NewNote().Description(s.Note))
+	}
+	keys := frenchKeyMap()
+	keys.Confirm.Accept.SetEnabled(false)
+	keys.Confirm.Reject.SetEnabled(false)
+	form := huh.NewForm(huh.NewGroup(fields...)).WithTheme(codeboxTheme{}).WithKeyMap(keys).
+		WithProgramOptions(tea.WithOutput(out)).WithInput(in) // WithProgramOptions replaces earlier options: it goes first
+	if err := form.Run(); err != nil {
+		return false, err
+	}
+	return confirmed, nil
+}
+
 // confirmLaunchRecreateFn asks one yes/no confirmation before recreating a
 // sandbox during `codebox` launch (#507). Tests replace this seam.
 var confirmLaunchRecreateFn = func(s launchRecreateScreen) (bool, error) {
 	if wizardHuhFn() {
-		var confirmed bool
-		fields := []huh.Field{
-			huh.NewConfirm().
-				Title(s.Title).
-				Description(s.Description).
-				Affirmative("Oui").
-				Negative("Non").
-				Value(&confirmed),
-		}
-		if s.Note != "" {
-			// Notes are non-interactive (skip), so focus stays on the buttons
-			// and the note renders below Oui / Non.
-			fields = append(fields, huh.NewNote().Description(s.Note))
-		}
-		if err := huhRun(huh.NewForm(huh.NewGroup(fields...))); err != nil {
-			return false, err
-		}
-		return confirmed, nil
+		return s.ask(os.Stdin, os.Stdout)
 	}
 	fmt.Fprintln(os.Stderr, s.render())
 	fmt.Fprintf(os.Stderr, "%s (o/N) ", s.Prompt)
