@@ -917,6 +917,47 @@ func TestMicrosandboxStartNew(t *testing.T) {
 	}
 }
 
+// TestMicrosandboxStartLinkLocalDNSFallback pins the #804 workaround: a host
+// exposing only a link-local IPv6 DNS server (iPhone hotspot on macOS) cannot
+// be relayed by Microsandbox, so it is detected right before creation and the
+// created spec receives 9.9.9.9. An explicit CODEBOX_DNS_NAMESERVERS list wins
+// and skips the host probe entirely.
+func TestMicrosandboxStartLinkLocalDNSFallback(t *testing.T) {
+	tests := []struct {
+		name      string
+		explicit  []string
+		want      []string
+		probeCall bool
+	}{
+		{name: "link-local only host uses the fallback resolver", probeCall: true, want: []string{"9.9.9.9"}},
+		{name: "explicit nameservers keep their list", explicit: []string{"1.1.1.1"}, want: []string{"1.1.1.1"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := &fakeMSBClient{}
+			m := newTestMicrosandbox(t, client)
+			m.cfg.DNSNameservers = tt.explicit
+			probed := false
+			m.hostDNSInspect = func(context.Context) HostDNSInfo {
+				probed = true
+				return HostDNSInfo{Nameservers: []string{"fe80::1%en0"}, LinkLocalIPv6Only: true}
+			}
+			if err := m.Start(context.Background()); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			if client.created == nil {
+				t.Fatalf("sandbox was not created; calls: %v", client.calls)
+			}
+			if !reflect.DeepEqual(client.created.DNSNameservers, tt.want) {
+				t.Fatalf("created spec DNSNameservers = %v, want %v", client.created.DNSNameservers, tt.want)
+			}
+			if probed != tt.probeCall {
+				t.Fatalf("host DNS inspect called = %v, want %v", probed, tt.probeCall)
+			}
+		})
+	}
+}
+
 // TestMicrosandboxFullModeCreatePreparesGuest pins the full-mode half of the
 // create fix: the same idle-VM problem leaves a freshly created full-mode
 // sandbox without its toolchain, so the start script (which installs it and

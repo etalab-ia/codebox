@@ -241,6 +241,11 @@ type MicrosandboxRuntime struct {
 	hostDNSLookup  func(ctx context.Context, host string) bool
 	hostDNSInspect func(ctx context.Context) HostDNSInfo
 	goos           string
+	// dnsNameservers carries the resolvers the sandbox must be created with
+	// when the host only exposes a link-local IPv6 DNS server that
+	// Microsandbox cannot relay (#804). It is set right before creation;
+	// nil keeps the configured CODEBOX_DNS_NAMESERVERS list.
+	dnsNameservers []string
 }
 
 // verbose reports whether this runtime should keep printing its own per-phase
@@ -1029,6 +1034,17 @@ func (m *MicrosandboxRuntime) startInstanceWithBackendPreflight(ctx context.Cont
 	m.Launch.AnnounceFirstStart()
 	m.say("Création de la microVM %s...", m.InstanceName())
 	m.say("Le premier démarrage installe la chaîne d'outils dans la microVM (build-base, node, python) ; cela peut prendre plusieurs minutes.")
+	// A host that only exposes a link-local IPv6 DNS server (iPhone hotspot on
+	// macOS) cannot be relayed by Microsandbox, so the guest would boot without
+	// DNS and the first start would fail. Detect it before creation and fall
+	// back to a routable resolver (#804); an explicit CODEBOX_DNS_NAMESERVERS
+	// list already wins and is left alone.
+	if len(m.cfg.DNSNameservers) == 0 {
+		if servers, fallback := effectiveDNSNameservers(nil, m.inspectHostDNSInfo(ctx)); fallback {
+			m.dnsNameservers = servers
+			fmt.Fprintf(os.Stderr, "DNS du poste non relayable (IPv6 lien-local) : la sandbox utilise %s.\n", servers[0])
+		}
+	}
 	if err := m.Client.Create(ctx, m.sandboxSpec(bindings)); err != nil {
 		return err
 	}
@@ -1273,6 +1289,10 @@ func (m *MicrosandboxRuntime) sandboxSpec(bindings []resolvedBinding) msbSandbox
 	harness := m.cfg.EffectiveHarness()
 	image := msbImageForConfig(m.cfg, mcpIDs)
 	bindingMeta := bindingsMetadata(bindings)
+	dnsNameservers := m.cfg.DNSNameservers
+	if m.dnsNameservers != nil {
+		dnsNameservers = m.dnsNameservers
+	}
 	return msbSandboxSpec{
 		Name:                m.InstanceName(),
 		Image:               image,
@@ -1284,7 +1304,7 @@ func (m *MicrosandboxRuntime) sandboxSpec(bindings []resolvedBinding) msbSandbox
 		Ports:               append([]PortMapping(nil), m.cfg.Ports...),
 		PortsConfigured:     m.cfg.PortsConfigured,
 		LocalModelPort:      localModelPortFor(m.cfg.Providers),
-		DNSNameservers:      append([]string(nil), m.cfg.DNSNameservers...),
+		DNSNameservers:      append([]string(nil), dnsNameservers...),
 		NetworkMode:         m.cfg.NetworkMode.Effective(),
 		AllowedDestinations: msbStrictAllowedDestinations(image, m.cfg.Providers, bindingMeta, mcpIDs),
 		Bindings:            bindingMeta,

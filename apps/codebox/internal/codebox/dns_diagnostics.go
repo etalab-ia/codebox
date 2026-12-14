@@ -16,6 +16,9 @@ const (
 	hostDNSProbeTimeout  = 3 * time.Second
 )
 
+// ponytail: workaround for Microsandbox not relaying link-local IPv6 DNS; remove once the pinned Microsandbox includes superradcompany/microsandbox#2255.
+const linkLocalDNSFallback = "9.9.9.9"
+
 // ParseDNSNameservers parses CODEBOX_DNS_NAMESERVERS: a comma- or
 // whitespace-separated list of IP addresses or IP:port pairs (for example
 // "9.9.9.9,2620:fe::fe"). Link-local IPv6 addresses (fe80::/10) are rejected
@@ -88,6 +91,21 @@ func isLinkLocalIPv6Nameserver(raw string) bool {
 		}
 	}
 	return false
+}
+
+// effectiveDNSNameservers resolves the DNS nameservers a sandbox should be
+// created with. An explicit CODEBOX_DNS_NAMESERVERS list always wins; a host
+// exposing only link-local IPv6 DNS (which Microsandbox cannot relay) falls
+// back to a routable public resolver. The returned fallback flag tells the
+// caller that the link-local workaround was applied.
+func effectiveDNSNameservers(explicit []string, host HostDNSInfo) (servers []string, fallback bool) {
+	if len(explicit) > 0 {
+		return append([]string(nil), explicit...), false
+	}
+	if host.LinkLocalIPv6Only {
+		return []string{linkLocalDNSFallback}, true
+	}
+	return nil, false
 }
 
 func classifyHostDNS(nameservers []string) HostDNSInfo {
@@ -238,22 +256,17 @@ func (d *GuestDNSDiagnostic) Error() string {
 	}
 	if d.HostDNS.LinkLocalIPv6Only {
 		resolvers := strings.Join(d.HostDNS.Nameservers, ", ")
-		if d.GOOS == "darwin" {
-			return fmt.Sprintf(
-				"la sandbox ne peut pas résoudre %s (alors que le poste y accède) : "+
-					"le poste n'expose qu'un serveur DNS IPv6 lien-local (%s, fréquent en partage de connexion), "+
-					"que Microsandbox ne sait pas encore relayer.\n"+
-					"Contournement : définissez un DNS routable sur le poste "+
-					"(ex. 'networksetup -setdnsservers Wi-Fi 9.9.9.9 2620:fe::fe') puis lancez 'codebox restart', "+
-					"ou recréez la sandbox avec 'CODEBOX_DNS_NAMESERVERS=9.9.9.9 codebox recreate --microsandbox'.",
-				d.Host, resolvers)
-		}
+		// The DNS list is fixed when the sandbox is created, so a restart does
+		// not re-read the host DNS. The link-local workaround applies 9.9.9.9
+		// automatically at the next recreation.
 		return fmt.Sprintf(
 			"la sandbox ne peut pas résoudre %s (alors que le poste y accède) : "+
 				"le poste n'expose qu'un serveur DNS IPv6 lien-local (%s, fréquent en partage de connexion), "+
 				"que Microsandbox ne sait pas encore relayer.\n"+
-				"Contournement : configurez un serveur DNS routable sur le poste puis lancez 'codebox restart', "+
-				"ou recréez la sandbox avec 'CODEBOX_DNS_NAMESERVERS=9.9.9.9 codebox recreate --microsandbox'.",
+				"Contournement : la liste DNS est figée à la création de la sandbox, donc un simple redémarrage ne suffit pas ici. "+
+				"Récupérez vos modifications avec 'codebox workspace apply', puis lancez 'codebox recreate --microsandbox' "+
+				"(codebox utilisera alors 9.9.9.9 automatiquement), "+
+				"ou forcez un autre résolveur avec 'CODEBOX_DNS_NAMESERVERS=9.9.9.9 codebox recreate --microsandbox'.",
 			d.Host, resolvers)
 	}
 	return fmt.Sprintf(
