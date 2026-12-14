@@ -2,9 +2,50 @@ package codebox
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestEffectiveDNSNameservers(t *testing.T) {
+	tests := []struct {
+		name     string
+		explicit []string
+		host     HostDNSInfo
+		want     []string
+		fallback bool
+	}{
+		{
+			name: "link-local IPv6 only host falls back to routable resolver",
+			host: HostDNSInfo{Nameservers: []string{"fe80::1%en0"}, LinkLocalIPv6Only: true},
+			want: []string{"9.9.9.9"}, fallback: true,
+		},
+		{
+			name:     "explicit nameservers win over link-local host",
+			explicit: []string{"9.9.9.9", "2620:fe::fe"},
+			host:     HostDNSInfo{Nameservers: []string{"fe80::1%en0"}, LinkLocalIPv6Only: true},
+			want:     []string{"9.9.9.9", "2620:fe::fe"},
+		},
+		{
+			name: "routable host leaves DNS unnamed",
+			host: HostDNSInfo{Nameservers: []string{"192.168.1.1"}},
+		},
+		{
+			name: "empty host info leaves DNS unnamed",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, fallback := effectiveDNSNameservers(tt.explicit, tt.host)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("effectiveDNSNameservers = %v, want %v", got, tt.want)
+			}
+			if fallback != tt.fallback {
+				t.Fatalf("fallback = %v, want %v", fallback, tt.fallback)
+			}
+		})
+	}
+}
 
 func TestParseDNSNameservers(t *testing.T) {
 	got, err := ParseDNSNameservers("9.9.9.9, 2620:fe::fe 1.1.1.1:53 9.9.9.9")
@@ -176,9 +217,14 @@ func TestCheckGuestDNS(t *testing.T) {
 			t.Fatal("expected diagnostic when guest DNS fails while host resolves")
 		}
 		msg := diag.Error()
-		for _, want := range []string{msbAllowHost, "IPv6 lien-local", "fe80::1%en0", "networksetup -setdnsservers", "codebox restart", "CODEBOX_DNS_NAMESERVERS"} {
+		for _, want := range []string{msbAllowHost, "IPv6 lien-local", "fe80::1%en0", "codebox workspace apply", "codebox recreate --microsandbox", "CODEBOX_DNS_NAMESERVERS"} {
 			if !strings.Contains(msg, want) {
 				t.Errorf("diagnostic missing %q:\n%s", want, msg)
+			}
+		}
+		for _, forbidden := range []string{"networksetup -setdnsservers", "codebox restart"} {
+			if strings.Contains(msg, forbidden) {
+				t.Errorf("diagnostic must not mention %q:\n%s", forbidden, msg)
 			}
 		}
 	})
