@@ -130,6 +130,47 @@ func TestBrowserMCPDisablesUpstreamTelemetryAndUpdateChecks(t *testing.T) {
 	}
 }
 
+// Pi reads its own mcp.json since 1.6.0, so a Pi guest selects the same browser
+// image and must start Chromium through the same DevTools fragment — but keeps
+// Pi's prep: no OpenCode CLI, no apt or Node installs. Without the browser, a
+// Pi guest stays on the standard image and never mentions Chromium.
+func TestPiBrowserSelectionUsesBrowserImageAndStartsChromium(t *testing.T) {
+	m := newTestMicrosandbox(t, &fakeMSBClient{})
+	m.cfg.Harness = HarnessPi
+	m.OpenCodeOverlay = albertOverlay()
+	m.OpenCodeOverlay.MCPConnectors = []string{"chrome-devtools"}
+	spec := m.sandboxSpec(nil)
+	if spec.Image != msbBrowserImage {
+		t.Fatalf("Pi browser selection image = %q, want %q", spec.Image, msbBrowserImage)
+	}
+	if !strings.Contains(spec.StartScript, "chromium --headless") || !strings.Contains(spec.StartScript, "--remote-debugging-port=9222") {
+		t.Fatalf("Pi browser start script does not start Chromium:\n%s", spec.StartScript)
+	}
+	if strings.Contains(spec.StartScript, "@opencode/cli@") {
+		t.Fatalf("Pi browser start script installs OpenCode instead of Pi:\n%s", spec.StartScript)
+	}
+	if strings.Contains(spec.StartScript, "browser-guest-prep") {
+		t.Fatalf("Pi browser start script drags in the OpenCode browser prep:\n%s", spec.StartScript)
+	}
+	if spec.Env[msbBrowserMCPIDsEnv] != "chrome-devtools" || spec.Env[msbBrowserMCPFingerprintEnv] == "" {
+		t.Fatalf("Pi browser selection misses the browser env: %v", spec.Env)
+	}
+
+	plain := newTestMicrosandbox(t, &fakeMSBClient{})
+	plain.cfg.Harness = HarnessPi
+	plain.OpenCodeOverlay = albertOverlay()
+	p := plain.sandboxSpec(nil)
+	if p.Image != msbImage {
+		t.Fatalf("Pi without the browser image = %q, want %q", p.Image, msbImage)
+	}
+	if strings.Contains(p.StartScript, "chromium") {
+		t.Fatalf("Pi without the browser starts Chromium:\n%s", p.StartScript)
+	}
+	if p.Env[msbBrowserMCPIDsEnv] != "" {
+		t.Fatalf("Pi without the browser carries the browser env: %v", p.Env)
+	}
+}
+
 func TestBrowserSelectionUsesPinnedGuestProfileAndLoopbackDevTools(t *testing.T) {
 	m := newTestMicrosandbox(t, &fakeMSBClient{})
 	m.OpenCodeOverlay.MCPConnectors = []string{"chrome-devtools"}

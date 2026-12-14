@@ -92,6 +92,20 @@ func browserMCPIDs(ids []string) []string {
 	return out
 }
 
+// nonBrowserMCPIDs returns the selection minus the browser connectors. Only
+// the agent-vm path uses it: agent-vm has no browser image, so a Pi guest
+// there must never be handed a chrome-devtools entry, even when the project
+// manifest remembers a browser selection made on Microsandbox.
+func nonBrowserMCPIDs(ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		if _, isBrowser := browserMPCCatalogue[id]; !isBrowser {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // HasBrowserMCPSelection reports whether a selection requires the browser guest profile.
 func HasBrowserMCPSelection(ids []string) bool {
 	return len(browserMCPIDs(ids)) > 0

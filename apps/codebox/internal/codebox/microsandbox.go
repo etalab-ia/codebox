@@ -1227,10 +1227,13 @@ var msbGuestPrepareProbe = msbGuestPrepareProbeFor(HarnessOpenCode)
 // version: the prep script installs a different toolchain for Pi than for
 // OpenCode, so "the toolchain is ready" is not a harness-independent fact.
 //
-// The browser-profile clause is OpenCode-only for the same reason: only the
-// OpenCode prep installs the browser MCPs and writes their marker, so requiring
-// that marker from a Pi guest would wait for something no Pi preparation ever
-// produces.
+// The browser-profile clause is harness-specific for the same reason: the
+// OpenCode prep installs the browser MCPs and writes their marker, so only an
+// OpenCode guest can be probed against that marker. A Pi guest carries the
+// pinned browser tooling baked into its image and never writes the marker; its
+// readiness is the Pi configuration marker instead, whose fingerprint covers
+// mcp.json, so a browser selection re-prepares the Pi guest without the probe
+// waiting for something no Pi preparation produces.
 //
 // Pi's readiness additionally requires its configuration marker. Pi always has
 // a managed configuration and the prep writes it after the binary, so probing
@@ -1273,14 +1276,12 @@ func msbGuestPrepareProbeFor(harness Harness) string {
 // spec carries binding metadata only — values transit exclusively through
 // withHostSecrets.
 // msbApplicableMCPs is the connector selection that actually applies to this
-// guest. Pi applies no managed connector: its mcp.json is empty and the browser
-// profile is OpenCode-only. Keeping the image,
-// guest profile, prep script, environment and readiness probe on this one
-// decision prevents a Pi guest from waiting for a browser profile it never installs.
+// guest. Pi 1.6.0 reads ~/.pi/agent/mcp.json like OpenCode reads its MCP
+// overlay, so every harness applies the same browser connector selection
+// (Microsandbox only). Keeping the image, guest profile, prep script,
+// environment and readiness probe on this one decision prevents a guest from
+// waiting for a browser profile it never installs.
 func (m *MicrosandboxRuntime) msbApplicableMCPs() []string {
-	if m.cfg.EffectiveHarness() == HarnessPi {
-		return nil
-	}
 	return m.OpenCodeOverlay.MCPConnectors
 }
 

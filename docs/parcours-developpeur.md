@@ -52,7 +52,7 @@ Trois commandes servent à gérer cette copie :
 
 Ce choix n'est pas enregistré : le lancement suivant revient en `strict`.
 
-**Le navigateur de test.** `codebox --browser` donne à l'agent un navigateur Chromium dans la sandbox, pour tester une application qu'il y a lancée. Il ne fonctionne qu'avec OpenCode sur Microsandbox et vaut pour ce lancement seulement. Voir [MCP navigateur](config.md#mcp-navigateur).
+**Le navigateur de test.** `codebox --browser` donne à l'agent un navigateur Chromium dans la sandbox, pour tester une application qu'il y a lancée. Il fonctionne avec OpenCode et Pi sur Microsandbox et vaut pour ce lancement seulement. Voir [MCP navigateur](config.md#mcp-navigateur).
 
 Le mode réseau, le navigateur et l'agent sont fixés à la création de la sandbox. Pour en changer sur une sandbox existante, codebox vous demande de la recréer avec `codebox recreate`, ce qui efface son contenu. Récupérez d'abord vos changements (étape 5).
 

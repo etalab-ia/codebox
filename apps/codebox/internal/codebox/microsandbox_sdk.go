@@ -45,10 +45,15 @@ func msbStartScriptFor(iso Isolation, mcpIDs []string, harness Harness) string {
 	}
 	// Pi has no server mode (ValidateHarnessIsolation refuses the pair), so its
 	// guest is always kept alive and its managed configuration replaces the
-	// OpenCode prep entirely. The browser MCP profile is OpenCode-only: a
-	// connector codebox cannot apply must not drag in a heavier image.
+	// OpenCode prep entirely. The browser profile is shared: a Pi guest with a
+	// browser connector selected starts Chromium through the same DevTools
+	// fragment, but keeps Pi's own prep (no OpenCode CLI, apt or Node installs).
 	if harness == HarnessPi {
-		return piGuestPrepScript + gitHooksScript + tail + "\n"
+		prep := piGuestPrepScript
+		if len(browserMCPIDs(mcpIDs)) > 0 {
+			prep += browserDevToolsStartScript()
+		}
+		return prep + gitHooksScript + tail + "\n"
 	}
 	prep := guestPrepScript
 	if len(browserMCPIDs(mcpIDs)) > 0 {

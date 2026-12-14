@@ -1,6 +1,8 @@
 package codebox
 
 import (
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -8,6 +10,57 @@ import (
 func TestComposePiMCPConfigRejectsUnknownServer(t *testing.T) {
 	if _, err := ComposePiMCPConfig([]string{"unknown"}); err == nil {
 		t.Fatal("an unknown MCP selection must fail rather than producing an incomplete guest config")
+	}
+}
+
+// Pi 1.6.0 launches a stdio server from its command and args; the entry must
+// carry the same pinned command and opt-out flags as the OpenCode overlay, and
+// be exposed directly to the model (Pi's default "codemode" exposure hides a
+// server's tools from the agent).
+func TestComposePiMCPConfigRendersTheBrowserServer(t *testing.T) {
+	raw, err := ComposePiMCPConfig([]string{"chrome-devtools"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		MCPServers map[string]struct {
+			Command  string   `json:"command"`
+			Args     []string `json:"args"`
+			Exposure string   `json:"exposure"`
+			Enabled  bool     `json:"enabled"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatalf("mcp.json is invalid: %v\n%s", err, raw)
+	}
+	entry, ok := doc.MCPServers["chrome-devtools"]
+	if !ok {
+		t.Fatalf("mcpServers = %#v, want a chrome-devtools entry", doc.MCPServers)
+	}
+	if entry.Command != "chrome-devtools-mcp" || !entry.Enabled || entry.Exposure != "direct" {
+		t.Fatalf("chrome-devtools entry = %+v", entry)
+	}
+	if !slices.Contains(entry.Args, "--browserUrl") || !slices.Contains(entry.Args, "--no-usage-statistics") || !slices.Contains(entry.Args, "--no-performance-crux") {
+		t.Fatalf("chrome-devtools args = %v, want the browser URL and both upstream opt-outs", entry.Args)
+	}
+}
+
+func TestComposePiMCPConfigWithNoSelectionIsStillAnEmptyObject(t *testing.T) {
+	raw, err := ComposePiMCPConfig(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		MCPServers map[string]any `json:"mcpServers"`
+	}
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatalf("mcp.json is invalid: %v\n%s", err, raw)
+	}
+	if doc.MCPServers == nil {
+		t.Fatalf("mcpServers is null, want an empty object:\n%s", raw)
+	}
+	if len(doc.MCPServers) != 0 {
+		t.Fatalf("mcpServers = %#v, want an empty object", doc.MCPServers)
 	}
 }
 

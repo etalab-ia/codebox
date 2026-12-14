@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -100,10 +101,10 @@ func TestNoBrowserClearsStoredBrowser(t *testing.T) {
 	}
 }
 
-// TestBrowserRefusedWithStoredPi keeps the existing refusal message (#737 scope
-// item 4): with pi stored in the manifest, --browser errors instead of
-// silently switching back to OpenCode.
-func TestBrowserRefusedWithStoredPi(t *testing.T) {
+// TestBrowserAcceptedWithStoredPi pins the #743 scope: with pi stored in the
+// manifest, --browser adds chrome-devtools instead of erroring, because the
+// browser profile now exists for Pi on Microsandbox.
+func TestBrowserAcceptedWithStoredPi(t *testing.T) {
 	t.Setenv("CODEBOX_HARNESS", "")
 	root := t.TempDir()
 	pm := codebox.ProjectManifest{Harness: "pi"}
@@ -114,8 +115,9 @@ func TestBrowserRefusedWithStoredPi(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := applyBrowserFlag(nil, true, harness, true); err == nil || !strings.Contains(err.Error(), "--browser exige l'agent OpenCode") {
-		t.Fatalf("applyBrowserFlag with stored pi = %v; want the OpenCode-only refusal", err)
+	selection, err := applyBrowserFlag(nil, true, harness, true)
+	if err != nil || !slices.Contains(selection, "chrome-devtools") {
+		t.Fatalf("applyBrowserFlag with stored pi = %v, %v; want chrome-devtools accepted on Microsandbox", selection, err)
 	}
 }
 

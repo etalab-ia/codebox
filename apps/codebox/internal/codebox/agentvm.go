@@ -936,7 +936,14 @@ func (a *AgentVM) runPiAgent(ctx context.Context) error {
 	if err := a.guestRun(ctx, "sh", "-c", piGuestInstallScript()); err != nil {
 		return err
 	}
-	configScript, err := piGuestConfigScript(a.OpenCodeOverlay)
+	// The agent-vm guest has no browser image: --browser is refused at the flag
+	// boundary, but the project manifest can still remember a chrome-devtools
+	// selection made on Microsandbox. Such a guest must never be given the
+	// connector, so the browser IDs are filtered out on this path only
+	// (Microsandbox keeps them).
+	overlay := a.OpenCodeOverlay
+	overlay.MCPConnectors = nonBrowserMCPIDs(overlay.MCPConnectors)
+	configScript, err := piGuestConfigScript(overlay)
 	if err != nil {
 		return err
 	}
