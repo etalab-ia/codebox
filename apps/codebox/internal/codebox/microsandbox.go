@@ -34,10 +34,10 @@ const (
 	msbBrowserChromiumVersionAMD64        = "154.0.8037.92"
 	msbBrowserChromiumVersionARM64        = "154.0.8037.57"
 	msbBrowserFontsLiberationVersion      = "1:1.07.4-11"
-	msbBrowserNodeVersion                 = "22.14.0"
-	msbBrowserNodeNPMVersion              = "10.9.2"
-	msbBrowserNodeSHA256AMD64             = "69b09dba5c8dcb05c4e4273a4340db1005abeafe3927efda2bc5b249e80437ec"
-	msbBrowserNodeSHA256ARM64             = "08bfbf538bad0e8cbb0269f0173cca28d705874a67a22f60b57d99dc99e30050"
+	msbBrowserNodeVersion                 = "22.24.0"
+	msbBrowserNodeNPMVersion              = "10.9.9"
+	msbBrowserNodeSHA256AMD64             = "d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2"
+	msbBrowserNodeSHA256ARM64             = "2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152"
 	msbBrowserOpenCodeVersion             = OpenCodeVersion
 
 	// msbSandbox is the legacy singleton instance name, used before project
