@@ -3,6 +3,7 @@ package codebox
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -270,43 +271,44 @@ func TestPiAgentLaunch(t *testing.T) {
 	}
 }
 
-// A Pi guest applies no connector, so it must not carry the browser profile's
-// environment, must not select the browser image, and the desired state must
-// agree with the guest the spec creates — otherwise every apply reads as an
-// image change, or the readiness probe waits for a marker that never appears.
-func TestPiGuestAppliesNoBrowserMCPProfile(t *testing.T) {
+// A Pi guest applies the same connector selection as OpenCode (Pi 1.6.0 reads
+// its own mcp.json), so it carries the browser profile's environment and
+// selects the browser image, and the desired state must agree with the guest
+// the spec creates — otherwise every apply reads as an image change, or the
+// readiness probe waits for a marker that never appears.
+func TestPiGuestAppliesTheBrowserMCPProfile(t *testing.T) {
 	pi := newTestMicrosandbox(t, &fakeMSBClient{})
 	pi.cfg.Harness = HarnessPi
 	pi.OpenCodeOverlay.MCPConnectors = []string{"chrome-devtools"}
 
-	if got := pi.msbApplicableMCPs(); len(got) != 0 {
-		t.Fatalf("a Pi guest applies no connector, got %v", got)
+	if got := pi.msbApplicableMCPs(); !slices.Contains(got, "chrome-devtools") {
+		t.Fatalf("a Pi guest applies the browser connector, got %v", got)
 	}
-	if _, ok := pi.sandboxEnv()[msbBrowserMCPFingerprintEnv]; ok {
-		t.Fatalf("a Pi guest must not carry the browser fingerprint: %v", pi.sandboxEnv())
+	if _, ok := pi.sandboxEnv()[msbBrowserMCPFingerprintEnv]; !ok {
+		t.Fatalf("a Pi guest must carry the browser fingerprint: %v", pi.sandboxEnv())
 	}
-	if _, ok := pi.nextStartEnv()[msbBrowserMCPFingerprintEnv]; ok {
-		t.Fatalf("a Pi guest must not carry the browser fingerprint on restart either")
+	if _, ok := pi.nextStartEnv()[msbBrowserMCPFingerprintEnv]; !ok {
+		t.Fatalf("a Pi guest must carry the browser fingerprint on restart too")
 	}
 	spec := pi.sandboxSpec(nil)
-	if spec.Image != msbImage {
-		t.Fatalf("Pi guest image = %q, want the base image", spec.Image)
+	if spec.Image != msbBrowserImage {
+		t.Fatalf("Pi guest image = %q, want the browser image", spec.Image)
 	}
-	if strings.Contains(spec.StartScript, "browser-mcps-ready") {
-		t.Fatalf("the Pi start script installs the browser profile:\n%s", spec.StartScript)
+	if !strings.Contains(spec.StartScript, "chromium --headless") {
+		t.Fatalf("the Pi start script does not start Chromium:\n%s", spec.StartScript)
+	}
+	if strings.Contains(spec.StartScript, "browser-mcps-ready") || strings.Contains(spec.StartScript, "@opencode/cli@") {
+		t.Fatalf("the Pi start script installs the OpenCode browser prep:\n%s", spec.StartScript)
 	}
 	if desired := pi.desiredState(false, nil, nil); desired.Image != spec.Image {
 		t.Fatalf("desired image %q disagrees with the created image %q", desired.Image, spec.Image)
 	}
 
-	// OpenCode keeps the browser profile for the very same selection.
-	opencode := newTestMicrosandbox(t, &fakeMSBClient{})
-	opencode.OpenCodeOverlay.MCPConnectors = []string{"chrome-devtools"}
-	if _, ok := opencode.sandboxEnv()[msbBrowserMCPFingerprintEnv]; !ok {
-		t.Fatal("the OpenCode guest lost its browser fingerprint")
-	}
-	if opencode.sandboxSpec(nil).Image == msbImage {
-		t.Fatal("the OpenCode browser profile no longer selects the browser image")
+	// A Pi guest without the browser stays on the base image.
+	plain := newTestMicrosandbox(t, &fakeMSBClient{})
+	plain.cfg.Harness = HarnessPi
+	if plain.sandboxSpec(nil).Image != msbImage || plain.sandboxEnv()[msbBrowserMCPFingerprintEnv] != "" {
+		t.Fatal("a Pi guest without the browser carries the browser profile")
 	}
 }
 
@@ -439,6 +441,49 @@ func TestAgentVMPiLaunchInstallsConfiguresAndSelectsTheModel(t *testing.T) {
 		if strings.Contains(call, "Host User") || strings.Contains(call, "host@example.test") {
 			t.Fatalf("the host identity reached the Pi guest; calls: %v", r.calls)
 		}
+	}
+}
+
+// agent-vm has no browser image, so a Pi guest there must never receive a
+// chrome-devtools entry even when the project manifest still remembers the
+// browser: the selection is filtered on the agent-vm path only.
+func TestAgentVMPiGuestNeverGetsTheBrowserMCP(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("AppData", filepath.Join(home, "AppData"))
+	settingsPath, err := UserSettingsPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteUserSettings(DefaultFS, settingsPath, UserSettings{
+		SchemaVersion: 1, GitName: "Host User", GitEmail: "host@example.test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	r := &fakeRunner{onRun: func(string, []string) ExecResult { return ExecResult{ExitCode: 0} }}
+	avm := newTestAgentVM(t, r)
+	avm.Config.Harness = HarnessPi
+	avm.OpenCodeOverlay = albertOverlay()
+	avm.OpenCodeOverlay.MCPConnectors = []string{"chrome-devtools"}
+	avm.Interactive = func(name string, args ...string) error { return nil }
+	if err := avm.RunAgent(context.Background()); err != nil {
+		t.Fatalf("RunAgent: %v", err)
+	}
+	var mcpConfigured bool
+	for _, call := range r.calls {
+		if !strings.Contains(call, "/.pi/agent/mcp.json") {
+			continue
+		}
+		mcpConfigured = true
+		if strings.Contains(call, "chrome-devtools") || !strings.Contains(call, `"mcpServers": {}`) {
+			t.Fatalf("an agent-vm Pi guest received the browser MCP or a non-empty mcp.json: %s", call)
+		}
+	}
+	if !mcpConfigured {
+		t.Fatalf("the guest was not given the managed Pi MCP configuration; calls: %v", r.calls)
 	}
 }
 

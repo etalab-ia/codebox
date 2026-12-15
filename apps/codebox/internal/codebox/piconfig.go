@@ -409,26 +409,45 @@ func ComposePiSettingsConfig() (string, error) {
 	return string(data) + "\n", nil
 }
 
-// piMCPFile is Pi 1.x's native ~/.pi/agent/mcp.json document. The only managed
-// MCP, the OpenCode-only browser profile, is deliberately not rendered here:
-// selecting it does not install Chrome in a Pi guest.
+// piMCPFile is Pi 1.x's native ~/.pi/agent/mcp.json document. Pi launches
+// each stdio server entry with its command and args; the connector must be
+// exposed directly to the model, because Pi's default exposure ("codemode")
+// hides a server's tools behind a wrapper the browser cannot use.
 type piMCPFile struct {
 	MCPServers map[string]piMCPServer `json:"mcpServers"`
 }
 
 type piMCPServer struct {
-	URL     string `json:"url"`
-	Enabled bool   `json:"enabled"`
+	Command  string   `json:"command,omitempty"`
+	Args     []string `json:"args,omitempty"`
+	Exposure string   `json:"exposure,omitempty"`
+	URL      string   `json:"url,omitempty"`
+	Enabled  bool     `json:"enabled"`
 }
 
-// ComposePiMCPConfig renders Pi's native mcp.json. The ids are still validated,
-// but codebox has curated no remote server since #614, so mcpServers is always
-// an empty (non-nil) object.
+// ComposePiMCPConfig renders Pi's native mcp.json. Every selected browser
+// connector becomes a stdio server entry keyed by its ID, carrying the same
+// pinned command and opt-out args the OpenCode overlay uses. A selection with
+// no browser connector still validates, and mcpServers is an empty (non-nil)
+// object.
 func ComposePiMCPConfig(ids []string) (string, error) {
 	if _, err := ValidateMCPConnectorIDs(ids); err != nil {
 		return "", err
 	}
-	data, err := json.MarshalIndent(piMCPFile{MCPServers: map[string]piMCPServer{}}, "", "  ")
+	servers := map[string]piMCPServer{}
+	for _, id := range browserMCPIDs(ids) {
+		connector, ok := BrowserMCPByID(id)
+		if !ok {
+			continue
+		}
+		servers[connector.ID] = piMCPServer{
+			Command:  connector.Command,
+			Args:     append([]string(nil), connector.Args...),
+			Exposure: "direct",
+			Enabled:  true,
+		}
+	}
+	data, err := json.MarshalIndent(piMCPFile{MCPServers: servers}, "", "  ")
 	if err != nil {
 		return "", err
 	}

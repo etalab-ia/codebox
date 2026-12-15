@@ -464,15 +464,12 @@ func resolveMCPSelection(projectRoot string) ([]string, error) {
 }
 
 // applyBrowserFlag adds the chrome-devtools MCP to the managed selection when
-// --browser is set (#662). The browser profile exists only for OpenCode on
-// Microsandbox (msbApplicableMCPs), so any other pair is refused rather than
+// --browser is set (#662). The browser profile exists only on Microsandbox
+// (msbApplicableMCPs), for OpenCode and Pi; agent-vm is refused rather than
 // silently launched without a browser.
 func applyBrowserFlag(selection []string, browser bool, harness codebox.Harness, microsandbox bool) ([]string, error) {
 	if !browser {
 		return selection, nil
-	}
-	if harness == codebox.HarnessPi {
-		return nil, fmt.Errorf("--browser exige l'agent OpenCode : le navigateur chrome-devtools n'est pas disponible avec pi")
 	}
 	if !microsandbox {
 		return nil, fmt.Errorf("--browser exige le runtime Microsandbox : le navigateur chrome-devtools n'est pas disponible avec agent-vm")
@@ -1860,7 +1857,7 @@ Au quotidien :
 Options de lancement :
   --harness <opencode|pi>  agent à lancer : OpenCode (par défaut) ou Pi
   --browser                ajouter un navigateur de test que l'agent pilote pour
-                           vérifier une application web (OpenCode, sandbox
+                           vérifier une application web (OpenCode ou Pi, sandbox
                            Microsandbox)
   --no-browser             retirer le navigateur de test
 

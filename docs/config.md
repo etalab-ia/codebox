@@ -382,7 +382,8 @@ L'approbation est liée au **contenu** (hash par fichier) : un fichier modifié 
 ## MCP navigateur
 
 Le seul MCP géré est le navigateur de test `chrome-devtools`, un processus
-local à la sandbox. Il ne fonctionne qu'avec OpenCode sur Microsandbox. Il
+local à la sandbox. Il fonctionne avec OpenCode et Pi sur Microsandbox
+uniquement. Il
 s'active pour le projet ou pour un seul lancement :
 
 ```bash
@@ -395,7 +396,7 @@ d'écran MCP : un nouveau projet n'en a aucun. Le manifeste ne contient que
 l'identifiant, et la configuration générée est injectée dans OpenCode sans
 modifier les fichiers du projet ; les entrées personnalisées portant un nom
 différent restent intactes. `codebox --browser` n'écrit rien dans le manifeste
-et il est refusé avec Pi ou avec agent-vm.
+et il est refusé avec agent-vm.
 
 Un manifeste qui liste encore un connecteur retiré du catalogue continue de se
 charger : l'entrée reste inactive, et une nouvelle sélection (`--mcp`) la

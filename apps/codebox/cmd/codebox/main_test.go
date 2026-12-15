@@ -968,8 +968,8 @@ func TestBrowserFlag(t *testing.T) {
 	if got, err := applyBrowserFlag([]string{"x"}, false, codebox.HarnessPi, false); err != nil || len(got) != 1 {
 		t.Fatalf("without --browser: got %v, %v; want selection unchanged", got, err)
 	}
-	if _, err := applyBrowserFlag(nil, true, codebox.HarnessPi, true); err == nil || !strings.Contains(err.Error(), "pi") {
-		t.Fatalf("Pi: got %v; want a refusal naming pi", err)
+	if got, err := applyBrowserFlag(nil, true, codebox.HarnessPi, true); err != nil || !slices.Contains(got, "chrome-devtools") {
+		t.Fatalf("Pi on Microsandbox: got %v, %v; want chrome-devtools accepted", got, err)
 	}
 	if _, err := applyBrowserFlag(nil, true, codebox.HarnessOpenCode, false); err == nil || !strings.Contains(err.Error(), "agent-vm") {
 		t.Fatalf("agent-vm: got %v; want a refusal naming agent-vm", err)
