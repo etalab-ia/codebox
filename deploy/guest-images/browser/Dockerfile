@@ -38,13 +38,16 @@ RUN set -eu; \
       *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
     esac; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      curl git libnss3-tools openssl python3 xz-utils \
+      curl fd-find git libnss3-tools openssl python3 ripgrep xz-utils \
       "chromium=${chromium_pkg}" \
       "fonts-liberation=${FONTS_LIBERATION_VERSION}"; \
     rm -rf /var/lib/apt/lists/*; \
     test "$(dpkg-query -W -f='${Version}' chromium)" = "$chromium_pkg"; \
     test "$(dpkg-query -W -f='${Version}' fonts-liberation)" = "$FONTS_LIBERATION_VERSION"; \
     test "$(chromium --version | sed 's/^Chromium //; s/ .*//')" = "$chromium_ver"; \
+    ln -sf /usr/bin/fdfind /usr/local/bin/fd; \
+    fd --version; \
+    rg --version; \
     python3 --version
 
 # 2. SHA-256-verified Node.js binary archive.
