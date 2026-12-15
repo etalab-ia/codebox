@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.2.0](https://github.com/etalab-ia/codebox/compare/codebox-v1.1.2...codebox-v1.2.0) (2026-12-15)
+
+
+### Features
+
+* **browser:** make --browser work with the Pi harness ([947c121](https://github.com/etalab-ia/codebox/commit/947c121157f2657c385f947067a51c0911a478af))
+* **browser:** make --browser work with the Pi harness ([70a1bdb](https://github.com/etalab-ia/codebox/commit/70a1bdb180bf33a512461ced194a094980d5847e))
+
+
+### Bug Fixes
+
+* **dns:** use a routable resolver automatically when the host only has an IPv6 link-local DNS ([7cab3cc](https://github.com/etalab-ia/codebox/commit/7cab3ccf03aea62346616a81dc210add5fb0c2fe))
+* **dns:** use a routable resolver automatically when the host only has an IPv6 link-local DNS ([6fb97ea](https://github.com/etalab-ia/codebox/commit/6fb97ea728f9fa278826ebab290f3da8fe469127)), closes [#804](https://github.com/etalab-ia/codebox/issues/804)
+
+
+### Miscellaneous Chores
+
+* **guest:** pin the browser guest image with fd and ripgrep ([26ebe28](https://github.com/etalab-ia/codebox/commit/26ebe289070737e26234333afcebe58e07759150))
+* **guest:** pin the browser guest image with fd and ripgrep ([1285c2e](https://github.com/etalab-ia/codebox/commit/1285c2e3755f3234c421cda4cecee426e31e7d7a))
+* **guest:** pin the browser guest image with Pi 1.6.0 and Node 22.24 ([c4f1fa0](https://github.com/etalab-ia/codebox/commit/c4f1fa08e66277fb6adad7c90251c86f33168a9c))
+* **guest:** ship Pi and Node 22.24 in the browser guest image ([db0b3c0](https://github.com/etalab-ia/codebox/commit/db0b3c0183991d616fd9369117a9ade99d15c630))
+* **guest:** ship Pi and Node 22.24 in the browser guest image ([940c01f](https://github.com/etalab-ia/codebox/commit/940c01fa22c6245ac4964c2fd8ca403d3818ef14))
+
 ## [1.1.2](https://github.com/etalab-ia/codebox/compare/codebox-v1.1.1...codebox-v1.1.2) (2026-12-08)
 
 
