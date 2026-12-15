@@ -23,7 +23,7 @@ const (
 	// chrome-devtools-mcp (browser), and gh so cold boots require zero runtime
 	// package-manager network calls under strict egress (#552).
 	msbImage        = "ghcr.io/etalab-ia/codebox-guest@sha256:77c06762ae4600203b44eb7a0fed83365abdd5fa5f66683177ab3d9183dce0b9"
-	msbBrowserImage = "ghcr.io/etalab-ia/codebox-guest-browser@sha256:3d06ab555d43bce8c22d412f3f1e8033730aa81701deb4dd39afde1b6aeef7e4"
+	msbBrowserImage = "ghcr.io/etalab-ia/codebox-guest-browser@sha256:fe416d2b50c7e669cd90634ef80f81ad225b4a2d3c744101104dcb5b918e1307"
 
 	msbBrowserAptSnapshot = "20261002T000000Z"
 	// Chromium point releases differ between architectures in the pinned
